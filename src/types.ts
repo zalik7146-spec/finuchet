@@ -14,7 +14,19 @@ export interface Product {
 }
 
 /** Строка документа. productId === null — «не товар» (услуга, доставка). */
+export interface LineMeta {
+  recognized?: { rawName: string; docQuantity: number | null; docUnit: string; baseQuantity: number | null; lineTotal: number };
+  confirmed?: boolean;
+  service?: boolean;
+  sku?: string;
+  category?: string;
+  factor?: number;
+  vat?: 'gross' | 'net';
+  freight?: 'included' | 'excluded';
+  finalTotal?: boolean;
+}
 export interface ExpenseLine {
+  meta?: LineMeta;
   id: string;
   expenseId: string;
   position: number;
@@ -26,7 +38,7 @@ export interface ExpenseLine {
   lineTotal: number;
 }
 
-export type ExpenseLineInput = Omit<ExpenseLine, 'id' | 'expenseId'>;
+export type ExpenseLineInput = Omit<ExpenseLine, 'id' | 'expenseId'> & { id?: string };
 
 export interface Category {
   id: string;
@@ -44,10 +56,13 @@ export interface ExpenseInput {
   categoryId: string;
   categoryName: string;
   vendor: string;
+  vendorInn?: string;
   description: string;
   documentNumber: string;
   sourceType: SourceType;
   sourceFileName: string;
+  sourceHash?: string;
+  importKey?: string;
   aiConfidence: Confidence;
   /** Покупка товара: ждём поставку, по факту отмечаем «Получено». */
   isPurchase: boolean;
@@ -65,6 +80,9 @@ export interface Expense extends ExpenseInput {
 
 /** Редактируемая строка документа на экране проверки. Числа — строками, как их вводит пользователь. */
 export interface DraftLine {
+  candidate?: string;
+  savedId?: string;
+  meta?: LineMeta;
   key: string;
   rawName: string;
   productId: string | null;
@@ -84,11 +102,14 @@ export interface Draft {
   date: string;
   amount: string;
   vendor: string;
+  vendorInn?: string;
   description: string;
   documentNumber: string;
   categoryId: string;
   sourceType: SourceType;
   sourceFileName: string;
+  sourceHash?: string;
+  importKey?: string;
   aiConfidence: Confidence;
   isPurchase: boolean;
   /** Пользователь сам ставил или снимал «Покупка товара» — больше не переключаем автоматически. */
@@ -96,6 +117,7 @@ export interface Draft {
   lines: DraftLine[];
   /** Позиции меняли на экране проверки — только тогда у сохранённого расхода они перезаписываются. */
   linesDirty?: boolean;
+  savedLines?: ExpenseLine[];
 }
 
 export type PeriodPreset = 'thisMonth' | 'lastMonth' | 'quarter' | 'year' | 'all' | 'custom';
@@ -152,7 +174,22 @@ export interface Trip extends TripInput {
   revision: string;
 }
 
+export interface SplitRequest {
+  op: string;
+  src: string;
+  dest: string;
+  title: string;
+  ids: string[];
+}
+export interface ModelMove {
+  id: string;
+  actor: string | null;
+  moved_at: string;
+}
 export interface DataStore {
+  splitModel(request: SplitRequest): Promise<void>;
+  undoSplit(op: string): Promise<void>;
+  modelMoves(id: string): Promise<ModelMove[]>;
   subscribePlannedPurchases(cb: (items: PlannedPurchase[]) => void, onError: (e: unknown) => void): () => void;
   subscribeTrips(cb: (items: Trip[]) => void, onError: (e: unknown) => void): () => void;
   addPlannedPurchase(input: PlannedPurchaseInput): Promise<void>;
@@ -167,7 +204,7 @@ export interface DataStore {
   subscribeCategories(cb: (items: Category[]) => void, onError: (e: unknown) => void): () => void;
   subscribeExpenses(cb: (items: Expense[]) => void, onError: (e: unknown) => void): () => void;
   addExpenses(items: ExpenseInput[]): Promise<void>;
-  updateExpense(id: string, patch: Partial<ExpenseInput>): Promise<void>;
+  updateExpense(id: string, patch: Partial<ExpenseInput>, expected?: ExpenseLine[]): Promise<void>;
   deleteExpense(id: string): Promise<void>;
   addCategory(data: { name: string; color: string; monthlyBudget: number | null }): Promise<void>;
   /** При переименовании обновляет и денормализованное название в расходах. */

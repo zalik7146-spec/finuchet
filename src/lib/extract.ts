@@ -59,6 +59,9 @@ interface ExtractedLine {
 function toDraftLine(l: ExtractedLine): DraftLine {
   return {
     key: newKey(),
+    meta: {
+      recognized: { rawName: l.rawName, docQuantity: l.docQuantity, docUnit: l.docUnit, baseQuantity: l.baseQuantity, lineTotal: l.lineTotal },
+    },
     rawName: l.rawName,
     productId: l.productId,
     notGoods: l.notGoods,

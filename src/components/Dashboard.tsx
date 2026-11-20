@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { allocateDocuments } from '../lib/allocation';
+import { PriceComparison } from './PriceComparison';
 import { IconPie, IconTrendUp, IconTruck, IconWallet } from './icons';
-import type { Category, Expense, Filter } from '../types';
+import type { Category, Expense, ExpenseLine, Filter } from '../types';
 import { sumAmounts, timelineByCategory, totalsByCategory, totalsByVendor } from '../lib/filters';
-import type { PriceImpact } from '../lib/prices';
+import type { PriceImpact, PurchasePrice } from '../lib/prices';
 import { formatBucket, formatDate, formatRub, formatRubShort } from '../lib/format';
 
 const signedRub = (n: number) => `${n > 0 ? '+' : ''}${formatRub(n)}`;
@@ -41,7 +43,9 @@ function Kpi({
     <>
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-slate-500">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 group-hover:bg-blue-50 group-hover:text-accent">{icon}</span>
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 group-hover:bg-blue-50 group-hover:text-accent">
+            {icon}
+          </span>
           <span className="truncate">{label}</span>
         </span>
         {badge}
@@ -84,6 +88,8 @@ export function Dashboard({
   filter,
   awaiting,
   impacts,
+  lines,
+  points,
   onToggleCategory,
   onOpenAwaiting,
   onOpenDocument,
@@ -101,6 +107,8 @@ export function Dashboard({
   awaiting: { count: number; total: number };
   /** Сводка по товарам за текущий период. */
   impacts: PriceImpact[];
+  lines: ExpenseLine[];
+  points: PurchasePrice[];
   onToggleCategory: (id: string) => void;
   onOpenAwaiting: () => void;
   onOpenDocument: (id: string) => void;
@@ -111,9 +119,31 @@ export function Dashboard({
   const byVendor = useMemo(() => totalsByVendor(expenses, 10), [expenses]);
   const { buckets, granularity } = useMemo(() => timelineByCategory(expenses, filter), [expenses, filter]);
   const chart = useMemo(() => buckets.map((b) => ({ ...b, label: formatBucket(b.key) })), [buckets]);
+  const [compare, setCompare] = useState<PriceImpact | null>(null);
+  const [direction, setDirection] = useState<'all' | 'up' | 'down'>('all');
   const [expanded, setExpanded] = useState(false);
   const report = useRef<HTMLHeadingElement>(null);
+  const allocations = useMemo(() => {
+    const byCategory = new Map<string, { cents: number; rows: ReturnType<typeof allocateDocuments> }>();
+    for (const row of allocateDocuments(expenses, lines)) {
+      const group = byCategory.get(row.category) ?? { cents: 0, rows: [] };
+      group.cents += row.cents;
+      group.rows.push(row);
+      byCategory.set(row.category, group);
+    }
+    return [...byCategory].sort((a, b) => b[1].cents - a[1].cents);
+  }, [expenses, lines]);
+  const currentIds = new Set(expenses.map((e) => e.id));
+  const goods = lines.filter((l) => currentIds.has(l.expenseId) && !l.meta?.service);
+  const comparable = new Set(impacts.map((x) => x.current.lineId));
+  const priced = new Set(points.map((x) => x.lineId));
+  const groups = [
+    { name: 'Сопоставлено', rows: goods.filter((l) => comparable.has(l.id)) },
+    { name: 'Первая сопоставимая цена', rows: goods.filter((l) => priced.has(l.id) && !comparable.has(l.id)) },
+    { name: 'Требуют уточнения', rows: goods.filter((l) => !priced.has(l.id)) },
+  ];
   const changes = impacts.filter((row) => row.amount !== 0);
+  const visible = changes.filter((x) => direction === 'all' || (direction === 'up' ? x.amount > 0 : x.amount < 0));
   const totalImpact = changes.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) / 100;
   const increases = changes.reduce((sum, row) => sum + Math.max(0, Math.round(row.amount * 100)), 0) / 100;
   const catById = new Map(categories.map((c) => [c.id, c]));
@@ -128,12 +158,17 @@ export function Dashboard({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
           icon={<IconWallet />}
-          label="Расходы за период"
+          label="Зарегистрировано по документам"
           value={formatRub(total)}
           badge={delta !== null ? <DeltaBadge pct={delta} title="К тому же сроку прошлого периода" /> : undefined}
           hint={
             <>
-              {count} {count % 10 === 1 && count % 100 !== 11 ? 'заявка' : [2, 3, 4].includes(count % 10) && ![12, 13, 14].includes(count % 100) ? 'заявки' : 'заявок'}
+              {count}{' '}
+              {count % 10 === 1 && count % 100 !== 11
+                ? 'заявка'
+                : [2, 3, 4].includes(count % 10) && ![12, 13, 14].includes(count % 100)
+                  ? 'заявки'
+                  : 'заявок'}
               {delta !== null && ' · к прошлому периоду'}
             </>
           }
@@ -149,8 +184,11 @@ export function Dashboard({
           icon={<IconTrendUp />}
           label="Влияние цен"
           value={impacts.length ? signedRub(totalImpact) : '—'}
-          hint={impacts.length ? 'К предыдущим закупкам · за период' : 'Нет сопоставимых закупок'}
-          onClick={() => { report.current?.focus(); report.current?.scrollIntoView({ block: 'start' }); }}
+          hint={impacts.length ? 'Чистое влияние · к закупкам предприятия' : 'Нет сопоставимых закупок'}
+          onClick={() => {
+            report.current?.focus();
+            report.current?.scrollIntoView({ block: 'start' });
+          }}
         />
         <Kpi
           icon={<IconPie />}
@@ -162,7 +200,11 @@ export function Dashboard({
       </div>
 
       <div className="grid gap-4 xl:grid-cols-5">
-        <Panel title="Расходы по времени" subtitle={`${granularity === 'day' ? 'По дням' : 'По месяцам'}, ₽ · цвет — направление`} className="xl:col-span-3">
+        <Panel
+          title="Расходы по времени"
+          subtitle={`${granularity === 'day' ? 'По дням' : 'По месяцам'}, ₽ · цвет — направление`}
+          className="xl:col-span-3"
+        >
           {count === 0 ? (
             <Empty />
           ) : (
@@ -171,8 +213,20 @@ export function Dashboard({
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chart} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
                     <CartesianGrid stroke="#E2E8F0" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }} tickLine={false} axisLine={{ stroke: '#E2E8F0' }} minTickGap={16} />
-                    <YAxis tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }} tickLine={false} axisLine={false} width={52} tickFormatter={(v: number) => formatRubShort(v)} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }}
+                      tickLine={false}
+                      axisLine={{ stroke: '#E2E8F0' }}
+                      minTickGap={16}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }}
+                      tickLine={false}
+                      axisLine={false}
+                      width={52}
+                      tickFormatter={(v: number) => formatRubShort(v)}
+                    />
                     <Tooltip
                       cursor={{ fill: '#F1F5F9' }}
                       content={({ active, payload }) => {
@@ -267,35 +321,49 @@ export function Dashboard({
                 </div>
               </div>
               <ul className="flex w-full min-w-0 flex-1 flex-col">
-              {byCat.map((c) => {
-                const on = filter.categoryIds.includes(c.id);
-                return (
-                  <li key={c.id}>
-                    <button
-                      onClick={() => onToggleCategory(c.id)}
-                      aria-pressed={on}
-                      className={`flex w-full items-baseline justify-between gap-3 rounded px-2 py-1.5 text-left text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-accent ${on ? 'bg-slate-100' : ''}`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c.color }} />
-                        <span className="truncate font-medium" title={c.name}>
-                          {c.name}
+                {byCat.map((c) => {
+                  const on = filter.categoryIds.includes(c.id);
+                  return (
+                    <li key={c.id}>
+                      <button
+                        onClick={() => onToggleCategory(c.id)}
+                        aria-pressed={on}
+                        className={`flex w-full items-baseline justify-between gap-3 rounded px-2 py-1.5 text-left text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-accent ${on ? 'bg-slate-100' : ''}`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c.color }} />
+                          <span className="truncate font-medium" title={c.name}>
+                            {c.name}
+                          </span>
                         </span>
-                      </span>
-                      <span className="num shrink-0 text-[13px]">
-                        {(c.share * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%
-                        <span className="ml-2 text-slate-400">{formatRubShort(c.total)}</span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
+                        <span className="num shrink-0 text-[13px]">
+                          {(c.share * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%
+                          <span className="ml-2 text-slate-400">{formatRubShort(c.total)}</span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
         </Panel>
       </div>
 
+      <Panel title="По товарным категориям" subtitle="Строки документов за выбранный период">
+        {allocations.map(([name, group]) => (
+          <details key={name}>
+            <summary className="cursor-pointer text-sm">
+              {name} · {formatRub(group.cents / 100)}
+            </summary>
+            {group.rows.map((r, i) => (
+              <button className="link block" key={i} onClick={() => onOpenDocument(r.expense.id)}>
+                {r.name} · № {r.expense.documentNumber} · {formatRub(r.cents / 100)}
+              </button>
+            ))}
+          </details>
+        ))}
+      </Panel>
       {recent}
 
       <div className="grid gap-4 xl:grid-cols-2">
@@ -305,9 +373,17 @@ export function Dashboard({
           ) : (
             <ul className="mt-3 flex flex-col gap-2.5">
               {byVendor.map((v) => (
-                <li key={v.vendor}>
+                <li key={v.key}>
                   <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="min-w-0 truncate font-medium">{v.vendor}</span>
+                    <details className="min-w-0">
+                      <summary>{v.vendor}</summary>
+                      <small>{v.documents[0]?.vendorInn || 'Сверьте ИНН в карточке документа'}</small>
+                      {v.documents.map((e) => (
+                        <button className="link block text-xs" key={e.id} onClick={() => onOpenDocument(e.id)}>
+                          {e.vendor} · № {e.documentNumber} · {formatRub(e.amount)}
+                        </button>
+                      ))}
+                    </details>
                     <span className="num shrink-0 text-[13px]">
                       {formatRub(v.total)} <span className="text-slate-400">· {v.count}</span>
                     </span>
@@ -322,27 +398,76 @@ export function Dashboard({
         </Panel>
 
         <section className="card min-w-0 p-4">
-          <h2 className="scroll-mt-20 text-sm font-bold" tabIndex={-1} ref={report}>Влияние изменения цен</h2>
-          <p className="text-xs text-slate-500">Разница в цене за единицу × количество в текущей закупке. Сверху — самые крупные изменения в рублях.</p>
-          {changes.length > 0 && <p className="mt-2 text-[13px]">
-            Рост затрат <strong>{formatRub(increases)}</strong> · Снижение <strong>{formatRub(increases - totalImpact)}</strong>
-          </p>}
-          {changes.length === 0 ? (
-            <Empty text={impacts.length ? 'В сопоставимых закупках цены не изменились' : 'Для сравнения нужна закупка того же товара за более раннюю дату'} />
+          <h2 className="scroll-mt-20 text-sm font-bold" tabIndex={-1} ref={report}>
+            Влияние изменения цен
+          </h2>
+          <p className="text-xs text-slate-500">
+            База — предыдущая сопоставимая закупка предприятия за более раннюю дату. Сверху — самые крупные изменения в рублях.
+          </p>
+          <p className="text-xs">При нескольких счетах за прошлую дату выбирается последний по номеру, затем по ID документа и строки.</p>
+          <p className="mt-2 text-sm">
+            Товарные и ещё не классифицированные строки за период · {formatRub(goods.reduce((s, l) => s + Math.round(l.lineTotal * 100), 0) / 100)}
+          </p>
+          {groups.map((g) => (
+            <details key={g.name} className="text-sm">
+              <summary>
+                {g.name} · {g.rows.length} · {formatRub(g.rows.reduce((s, l) => s + Math.round(l.lineTotal * 100), 0) / 100)}
+              </summary>
+              {g.rows.map((l) => (
+                <button key={l.id} className="link block" onClick={() => onOpenDocument(l.expenseId)}>
+                  {l.rawName} · {formatRub(l.lineTotal)}
+                </button>
+              ))}
+            </details>
+          ))}
+          {
+            <p className="mt-2 text-[13px]">
+              Рост затрат <strong>{formatRub(increases)}</strong> · Снижение <strong>{formatRub(increases - totalImpact)}</strong> · Чистое влияние{' '}
+              <strong>{signedRub(totalImpact)}</strong>
+            </p>
+          }
+          {changes.length > 0 && (
+            <label className="text-xs">
+              Показать{' '}
+              <select value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
+                <option value="all">Все изменения</option>
+                <option value="up">Рост</option>
+                <option value="down">Снижение</option>
+              </select>
+            </label>
+          )}
+          {visible.length === 0 ? (
+            <Empty
+              text={
+                changes.length
+                  ? 'Нет изменений в выбранном направлении'
+                  : impacts.length
+                    ? 'В сопоставимых закупках цены не изменились'
+                    : 'Для сравнения нужна закупка того же товара за более раннюю дату'
+              }
+            />
           ) : (
             <ul className="mt-3 divide-y divide-line">
-              {(expanded ? changes : changes.slice(0, 5)).map(({ product, current, previous, amount, percent }) => (
-                <li key={JSON.stringify([current.expenseId, product.id])} className="space-y-1 py-2.5 text-[13px]">
+              {(expanded ? visible : visible.slice(0, 5)).map(({ product, current, previous, amount, percent }) => (
+                <li key={current.lineId ?? JSON.stringify([current.expenseId, product.id])} className="space-y-1 py-2.5 text-[13px]">
                   <div className="flex items-baseline justify-between gap-2">
-                    <button className="link text-left" onClick={() => onOpenProduct(product.id)}>{product.name}</button>
+                    <button className="link text-left" onClick={() => onOpenProduct(product.id)}>
+                      {product.name}
+                    </button>
                     <span className={`num shrink-0 font-semibold ${amount > 0 ? 'text-warn' : 'text-ok'}`}>{signedRub(amount)}</span>
                   </div>
-                  <p>{formatRub(previous.unitPrice)} → {formatRub(current.unitPrice)}/{product.unit}
-                    {percent !== null && ` (${pctText(percent)})`} · {current.quantity.toLocaleString('ru-RU')} {product.unit}</p>
+                  <button className="link" onClick={() => setCompare({ product, current, previous, amount, percent })}>
+                    Сравнить строки
+                  </button>
+                  <p>
+                    {formatRub(previous.unitPrice)} → {formatRub(current.unitPrice)}/{product.unit}
+                    {percent !== null && ` (${pctText(percent)})`} · {current.quantity.toLocaleString('ru-RU')} {product.unit}
+                  </p>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                     {[previous, current].map((p, i) => (
                       <button key={p.expenseId} className="link text-left" onClick={() => onOpenDocument(p.expenseId)}>
-                        {i ? 'Текущий' : 'Предыдущий'} · {p.documentNumber && `№ ${p.documentNumber} · `}{formatDate(p.date)} · {p.vendor}
+                        {i ? 'Текущий' : 'Предыдущий'} · {p.rawName} · {p.docQuantity} {p.docUnit} · {p.documentNumber && `№ ${p.documentNumber} · `}
+                        {formatDate(p.date)} · {p.vendor}
                       </button>
                     ))}
                   </div>
@@ -350,10 +475,13 @@ export function Dashboard({
               ))}
             </ul>
           )}
-          {changes.length > 5 && <button className="link mt-2" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            {expanded ? 'Свернуть' : `Все изменения (${changes.length})`}
-          </button>}
+          {visible.length > 5 && (
+            <button className="link mt-2" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? 'Свернуть' : `Все изменения (${visible.length})`}
+            </button>
+          )}
         </section>
+        {compare && <PriceComparison change={compare} onClose={() => setCompare(null)} />}
       </div>
     </div>
   );

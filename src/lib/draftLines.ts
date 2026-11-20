@@ -66,7 +66,9 @@ export function draftLinesToInput(lines: DraftLine[], idByName: Map<string, stri
   return lines.map((l, position) => {
     const productId = l.notGoods ? null : (l.productId ?? (l.newProduct ? (idByName.get(key(l.newProduct.name)) ?? null) : null));
     return {
+      id: l.savedId,
       position,
+      meta: { ...l.meta, service: l.notGoods, confirmed: !!productId && (l.meta?.confirmed === true || !!l.newProduct?.name.trim()) },
       rawName: l.rawName.trim(),
       productId,
       docQuantity: parseQuantity(l.docQuantity),
@@ -96,9 +98,11 @@ export function aliasUpdates(inputs: ExpenseLineInput[][], products: Product[]):
 export function lineToDraft(l: ExpenseLine): DraftLine {
   return {
     key: crypto.randomUUID(),
+    savedId: l.id,
     rawName: l.rawName,
     productId: l.productId,
-    notGoods: l.productId === null,
+    meta: l.meta,
+    notGoods: l.meta?.service === true,
     docQuantity: quantityToInput(l.docQuantity),
     docUnit: l.docUnit,
     baseQuantity: quantityToInput(l.baseQuantity),

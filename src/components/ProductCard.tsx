@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from 'recharts';
-import { BASE_UNITS, type BaseUnit, type Product } from '../types';
-import type { PricePoint } from '../lib/prices';
+import { BASE_UNITS, type BaseUnit, type Expense, type ExpenseLine, type DataStore, type ModelMove, type Product } from '../types';
+import { comparisonIssue, conflictingModels, conflictingProductIds } from '../lib/modelIdentity';
+import { pricePoints, priceImpacts, type PurchasePrice, type PricePoint } from '../lib/prices';
 import { PALETTE } from '../lib/defaults';
 import { formatDate, formatRub } from '../lib/format';
+import { PriceComparison } from './PriceComparison';
+import type { PriceImpact } from '../lib/prices';
 import { Confirm, Label, Modal } from './ui';
 
 const DAY = 86_400_000;
@@ -17,6 +20,10 @@ export function ProductCard({
   product,
   products,
   points,
+  lines,
+  expenses,
+  store,
+  run,
   onOpenExpense,
   onSave,
   onMerge,
@@ -25,7 +32,11 @@ export function ProductCard({
 }: {
   product: Product;
   products: Product[];
-  points: PricePoint[];
+  points: PurchasePrice[];
+  lines: ExpenseLine[];
+  expenses: Expense[];
+  store: DataStore;
+  run: (action: () => Promise<void>, msg?: string) => Promise<boolean>;
   onOpenExpense: (expenseId: string) => void;
   onSave: (patch: { name: string; unit: BaseUnit; aliases: string[] }) => Promise<boolean>;
   onMerge: (intoId: string) => Promise<boolean>;
@@ -52,6 +63,63 @@ export function ProductCard({
   const dirty = name !== product.name || unit !== product.unit || aliases !== product.aliases.join('\n');
   const target = products.find((p) => p.id === mergeInto);
 
+  const [comparison, setComparison] = useState<PriceImpact | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [destination, setDestination] = useState('');
+  const [newName, setNewName] = useState('');
+  const [moves, setMoves] = useState<ModelMove[]>([]);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => {
+    let active = true;
+    store
+      .modelMoves(product.id)
+      .then((m) => {
+        if (active) setMoves(m);
+      })
+      .catch((e) => {
+        if (active) setLoadError(String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [store, product.id, lines]);
+  const rows = lines.filter((l) => l.productId === product.id);
+  const docs = new Map(expenses.map((e) => [e.id, e]));
+  const ids = new Set(expenses.map((e) => e.id));
+  const modelPoints = points.filter((p) => p.productId === product.id);
+  const company = priceImpacts(modelPoints, [product], ids);
+  const supplier = priceImpacts(modelPoints, [product], ids, 'vendor');
+  const preview = useMemo(() => {
+    if (!selected.length) return [];
+    const target = products.find((p) => p.id === destination) ?? { ...product, id: 'preview', aliases: [], name: newName || 'Новая модель' };
+    const names = new Set(rows.filter((l) => selected.includes(l.id)).map((l) => l.rawName));
+    const catalog = [
+      { ...product, aliases: product.aliases.filter((a) => !names.has(a) || rows.some((l) => !selected.includes(l.id) && l.rawName === a)) },
+      target,
+    ];
+    const moved = new Set(selected);
+    const revised = lines
+      .filter((l) => l.productId === product.id || l.productId === target.id)
+      .map((l) => (moved.has(l.id) ? { ...l, productId: target.id, meta: { ...l.meta, confirmed: true } } : l));
+    const conflicts = conflictingProductIds(revised, catalog);
+    const eligible = revised.filter(
+      (l) =>
+        !comparisonIssue(
+          l,
+          catalog.find((p) => p.id === l.productId),
+          conflicts,
+        ),
+    );
+    const ids = new Set(expenses.map((e) => e.id));
+    const before = priceImpacts(points, catalog, ids),
+      after = priceImpacts(pricePoints(eligible, expenses), catalog, ids);
+    return catalog.map((p) => ({
+      name: p.name,
+      before: before.filter((r) => r.product.id === p.id).reduce((v, r) => v + r.amount, 0),
+      after: after.filter((r) => r.product.id === p.id).reduce((v, r) => v + r.amount, 0),
+    }));
+  }, [selected, destination, newName, lines, expenses, points, product, products]);
+
   const act = async (fn: () => Promise<boolean>) => {
     setBusy(true);
     try {
@@ -62,7 +130,7 @@ export function ProductCard({
   };
 
   return (
-    <Modal title={product.name} subtitle={`Цена за ${product.unit} с НДС · закупок: ${history.length}`} onClose={onClose}>
+    <Modal title={product.name} subtitle={`Сопоставимые цены за ${product.unit} · закупок: ${history.length}`} onClose={onClose}>
       <div className="px-5 py-4">
         {history.length === 0 ? (
           <p className="py-6 text-center text-sm text-slate-400">Закупок этого товара пока нет.</p>
@@ -109,7 +177,14 @@ export function ProductCard({
                     }}
                   />
                   {series.map((s) => (
-                    <Scatter key={s.vendor} name={s.vendor} data={s.data} fill={s.color} isAnimationActive={false} onClick={(d) => onOpenExpense((d as unknown as PricePoint).expenseId)} />
+                    <Scatter
+                      key={s.vendor}
+                      name={s.vendor}
+                      data={s.data}
+                      fill={s.color}
+                      isAnimationActive={false}
+                      onClick={(d) => onOpenExpense((d as unknown as PricePoint).expenseId)}
+                    />
                   ))}
                 </ScatterChart>
               </ResponsiveContainer>
@@ -154,6 +229,122 @@ export function ProductCard({
         )}
       </div>
 
+      <div className="border-t p-5 text-sm">
+        <h3 className="font-bold">Сравнение закупок</h3>
+        {modelPoints.map((p) => (
+          <details key={p.lineId ?? p.expenseId}>
+            <summary>
+              {formatDate(p.date)} · {p.rawName} · {p.vendor} · {formatRub(p.unitPrice)}/{product.unit}
+            </summary>
+            {(
+              [
+                ['У этого поставщика', supplier],
+                ['С предыдущей закупкой предприятия', company],
+              ] as const
+            ).map(([label, list]) => {
+              const row = list.find((r) => r.current === p);
+              return (
+                <p key={String(label)}>
+                  {String(label)} ·{' '}
+                  {row ? (
+                    <>
+                      {row.previous.rawName} · {row.previous.vendor} · № {row.previous.documentNumber} · {formatDate(row.previous.date)} ·{' '}
+                      {formatRub(row.previous.unitPrice)} → {formatRub(p.unitPrice)} × {p.quantity} {product.unit} · {row.percent?.toFixed(2) ?? '—'}%
+                      · {formatRub(row.amount)}{' '}
+                      <button className="link" onClick={() => setComparison(row)}>
+                        Сравнить строки
+                      </button>
+                    </>
+                  ) : (
+                    'Первая сопоставимая цена'
+                  )}
+                </p>
+              );
+            })}
+          </details>
+        ))}
+        <details className="mt-4">
+          <summary className="cursor-pointer font-bold">Разделить товар</summary>
+          {rows.map((l) => {
+            const e = docs.get(l.expenseId);
+            return (
+              <label key={l.id} className="block py-1">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(l.id)}
+                  onChange={(ev) => setSelected(ev.target.checked ? [...selected, l.id] : selected.filter((id) => id !== l.id))}
+                />{' '}
+                {l.rawName} · {e?.vendor} · {e?.date} · № {e?.documentNumber} · {l.docQuantity} {l.docUnit} ·{' '}
+                {l.baseQuantity ? formatRub(l.lineTotal / l.baseQuantity) + '/' + product.unit : 'Цена неизвестна'}
+              </label>
+            );
+          })}
+          <label>
+            Перенести в
+            <select className="field" value={destination} onChange={(e) => setDestination(e.target.value)}>
+              <option value="">Новую модель</option>
+              {products
+                .filter((p) => p.id !== product.id && p.unit === product.unit)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {!destination && (
+            <input
+              className="field"
+              aria-label="Название новой модели"
+              maxLength={120}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+          )}
+          <p>
+            Будет перенесено {selected.length} из {rows.length} строк ·{' '}
+            {rows
+              .filter((l) => selected.includes(l.id))
+              .map((l) => l.rawName)
+              .join(', ')}
+          </p>
+          {preview.map((p, i) => (
+            <p key={i}>
+              Влияние цен за всю историю · {p.name} · {formatRub(p.before)} → {formatRub(p.after)}
+            </p>
+          ))}
+          <button
+            className="btn"
+            disabled={busy || !selected.length || !(destination || newName.trim())}
+            onClick={() =>
+              act(() =>
+                run(
+                  () =>
+                    store.splitModel({
+                      op: crypto.randomUUID(),
+                      src: product.id,
+                      dest: destination || crypto.randomUUID(),
+                      title: newName.trim(),
+                      ids: selected,
+                    }),
+                  'Привязки обновлены',
+                ),
+              )
+            }
+          >
+            Подтвердить перенос
+          </button>
+        </details>
+        {loadError && <p>{loadError}</p>}
+        {moves.map((m) => (
+          <p key={m.id}>
+            {m.moved_at} · {m.actor || 'Миграция'} ·{' '}
+            <button className="link" onClick={() => act(() => run(() => store.undoSplit(m.id), 'Перенос отменён'))}>
+              Отменить перенос
+            </button>
+          </p>
+        ))}
+      </div>
       <div className="border-t border-line px-5 py-4">
         <h3 className="text-sm font-bold">Товар в справочнике</h3>
         <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_120px]">
@@ -161,7 +352,7 @@ export function ProductCard({
             <input className="field" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
           </Label>
           <Label text="Единица">
-            <select className="field" value={unit} onChange={(e) => setUnit(e.target.value as BaseUnit)}>
+            <select className="field" disabled={rows.length > 0} value={unit} onChange={(e) => setUnit(e.target.value as BaseUnit)}>
               {BASE_UNITS.map((u) => (
                 <option key={u}>{u}</option>
               ))}
@@ -172,9 +363,7 @@ export function ProductCard({
           </Label>
         </div>
         {unit !== product.unit && history.length > 0 && (
-          <p className="mt-2 text-[13px] text-warn">
-            Смена единицы не пересчитывает прошлые закупки: их количество останется в «{product.unit}».
-          </p>
+          <p className="mt-2 text-[13px] text-warn">Смена единицы не пересчитывает прошлые закупки: их количество останется в «{product.unit}».</p>
         )}
         <div className="mt-3 flex justify-end">
           <button
@@ -185,7 +374,14 @@ export function ProductCard({
                 onSave({
                   name: name.trim(),
                   unit,
-                  aliases: [...new Set(aliases.split('\n').map((a) => a.trim()).filter(Boolean))].slice(0, 50),
+                  aliases: [
+                    ...new Set(
+                      aliases
+                        .split('\n')
+                        .map((a) => a.trim())
+                        .filter(Boolean),
+                    ),
+                  ].slice(0, 50),
                 }),
               )
             }
@@ -197,9 +393,16 @@ export function ProductCard({
 
       <div className="border-t border-line px-5 py-4">
         <h3 className="text-sm font-bold">Объединить с другим товаром</h3>
-        <p className="mt-1 text-[13px] text-slate-500">Если это один и тот же товар, заведённый дважды: закупки перейдут к выбранному, этот товар удалится.</p>
+        <p className="mt-1 text-[13px] text-slate-500">
+          Если это один и тот же товар, заведённый дважды: закупки перейдут к выбранному, этот товар удалится.
+        </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <select className="field min-w-0 flex-1 basis-60" value={mergeInto} onChange={(e) => setMergeInto(e.target.value)} aria-label="Товар, с которым объединить">
+          <select
+            className="field min-w-0 flex-1 basis-60"
+            value={mergeInto}
+            onChange={(e) => setMergeInto(e.target.value)}
+            aria-label="Товар, с которым объединить"
+          >
             <option value="">— выберите товар —</option>
             {products
               .filter((p) => p.id !== product.id)
@@ -209,7 +412,22 @@ export function ProductCard({
                 </option>
               ))}
           </select>
-          <button className="btn" disabled={!target || busy} onClick={() => setConfirm('merge')}>
+          <button
+            className="btn"
+            disabled={
+              !target ||
+              busy ||
+              target.unit !== product.unit ||
+              conflictingModels([
+                product.name,
+                ...product.aliases,
+                target.name,
+                ...target.aliases,
+                ...lines.filter((l) => l.productId === product.id || l.productId === target.id).map((l) => l.rawName),
+              ])
+            }
+            onClick={() => setConfirm('merge')}
+          >
             Объединить
           </button>
         </div>
@@ -219,7 +437,7 @@ export function ProductCard({
           </p>
         )}
         <div className="mt-4 text-right">
-          {history.length ? (
+          {rows.length ? (
             <span className="text-[13px] text-slate-400">Товар с закупками нельзя удалить — только объединить с другим.</span>
           ) : (
             <button className="link link-danger" disabled={busy} onClick={() => setConfirm('delete')}>
@@ -229,6 +447,7 @@ export function ProductCard({
         </div>
       </div>
 
+      {comparison && <PriceComparison change={comparison} onClose={() => setComparison(null)} />}
       {confirm === 'merge' && target && (
         <Confirm
           title="Объединить товары?"

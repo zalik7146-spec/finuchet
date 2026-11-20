@@ -2,7 +2,6 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { AppUser, BaseUnit, Category, DataStore, Expense, ExpenseInput, ExpenseLine, ExpenseLineInput, PlannedPurchase, Product, PurchaseComment, Trip } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
 import { pairKey } from './duplicates';
-import { withClientIds } from './cloudRows';
 import { TRIP_CONFLICT } from './planner';
 
 /** Убирает пробелы, переносы строк и кавычки, которые легко захватить при вставке значения в панель хостинга. */
@@ -36,6 +35,8 @@ export const cloudEnabled = Boolean(url && key);
 export const googleEnabled = cloudEnabled && import.meta.env.VITE_AUTH_GOOGLE === 'true';
 
 const client: SupabaseClient | null = cloudEnabled && !configError ? createClient(url, key) : null;
+
+export const originalBucket = client?.storage.from('invoice-originals');
 
 export function watchAuth(cb: (user: AppUser | null) => void): () => void {
   if (!client) return () => {};
@@ -145,6 +146,9 @@ interface CategoryRow {
 }
 
 interface ExpenseRow {
+  source_hash?: string;
+  import_key?: string;
+  vendor_inn?: string;
   id: string;
   date: string;
   amount: number;
@@ -173,6 +177,7 @@ interface ProductRow {
 }
 
 interface LineRow {
+  meta?: ExpenseLine['meta'];
   id: string;
   expense_id: string;
   position: number;
@@ -199,6 +204,7 @@ const toLine = (r: LineRow): ExpenseLine => ({
   expenseId: r.expense_id,
   position: r.position,
   rawName: r.raw_name,
+  meta: r.meta,
   productId: r.product_id,
   docQuantity: numOrNull(r.doc_quantity),
   docUnit: r.doc_unit,
@@ -208,7 +214,9 @@ const toLine = (r: LineRow): ExpenseLine => ({
 
 const toLineRow = (l: ExpenseLineInput, position: number) => ({
   position,
+  id: l.id,
   raw_name: l.rawName,
+  meta: l.meta ?? {},
   product_id: l.productId,
   doc_quantity: l.docQuantity,
   doc_unit: l.docUnit,
@@ -233,10 +241,13 @@ const toExpense = (r: ExpenseRow): Expense => ({
   categoryId: r.category_id,
   categoryName: r.category_name,
   vendor: r.vendor,
+  vendorInn: r.vendor_inn ?? '',
   description: r.description,
   documentNumber: r.document_number,
   sourceType: r.source_type,
   sourceFileName: r.source_file_name,
+  sourceHash: r.source_hash,
+  importKey: r.import_key,
   aiConfidence: r.ai_confidence,
   isPurchase: r.is_purchase,
   receivedAt: r.received_at ? Date.parse(r.received_at) : null,
@@ -252,10 +263,13 @@ const EXPENSE_COLUMNS: Record<Exclude<keyof ExpenseInput, 'lines'>, string> = {
   categoryId: 'category_id',
   categoryName: 'category_name',
   vendor: 'vendor',
+  vendorInn: 'vendor_inn',
   description: 'description',
   documentNumber: 'document_number',
   sourceType: 'source_type',
   sourceFileName: 'source_file_name',
+  sourceHash: 'source_hash',
+  importKey: 'import_key',
   aiConfidence: 'ai_confidence',
   isPurchase: 'is_purchase',
 };
@@ -378,7 +392,9 @@ export function createCloudStore(uid: string): DataStore {
   );
   const productsFeed = tableFeed<ProductRow, Product[]>('products', ['name'], (rows) => rows.map(toProduct));
   const linesFeed = tableFeed<LineRow, ExpenseLine[]>('expense_items', ['expense_id', 'position', 'id'], (rows) => rows.map(toLine));
-  const plannedPurchasesFeed = tableFeed<PlannedPurchaseRow, PlannedPurchase[]>('planned_purchases', ['created_at', 'id'], (rows) => rows.reverse().map(toPlannedPurchase));
+  const plannedPurchasesFeed = tableFeed<PlannedPurchaseRow, PlannedPurchase[]>('planned_purchases', ['created_at', 'id'], (rows) =>
+    rows.reverse().map(toPlannedPurchase),
+  );
   const tripsFeed = tableFeed<Trip, Trip[]>('pickup_trips', ['created_at', 'id'], (rows) => rows.reverse());
   const loadCategories = categoriesFeed.reload;
   const loadExpenses = expensesFeed.reload;
@@ -437,8 +453,13 @@ export function createCloudStore(uid: string): DataStore {
         const current = ++request;
         const comments: PurchaseComment[] = [];
         for (let from = 0; ; from += PAGE) {
-          const { data, error } = await sb.from('planned_purchase_comments').select('*')
-            .eq('purchase_id', purchaseId).order('created_at').order('id').range(from, from + PAGE - 1);
+          const { data, error } = await sb
+            .from('planned_purchase_comments')
+            .select('*')
+            .eq('purchase_id', purchaseId)
+            .order('created_at')
+            .order('id')
+            .range(from, from + PAGE - 1);
           if (!active || current !== request) return;
           if (error) return onError(error);
           comments.push(...(data as PurchaseCommentRow[]).map(toPurchaseComment));
@@ -446,11 +467,21 @@ export function createCloudStore(uid: string): DataStore {
         }
         cb(comments);
       };
-      const commentsChannel = sb.channel(`purchase-comments-${uid}-${purchaseId}-${crypto.randomUUID()}`)
-        .on('postgres_changes', {
-          event: 'INSERT', schema: 'public', table: 'planned_purchase_comments', filter: `purchase_id=eq.${purchaseId}`,
-        }, () => void reload())
-        .subscribe((status) => { if (status === 'SUBSCRIBED') void reload(); });
+      const commentsChannel = sb
+        .channel(`purchase-comments-${uid}-${purchaseId}-${crypto.randomUUID()}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'planned_purchase_comments',
+            filter: `purchase_id=eq.${purchaseId}`,
+          },
+          () => void reload(),
+        )
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED') void reload();
+        });
       void reload();
       return () => {
         active = false;
@@ -463,9 +494,15 @@ export function createCloudStore(uid: string): DataStore {
     },
     async saveTrip(input, existing) {
       if (existing) {
-        const { data } = check(await sb.from('pickup_trips')
-          .update({ ...input, revision: crypto.randomUUID() })
-          .eq('id', existing.id).eq('revision', existing.revision).select('id').maybeSingle());
+        const { data } = check(
+          await sb
+            .from('pickup_trips')
+            .update({ ...input, revision: crypto.randomUUID() })
+            .eq('id', existing.id)
+            .eq('revision', existing.revision)
+            .select('id')
+            .maybeSingle(),
+        );
         if (!data) {
           await tripsFeed.reload();
           throw new Error(TRIP_CONFLICT);
@@ -476,32 +513,28 @@ export function createCloudStore(uid: string): DataStore {
       await tripsFeed.reload();
     },
     async deleteTrip(trip) {
-      const { data } = check(await sb.from('pickup_trips').delete()
-        .eq('id', trip.id).eq('revision', trip.revision).select('id').maybeSingle());
+      const { data } = check(await sb.from('pickup_trips').delete().eq('id', trip.id).eq('revision', trip.revision).select('id').maybeSingle());
       await tripsFeed.reload();
       if (!data) throw new Error(TRIP_CONFLICT);
     },
     async addExpenses(items) {
-      const { expenses: withIds, lines: linked } = withClientIds(items);
-      const ids = withIds.map((e) => e.id);
-      check(await sb.from('expenses').insert(withIds.map(({ id, ...it }) => ({ id, ...toExpenseRow(it) }))));
-      const rows = linked.map(({ expenseId, line }) => ({ ...toLineRow(line, line.position), expense_id: expenseId }));
-      if (rows.length) {
-        const res = await sb.from('expense_items').insert(rows);
-        if (res.error) {
-          // Расход без позиций хуже, чем понятная ошибка: откатываем вставку
-          await sb.from('expenses').delete().in('id', ids);
-          throw res.error;
-        }
-        await linesFeed.reload();
-      }
+      check(await sb.rpc('insert_invoice_batch', { items: items.map((it) => ({ ...toExpenseRow(it), lines: it.lines?.map(toLineRow) ?? [] })) }));
+      await linesFeed.reload();
       await loadExpenses();
     },
-    async updateExpense(id, patch) {
-      check(await sb.from('expenses').update(toExpenseRow(patch)).eq('id', id));
+    async updateExpense(id, patch, expected) {
       if (patch.lines !== undefined) {
-        check(await sb.rpc('replace_expense_items', { target_expense: id, lines: patch.lines.map((l, pos) => toLineRow(l, pos)) }));
+        check(
+          await sb.rpc('edit_invoice', {
+            doc: id,
+            header: toExpenseRow(patch),
+            items: patch.lines.map(toLineRow),
+            expected: (expected ?? []).map((l) => ({ ...toLineRow(l, l.position), meta: l.meta ?? {} })),
+          }),
+        );
         await linesFeed.reload();
+      } else {
+        check(await sb.from('expenses').update(toExpenseRow(patch)).eq('id', id));
       }
       await loadExpenses();
     },
@@ -562,12 +595,28 @@ export function createCloudStore(uid: string): DataStore {
       return toProduct(data as ProductRow);
     },
     async updateProduct(id, patch) {
-      check(await sb.from('products').update({ ...patch, ...(patch.name !== undefined ? { name: patch.name.trim() } : {}) }).eq('id', id));
+      check(
+        await sb
+          .from('products')
+          .update({ ...patch, ...(patch.name !== undefined ? { name: patch.name.trim() } : {}) })
+          .eq('id', id),
+      );
       await productsFeed.reload();
     },
     async deleteProduct(id) {
       check(await sb.from('products').delete().eq('id', id));
       await productsFeed.reload();
+    },
+    async splitModel(request) {
+      check(await sb.rpc('split_model', request));
+      await Promise.all([productsFeed.reload(), linesFeed.reload()]);
+    },
+    async undoSplit(op) {
+      check(await sb.rpc('undo_model_split', { op }));
+      await Promise.all([productsFeed.reload(), linesFeed.reload()]);
+    },
+    async modelMoves(model) {
+      return check(await sb.rpc('model_moves_for', { model })).data ?? [];
     },
     async mergeProducts(fromId, intoId) {
       check(await sb.rpc('merge_products', { from_id: fromId, into_id: intoId }));

@@ -1,6 +1,6 @@
 import type { Category, Expense, Filter, PeriodPreset } from '../types';
 import { formatDate, toIso } from './format';
-import { normalizeVendor } from './duplicates';
+import { supplierKey } from './modelIdentity';
 
 export const PRESET_LABEL: Record<PeriodPreset, string> = {
   thisMonth: 'Текущий месяц',
@@ -59,7 +59,7 @@ export function applyFilter(expenses: Expense[], f: Filter): Expense[] {
 export function awaitingReceipt(expenses: Expense[], today = toIso(new Date())): Array<{ expense: Expense; waitingDays: number }> {
   const t = parse(today).getTime();
   return expenses
-    .filter((e) => e.isPurchase && e.receivedAt === null)
+    .filter((e) => e.isPurchase && e.receivedAt === null && e.date <= today)
     .map((expense) => ({ expense, waitingDays: Math.max(0, Math.round((t - parse(expense.date).getTime()) / DAY)) }))
     .sort((a, b) => b.waitingDays - a.waitingDays);
 }
@@ -97,9 +97,7 @@ export function totalsByCategory(expenses: Expense[], categories: Category[]): C
     row.count += 1;
     acc.set(e.categoryId, row);
   }
-  return [...acc.values()]
-    .map((r) => ({ ...r, total: round2(r.total), share: sum ? r.total / sum : 0 }))
-    .sort((a, b) => b.total - a.total);
+  return [...acc.values()].map((r) => ({ ...r, total: round2(r.total), share: sum ? r.total / sum : 0 })).sort((a, b) => b.total - a.total);
 }
 
 export interface Bucket {
@@ -187,13 +185,17 @@ export function sumInRange(expenses: Expense[], range: { from: string; to: strin
 }
 
 /** Топ поставщиков: написания одного контрагента («ООО Комус», «Комус») объединяются, показывается первое встреченное. */
-export function totalsByVendor(expenses: Expense[], limit: number): Array<{ vendor: string; total: number; count: number }> {
-  const acc = new Map<string, { vendor: string; total: number; count: number }>();
+export function totalsByVendor(
+  expenses: Expense[],
+  limit: number,
+): Array<{ vendor: string; total: number; count: number; key: string; documents: Expense[] }> {
+  const acc = new Map<string, { vendor: string; total: number; count: number; key: string; documents: Expense[] }>();
   for (const e of expenses) {
-    const k = normalizeVendor(e.vendor) || e.vendor;
-    const row = acc.get(k) ?? { vendor: e.vendor, total: 0, count: 0 };
+    const k = supplierKey(e.vendor, e.vendorInn);
+    const row = acc.get(k) ?? { vendor: e.vendor, total: 0, count: 0, key: k, documents: [] };
     row.total = round2(row.total + e.amount);
     row.count += 1;
+    row.documents.push(e);
     acc.set(k, row);
   }
   return [...acc.values()].sort((a, b) => b.total - a.total).slice(0, limit);

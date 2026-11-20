@@ -11,8 +11,10 @@ import { Dashboard } from './components/Dashboard';
 import { IconCalendar, IconCategories, IconLogout, IconMembers, IconOverview, IconPurchases, IconRegistry, Logo } from './components/icons';
 import { Duplicates } from './components/Duplicates';
 import { findDuplicatePairs } from './lib/duplicates';
-import { aliasUpdates, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
+import { parseQuantity, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
+import { matchingModel, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
+import { fileDigest, saveOriginal } from './lib/originals';
 import { ProductCard } from './components/ProductCard';
 import { Products } from './components/Products';
 import { ExpenseView } from './components/ExpenseView';
@@ -53,11 +55,19 @@ export default function App() {
   const [view, setView] = useState<View>('dashboard');
   const [navOpen, setNavOpen] = useState(false);
   const [menuHidden, setMenuHidden] = useState(() => {
-    try { return localStorage.getItem('finuchet-menu-hidden') === 'true'; } catch { return false; }
+    try {
+      return localStorage.getItem('finuchet-menu-hidden') === 'true';
+    } catch {
+      return false;
+    }
   });
   const toggleDesktopMenu = () => {
     setMenuHidden(!menuHidden);
-    try { localStorage.setItem('finuchet-menu-hidden', String(!menuHidden)); } catch { /* настройка действует в этой вкладке */ }
+    try {
+      localStorage.setItem('finuchet-menu-hidden', String(!menuHidden));
+    } catch {
+      /* настройка действует в этой вкладке */
+    }
   };
   const [filter, setFilter] = useState<Filter>({ preset: 'thisMonth', from: '', to: '', categoryIds: [], search: '' });
   const [review, setReview] = useState<Review | null>(null);
@@ -86,10 +96,7 @@ export default function App() {
     });
   }, []);
 
-  const store: DataStore | null = useMemo(
-    () => (user ? (cloudEnabled ? createCloudStore(user.uid) : createLocalStore()) : null),
-    [user],
-  );
+  const store: DataStore | null = useMemo(() => (user ? (cloudEnabled ? createCloudStore(user.uid) : createLocalStore()) : null), [user]);
 
   useEffect(() => {
     if (!store) return;
@@ -119,14 +126,20 @@ export default function App() {
           store.subscribeDismissals(setDismissals, fail),
           store.subscribeProducts(setProducts, fail),
           store.subscribeLines(setLines, fail),
-          store.subscribeCategories((c) => setCategories([...c].sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name, 'ru'))), fail),
-          store.subscribeExpenses((e) => {
-            setExpenses(e);
-            setLoading(false);
-          }, (e) => {
-            setLoading(false);
-            fail(e);
-          }),
+          store.subscribeCategories(
+            (c) => setCategories([...c].sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name, 'ru'))),
+            fail,
+          ),
+          store.subscribeExpenses(
+            (e) => {
+              setExpenses(e);
+              setLoading(false);
+            },
+            (e) => {
+              setLoading(false);
+              fail(e);
+            },
+          ),
         ];
       });
     return () => {
@@ -138,7 +151,12 @@ export default function App() {
   // Единый срез: от него работают KPI, графики, таблица и экспорт в Excel
   const filteredExpenses = useMemo(() => applyFilter(expenses, filter), [expenses, filter]);
   const duplicatePairs = useMemo(() => findDuplicatePairs(expenses, dismissals), [expenses, dismissals]);
-  const points = useMemo(() => pricePoints(lines, expenses), [lines, expenses]);
+  const eligible = useMemo(() => {
+    const catalog = new Map(products.map((p) => [p.id, p]));
+    const conflicts = conflictingProductIds(lines, products);
+    return lines.filter((l) => !comparisonIssue(l, catalog.get(l.productId ?? ''), conflicts));
+  }, [lines, products]);
+  const points = useMemo(() => pricePoints(eligible, expenses), [eligible, expenses]);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [purchasesTab, setPurchasesTab] = useState<'awaiting' | 'products'>('awaiting');
   const scopedExpenses = useMemo(() => applyFilter(expenses, { ...filter, preset: 'all' }), [expenses, filter]);
@@ -146,7 +164,7 @@ export default function App() {
     const ids = new Set(scopedExpenses.map((e) => e.id));
     return points.filter((p) => ids.has(p.expenseId));
   }, [points, scopedExpenses]);
-  const impacts = useMemo(() => priceImpacts(scopedPoints, products, new Set(filteredExpenses.map((e) => e.id))), [scopedPoints, products, filteredExpenses]);
+  const impacts = useMemo(() => priceImpacts(points, products, new Set(filteredExpenses.map((e) => e.id))), [points, products, filteredExpenses]);
   const [openProductId, setOpenProductId] = useState<string | null>(null);
   const openProduct = openProductId ? products.find((p) => p.id === openProductId) : undefined;
   const previousTotal = useMemo(() => {
@@ -161,23 +179,42 @@ export default function App() {
   }, [expenses]);
   const summaries = useMemo(() => {
     const { from, to } = periodRange(filter);
-    return productSummaries(products, scopedPoints, lines, scopedExpenses, from, to);
-  }, [products, scopedPoints, lines, scopedExpenses, filter]);
+    return productSummaries(products, scopedPoints, lines, scopedExpenses, from, to, points);
+  }, [products, scopedPoints, lines, scopedExpenses, filter, points]);
   const viewing = viewingId ? expenses.find((e) => e.id === viewingId) : undefined;
 
   /** «В прошлый раз дешевле»: сравнение строки черновика с прошлыми закупками того же товара. */
   const lineInsight = (draft: Draft, line: DraftLine) => {
     const product = line.productId ? products.find((p) => p.id === line.productId) : undefined;
     if (!product || line.notGoods || !isValidIsoDate(draft.date)) return null;
+    if (!line.meta?.vat || !line.meta.freight || !line.meta.finalTotal) return null;
+    if (
+      comparisonIssue(
+        {
+          id: line.key,
+          expenseId: '',
+          position: 0,
+          rawName: line.rawName,
+          productId: line.productId,
+          docUnit: line.docUnit,
+          docQuantity: parseQuantity(line.docQuantity),
+          baseQuantity: parseQuantity(line.baseQuantity),
+          lineTotal: parseAmount(line.lineTotal),
+          meta: line.meta,
+        },
+        product,
+      )
+    )
+      return null;
+    const comparable = points.filter((p) => p.basis === [line.meta?.vat, line.meta?.freight].join('/'));
     const price = lineUnitPrice(line);
-    return price === null ? null : { product, insight: priceInsight(product.id, price, draft.date, points, draft.id) };
+    return price === null ? null : { product, insight: priceInsight(product.id, price, draft.date, comparable, draft.id) };
   };
   const renderLineHint = (draft: Draft, line: DraftLine) => {
     const r = lineInsight(draft, line);
     return r ? <PriceHint insight={r.insight} unit={r.product.unit} onOpen={setViewingId} /> : null;
   };
-  const countPriceRises = (draft: Draft, list: DraftLine[]) =>
-    list.filter((l) => (lineInsight(draft, l)?.insight.deltaPct ?? 0) > 1).length;
+  const countPriceRises = (draft: Draft, list: DraftLine[]) => list.filter((l) => (lineInsight(draft, l)?.insight.deltaPct ?? 0) > 0).length;
 
   const run = async (action: () => Promise<void>, okText?: string) => {
     try {
@@ -196,6 +233,21 @@ export default function App() {
     try {
       const drafts = await extractExpenses(input, categories, products, await getAccessToken());
       if (extractToken.current !== token) return; // пользователь закрыл окно
+      const hash = input.file ? await fileDigest(input.file) : undefined;
+      if (extractToken.current !== token) return;
+      for (const [index, draft] of drafts.entries()) {
+        draft.sourceHash = hash;
+        draft.importKey = hash ? hash + '-' + index : undefined;
+        for (const line of draft.lines) {
+          if (line.notGoods) continue;
+          const model = matchingModel(line, draft.vendor, draft.vendorInn, products, lines, expenses);
+          const suggestion = products.find((p) => p.id === line.productId);
+          line.candidate = suggestion && !conflictingModels([line.rawName, suggestion.name, ...suggestion.aliases]) ? suggestion.name : line.rawName;
+          line.productId = model?.id ?? null;
+          line.meta = { ...line.meta, confirmed: !!model };
+          line.newProduct = undefined;
+        }
+      }
       setReview({ state: 'ready', mode: 'new', drafts, sourceFile: input.file });
     } catch (e) {
       if (extractToken.current !== token) return;
@@ -216,10 +268,13 @@ export default function App() {
     categoryId: d.categoryId,
     categoryName: categories.find((c) => c.id === d.categoryId)?.name ?? '',
     vendor: d.vendor.trim(),
+    vendorInn: d.vendorInn?.trim(),
     description: d.description.trim(),
     documentNumber: d.documentNumber.trim(),
     sourceType: d.sourceType,
     sourceFileName: d.sourceFileName,
+    sourceHash: d.sourceHash,
+    importKey: d.importKey,
     aiConfidence: d.aiConfidence,
     isPurchase: d.isPurchase,
     lines: linesForSave(d, idByName),
@@ -228,21 +283,20 @@ export default function App() {
   /** Сохранение пакета: сначала новые товары справочника, затем расходы с позициями, затем новые названия в алиасы товаров. */
   const persistDrafts = async (drafts: Draft[]) => {
     if (!store) return;
+    const hash = drafts.find((d) => d.sourceHash)?.sourceHash;
+    if (hash && review?.state === 'ready' && review.sourceFile) await saveOriginal(hash, review.sourceFile);
     const idByName = new Map(products.map((p) => [p.name.trim().toLowerCase(), p.id]));
-    let catalog = products;
-    for (const np of newProductsToCreate(drafts.map((d) => d.lines), products)) {
+    for (const np of newProductsToCreate(
+      drafts.map((d) => d.lines),
+      products,
+    )) {
       const created = await store.addProduct(np);
       idByName.set(created.name.trim().toLowerCase(), created.id);
-      catalog = [...catalog, created];
     }
     const inputs = drafts.map((d) => toInput(d, idByName));
     const editing = drafts.length === 1 && drafts[0].id;
-    if (editing) await store.updateExpense(drafts[0].id!, inputs[0]);
+    if (editing) await store.updateExpense(drafts[0].id!, inputs[0], drafts[0].savedLines);
     else await store.addExpenses(inputs);
-    for (const [productId, extra] of aliasUpdates(inputs.map((i) => i.lines ?? []), catalog)) {
-      const p = catalog.find((x) => x.id === productId)!;
-      await store.updateProduct(productId, { aliases: [...p.aliases, ...extra] });
-    }
   };
 
   const saveDrafts = async (drafts: Draft[]) => {
@@ -265,14 +319,18 @@ export default function App() {
           date: e.date,
           amount: amountToInput(e.amount),
           vendor: e.vendor,
+          vendorInn: e.vendorInn,
           description: e.description,
           documentNumber: e.documentNumber,
           categoryId: e.categoryId,
           sourceType: e.sourceType,
           sourceFileName: e.sourceFileName,
+          sourceHash: e.sourceHash,
+          importKey: e.importKey,
           aiConfidence: e.aiConfidence,
           isPurchase: e.isPurchase,
           purchaseTouched: true,
+          savedLines: lines.filter((l) => l.expenseId === e.id),
           lines: lines
             .filter((l) => l.expenseId === e.id)
             .sort((a, b) => a.position - b.position)
@@ -311,7 +369,7 @@ export default function App() {
     setExporting(true);
     try {
       const { downloadExcel } = await import('./lib/excel');
-      await downloadExcel(filteredExpenses, categories, filter, lines, products);
+      await downloadExcel(filteredExpenses, categories, filter, lines, products, impacts);
       notify('ok', `Отчёт сформирован: ${filteredExpenses.length} заяв. за период «${periodLabel(filter)}».`);
     } catch (e) {
       console.error(e);
@@ -348,7 +406,8 @@ export default function App() {
           <div className="text-lg font-bold">ФинУчет ИИ</div>
           <h1 className="mt-6 text-xl font-bold">Нет доступа к реестру</h1>
           <p className="mt-3 text-sm text-slate-500">
-            Вы вошли как <span className="font-semibold text-ink">{user.email}</span>, но этой почты нет в списке участников. Попросите коллегу добавить её в разделе «Участники».
+            Вы вошли как <span className="font-semibold text-ink">{user.email}</span>, но этой почты нет в списке участников. Попросите коллегу
+            добавить её в разделе «Участники».
           </p>
           <button className="btn mt-6 w-full" onClick={() => signOut().catch(fail)}>
             Выйти и войти под другой почтой
@@ -418,7 +477,10 @@ export default function App() {
           })}
         </nav>
         <div className="flex items-center gap-2.5 border-t border-line p-3">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[13px] font-bold text-slate-600 uppercase" aria-hidden="true">
+          <span
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[13px] font-bold text-slate-600 uppercase"
+            aria-hidden="true"
+          >
             {(cloudEnabled ? user.email : user.name).slice(0, 1)}
           </span>
           <div className="min-w-0 flex-1">
@@ -428,7 +490,12 @@ export default function App() {
             {!cloudEnabled && <div className="truncate text-xs text-slate-500">данные в этом браузере</div>}
           </div>
           {cloudEnabled && (
-            <button className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-ink" title="Выйти" aria-label="Выйти" onClick={() => signOut().catch(fail)}>
+            <button
+              className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-ink"
+              title="Выйти"
+              aria-label="Выйти"
+              onClick={() => signOut().catch(fail)}
+            >
               <IconLogout />
             </button>
           )}
@@ -437,20 +504,34 @@ export default function App() {
 
       <div className={`flex min-w-0 flex-1 flex-col ${menuHidden ? '' : 'lg:pl-[208px]'}`}>
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-white px-4 sm:px-6">
-          <button className="btn !px-2.5 lg:hidden" onClick={() => setNavOpen(true)} aria-label="Открыть меню" aria-controls="site-menu" aria-expanded={navOpen}>
+          <button
+            className="btn !px-2.5 lg:hidden"
+            onClick={() => setNavOpen(true)}
+            aria-label="Открыть меню"
+            aria-controls="site-menu"
+            aria-expanded={navOpen}
+          >
             ☰
           </button>
-          <button className="btn !hidden !px-2.5 lg:!inline-flex" onClick={toggleDesktopMenu}
-            aria-controls="site-menu" aria-expanded={!menuHidden} aria-label={menuHidden ? 'Показать боковое меню' : 'Скрыть боковое меню'}
-            title={menuHidden ? 'Показать боковое меню' : 'Скрыть боковое меню'}>
+          <button
+            className="btn !hidden !px-2.5 lg:!inline-flex"
+            onClick={toggleDesktopMenu}
+            aria-controls="site-menu"
+            aria-expanded={!menuHidden}
+            aria-label={menuHidden ? 'Показать боковое меню' : 'Скрыть боковое меню'}
+            title={menuHidden ? 'Показать боковое меню' : 'Скрыть боковое меню'}
+          >
             <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-              <rect x="2" y="3" width="16" height="14" rx="2" /><path d="M7 3v14" />
+              <rect x="2" y="3" width="16" height="14" rx="2" />
+              <path d="M7 3v14" />
             </svg>
           </button>
           <div className="min-w-0 flex-1 truncate text-sm">
             <span className="hidden text-slate-400 sm:inline">ФинУчет ИИ / </span>
             <span className="font-bold">{title}</span>
-            {(view === 'dashboard' || view === 'registry') && <span className="num ml-2 hidden text-xs text-slate-500 md:inline">{periodLabel(filter)}</span>}
+            {(view === 'dashboard' || view === 'registry') && (
+              <span className="num ml-2 hidden text-xs text-slate-500 md:inline">{periodLabel(filter)}</span>
+            )}
           </div>
           {view !== 'planner' && (
             <button
@@ -467,7 +548,8 @@ export default function App() {
         <main className="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 p-4 sm:p-6">
           {!cloudEnabled && (
             <p className="text-[13px] text-slate-500">
-              <span className="font-semibold text-warn">Демо-режим.</span> Вход и облачная синхронизация включатся после добавления ключей Supabase в файл .env.
+              <span className="font-semibold text-warn">Демо-режим.</span> Вход и облачная синхронизация включатся после добавления ключей Supabase в
+              файл .env.
             </p>
           )}
 
@@ -495,7 +577,7 @@ export default function App() {
                 {purchasesTab === 'products' && <FilterBar filter={filter} categories={categories} onChange={setFilter} />}
               </div>
               {purchasesTab === 'awaiting' ? (
-                <Purchases expenses={expenses} onReceived={(e) => toggleReceived(e.id, true)} />
+                <Purchases products={products} lines={lines} expenses={expenses} onReceived={(e) => toggleReceived(e.id, true)} />
               ) : (
                 <Products summaries={summaries} periodLabel={periodLabel(filter)} onOpen={setOpenProductId} />
               )}
@@ -539,6 +621,8 @@ export default function App() {
                           categories={categories}
                           filter={filter}
                           awaiting={awaitingTotals}
+                          lines={lines}
+                          points={points}
                           impacts={impacts}
                           onToggleCategory={toggleCategory}
                           onOpenAwaiting={() => {
@@ -547,7 +631,9 @@ export default function App() {
                           }}
                           onOpenDocument={setViewingId}
                           onOpenProduct={setOpenProductId}
-                          recent={<Registry {...registryProps} expenses={recentFirst(filteredExpenses)} limit={8} onShowAll={() => setView('registry')} />}
+                          recent={
+                            <Registry {...registryProps} expenses={recentFirst(filteredExpenses)} limit={8} onShowAll={() => setView('registry')} />
+                          }
                         />
                       )}
                     </>
@@ -572,7 +658,21 @@ export default function App() {
 
       {review?.state === 'loading' && <ReviewSkeleton source={review.source} onClose={closeReview} />}
       {review?.state === 'ready' && (
-        <ReviewDialog key={review.drafts[0]?.key ?? 'empty'} mode={review.mode} initial={review.drafts} sourceFile={review.sourceFile} categories={categories} products={products} renderLineHint={renderLineHint} countPriceRises={countPriceRises} expenses={expenses} onToggleReceived={toggleReceived} onSave={saveDrafts} onClose={closeReview} />
+        <ReviewDialog
+          key={review.drafts[0]?.key ?? 'empty'}
+          mode={review.mode}
+          initial={review.drafts}
+          savedLines={lines}
+          sourceFile={review.sourceFile}
+          categories={categories}
+          products={products}
+          renderLineHint={renderLineHint}
+          countPriceRises={countPriceRises}
+          expenses={expenses}
+          onToggleReceived={toggleReceived}
+          onSave={saveDrafts}
+          onClose={closeReview}
+        />
       )}
 
       {toDelete && (
@@ -609,6 +709,10 @@ export default function App() {
           product={openProduct}
           products={products}
           points={points}
+          lines={lines}
+          expenses={expenses}
+          store={store!}
+          run={run}
           onOpenExpense={setViewingId}
           onSave={(patch) => (store ? run(() => store.updateProduct(openProduct.id, patch), 'Товар сохранён.') : Promise.resolve(false))}
           onMerge={(intoId) => (store ? run(() => store.mergeProducts(openProduct.id, intoId), 'Товары объединены.') : Promise.resolve(false))}
@@ -616,7 +720,7 @@ export default function App() {
           onClose={() => setOpenProductId(null)}
         />
       )}
-      {viewing && <ExpenseView expense={viewing} onClose={() => setViewingId(null)} />}
+      {viewing && <ExpenseView lines={lines} products={products} expense={viewing} onClose={() => setViewingId(null)} />}
       <Toasts items={toasts} onDismiss={dismiss} />
     </div>
   );

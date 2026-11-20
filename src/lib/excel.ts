@@ -1,3 +1,6 @@
+import { comparisonIssue, conflictingProductIds } from './modelIdentity';
+import type { PriceImpact } from './prices';
+import { allocateDocuments } from './allocation';
 import type { Worksheet } from 'exceljs';
 import type { Category, Expense, ExpenseLine, Filter, Product } from '../types';
 import { periodLabel, periodRange, sumAmounts, timeline, totalsByCategory } from './filters';
@@ -78,6 +81,7 @@ export async function downloadExcel(
   filter: Filter,
   lines: ExpenseLine[] = [],
   products: Product[] = [],
+  impacts: PriceImpact[] = [],
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
@@ -164,11 +168,7 @@ export async function downloadExcel(
     dynamics.addRow([granularity === 'day' ? isoToUtcDate(b.key) : formatBucket(b.key), b.count, b.total]);
   }
   const dynLast = buckets.length + 1;
-  const dynTotal = dynamics.addRow([
-    'Итого',
-    { formula: `SUM(B2:B${dynLast})`, result: n },
-    { formula: `SUM(C2:C${dynLast})`, result: total },
-  ]);
+  const dynTotal = dynamics.addRow(['Итого', { formula: `SUM(B2:B${dynLast})`, result: n }, { formula: `SUM(C2:C${dynLast})`, result: total }]);
   if (granularity === 'day') dynamics.getColumn(1).numFmt = 'dd.mm.yyyy';
   dynamics.getColumn(1).alignment = { horizontal: 'left' };
   dynamics.getColumn(3).numFmt = RUB;
@@ -180,7 +180,7 @@ export async function downloadExcel(
   const positionRows = buildPositionsRows(expenses, lines, products);
   if (positionRows.length) {
     const positions = wb.addWorksheet('Позиции');
-    positions.addRow(['Дата', 'Поставщик', '№ документа', 'Товар', 'Позиция в документе', 'Кол-во', 'Ед.', 'Сумма с НДС', 'Цена за ед.']);
+    positions.addRow(['Дата', 'Поставщик', '№ документа', 'Товар', 'Позиция в документе', 'Кол-во', 'Ед.', 'Сумма по документу', 'Цена за ед.']);
     positionRows.forEach((r) => positions.addRow(r));
     positions.getColumn(1).numFmt = 'dd.mm.yyyy';
     positions.getColumn(1).alignment = { horizontal: 'left' };
@@ -193,6 +193,88 @@ export async function downloadExcel(
     positions.getColumn(5).width = Math.min(positions.getColumn(5).width ?? 30, 50);
   }
 
+  const effect = wb.addWorksheet('Влияние цен');
+  effect.addRow([
+    'Модель',
+    'Исходная строка',
+    'Поставщик',
+    'Дата',
+    'Документ',
+    'Исходная единица',
+    'Базовое количество',
+    'Цена',
+    'Предыдущая строка',
+    'Поставщик базы',
+    'Дата базы',
+    'Документ базы',
+    'Цена базы',
+    'Изменение, %',
+    'Эффект предприятия, ₽',
+  ]);
+  for (const { product, current, previous, percent, amount } of impacts)
+    effect.addRow([
+      product.name,
+      current.rawName,
+      current.vendor,
+      current.date,
+      current.documentNumber,
+      current.docUnit,
+      current.quantity,
+      current.unitPrice,
+      previous.rawName,
+      previous.vendor,
+      previous.date,
+      previous.documentNumber,
+      previous.unitPrice,
+      percent,
+      amount,
+    ]);
+  styleHeader(effect);
+  autoWidth(effect, [15]);
+  const coverage = wb.addWorksheet('Охват сравнения');
+  coverage.addRow([
+    'Документ',
+    'Исходная строка',
+    'Поставщик',
+    'Модель',
+    'Статус',
+    'Сумма',
+    'Ед. поставщика',
+    'Количество',
+    'Сумма после скидок',
+    'База НДС',
+    'Доставка',
+  ]);
+  const scoped = new Map(expenses.map((e) => [e.id, e]));
+  const compared = new Set(impacts.map((x) => x.current.lineId));
+  const catalog = new Map(products.map((p) => [p.id, p]));
+  const conflicts = conflictingProductIds(lines, products);
+  for (const l of lines) {
+    const doc = scoped.get(l.expenseId);
+    if (!doc) continue;
+    const p = catalog.get(l.productId ?? '');
+    coverage.addRow([
+      doc.documentNumber,
+      l.rawName,
+      doc.vendor,
+      p?.name,
+      comparisonIssue(l, p, conflicts) || (compared.has(l.id) ? 'Сопоставлено' : 'Первая сопоставимая цена'),
+      l.lineTotal,
+      l.docUnit,
+      l.docQuantity,
+      l.meta?.finalTotal ? 'да' : 'уточнить',
+      l.meta?.vat,
+      l.meta?.freight,
+    ]);
+  }
+  styleHeader(coverage);
+  autoWidth(coverage, [6]);
+  const allocation = wb.addWorksheet('Распределение');
+  allocation.addRow(['Документ', 'Направление бюджета', 'Строка', 'Товарная категория', 'Сумма']);
+  for (const r of allocateDocuments(expenses, lines))
+    allocation.addRow([r.expense.documentNumber, r.expense.categoryName, r.name, r.category, r.cents / 100]);
+  styleHeader(allocation);
+  autoWidth(allocation, [5]);
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const { from, to } = periodRange(filter);

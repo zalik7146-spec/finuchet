@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import type { Category, Draft, DraftLine, Expense, Product } from '../types';
+import type { Category, Draft, DraftLine, Expense, ExpenseLine, Product } from '../types';
+import { matchingModel } from '../lib/modelIdentity';
 import { SourcePreview } from './SourcePreview';
 import { validateLine } from '../lib/draftLines';
 import { LinesEditor } from './LinesEditor';
@@ -20,6 +21,7 @@ type Errors = Partial<Record<'vendor' | 'date' | 'amount' | 'categoryId', string
 
 function validate(d: Draft, categories: Category[]): Errors {
   const e: Errors = {};
+  if (d.vendorInn && !/^(?:\d{10}|\d{12})$/.test(d.vendorInn)) e.vendor = 'ИНН должен содержать 10 или 12 цифр';
   if (!d.vendor.trim()) e.vendor = 'Укажите контрагента';
   if (!isValidIsoDate(d.date)) e.date = 'Некорректная дата';
   const a = parseAmount(d.amount);
@@ -55,6 +57,7 @@ export function ReviewDialog({
   renderLineHint,
   countPriceRises,
   expenses,
+  savedLines,
   onToggleReceived,
   onSave,
   onClose,
@@ -70,6 +73,7 @@ export function ReviewDialog({
   countPriceRises?: (draft: Draft, lines: DraftLine[]) => number;
   /** Сохранённые расходы — для предупреждения о дублях. */
   expenses: Expense[];
+  savedLines: ExpenseLine[];
   /** Отметка «Получено» у сохранённого расхода (режим редактирования). */
   onToggleReceived?: (id: string, received: boolean) => void;
   onSave: (drafts: Draft[]) => Promise<void>;
@@ -94,7 +98,14 @@ export function ReviewDialog({
         x.key === d.key
           ? [
               { ...x, amount: total > 0 ? amountToInput(first) : x.amount },
-              { ...x, key: newKey(), id: undefined, lines: [], amount: total > 0 ? amountToInput(second) : '' },
+              {
+                ...x,
+                key: newKey(),
+                importKey: x.importKey ? x.importKey + '-split-' + newKey() : undefined,
+                id: undefined,
+                lines: [],
+                amount: total > 0 ? amountToInput(second) : '',
+              },
             ]
           : [x],
       ),
@@ -166,20 +177,39 @@ export function ReviewDialog({
             const fields = dupFields(d);
             const savedMatches = fields ? findMatchesFor(fields, expenses, d.id) : [];
             const batchMatch = fields
-              ? drafts.findIndex((other, j) => j < i && (() => { const o = dupFields(other); return !!o && isDuplicate(fields, o); })())
+              ? drafts.findIndex(
+                  (other, j) =>
+                    j < i &&
+                    (() => {
+                      const o = dupFields(other);
+                      return !!o && isDuplicate(fields, o);
+                    })(),
+                )
               : -1;
             const state = (bad?: string, warnable = false) => (bad ? 'bad' : warnable && unsure ? 'warn' : undefined);
             return (
               <section key={d.key} className="border-b border-line px-5 py-5 last:border-b-0">
                 <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] text-slate-500">
-                  {drafts.length > 1 && <span className="font-semibold text-ink">Расход {i + 1} из {drafts.length}</span>}
+                  {drafts.length > 1 && (
+                    <span className="font-semibold text-ink">
+                      Расход {i + 1} из {drafts.length}
+                    </span>
+                  )}
                   <span className="min-w-0 truncate">
                     {SOURCE_LABEL[d.sourceType]}
                     {displayFileName(d.sourceFileName) && ` · ${displayFileName(d.sourceFileName)}`}
                     {d.sourceType !== 'manual' && (
                       <>
                         {' · уверенность ИИ: '}
-                        <span className={d.aiConfidence === 'high' ? 'font-semibold text-ok' : d.aiConfidence === 'medium' ? 'font-semibold text-warn' : 'font-semibold text-bad'}>
+                        <span
+                          className={
+                            d.aiConfidence === 'high'
+                              ? 'font-semibold text-ok'
+                              : d.aiConfidence === 'medium'
+                                ? 'font-semibold text-warn'
+                                : 'font-semibold text-bad'
+                          }
+                        >
                           {CONFIDENCE_LABEL[d.aiConfidence]}
                         </span>
                       </>
@@ -227,11 +257,30 @@ export function ReviewDialog({
 
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-12">
                   <Label text="Контрагент" className="col-span-2 lg:col-span-4">
-                    <input className="field" data-state={state(err.vendor)} value={d.vendor} maxLength={120} onChange={(e) => patch(d.key, { vendor: e.target.value })} />
+                    <input
+                      className="field"
+                      data-state={state(err.vendor)}
+                      value={d.vendor}
+                      maxLength={120}
+                      onChange={(e) => patch(d.key, { vendor: e.target.value })}
+                    />
                     {err.vendor && <span className="mt-1 block text-xs text-bad">{err.vendor}</span>}
                   </Label>
+                  <Label text="Подтверждённый ИНН" className="col-span-2 lg:col-span-3">
+                    <input
+                      className="field"
+                      value={d.vendorInn ?? ''}
+                      maxLength={12}
+                      onChange={(e) => patch(d.key, { vendorInn: e.target.value.trim() })}
+                    />
+                  </Label>
                   <Label text="Направление" className="col-span-2 lg:col-span-3">
-                    <select className="field" data-state={state(err.categoryId)} value={d.categoryId} onChange={(e) => patch(d.key, { categoryId: e.target.value })}>
+                    <select
+                      className="field"
+                      data-state={state(err.categoryId)}
+                      value={d.categoryId}
+                      onChange={(e) => patch(d.key, { categoryId: e.target.value })}
+                    >
                       {!categories.some((c) => c.id === d.categoryId) && <option value="">— выберите —</option>}
                       {categories.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -242,11 +291,22 @@ export function ReviewDialog({
                     {err.categoryId && <span className="mt-1 block text-xs text-bad">{err.categoryId}</span>}
                   </Label>
                   <Label text="Дата" className="lg:col-span-2">
-                    <input type="date" className="field num" data-state={state(err.date, true)} value={d.date} onChange={(e) => patch(d.key, { date: e.target.value })} />
+                    <input
+                      type="date"
+                      className="field num"
+                      data-state={state(err.date, true)}
+                      value={d.date}
+                      onChange={(e) => patch(d.key, { date: e.target.value })}
+                    />
                     {err.date && <span className="mt-1 block text-xs text-bad">{err.date}</span>}
                   </Label>
                   <Label text="№ документа" className="lg:col-span-1">
-                    <input className="field num" value={d.documentNumber} maxLength={60} onChange={(e) => patch(d.key, { documentNumber: e.target.value })} />
+                    <input
+                      className="field num"
+                      value={d.documentNumber}
+                      maxLength={60}
+                      onChange={(e) => patch(d.key, { documentNumber: e.target.value })}
+                    />
                   </Label>
                   <Label text="Сумма, ₽" className="col-span-2 lg:col-span-2">
                     <input
@@ -266,6 +326,7 @@ export function ReviewDialog({
                 </div>
 
                 <LinesEditor
+                  suggest={(line) => matchingModel(line, d.vendor, d.vendorInn, products, savedLines, expenses)?.name || line.candidate}
                   lines={d.lines}
                   products={products}
                   amount={parseAmount(d.amount) || 0}
@@ -278,12 +339,18 @@ export function ReviewDialog({
 
                 <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
                   <label className="flex cursor-pointer items-center gap-2">
-                    <input type="checkbox" className="h-4 w-4 accent-[#2563EB]" checked={d.isPurchase} onChange={(e) => patch(d.key, { isPurchase: e.target.checked, purchaseTouched: true })} />
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[#2563EB]"
+                      checked={d.isPurchase}
+                      onChange={(e) => patch(d.key, { isPurchase: e.target.checked, purchaseTouched: true })}
+                    />
                     Покупка товара
                   </label>
                   {(() => {
                     const saved = d.id ? expenses.find((x) => x.id === d.id) : undefined;
-                    if (!saved?.isPurchase || !onToggleReceived) return d.isPurchase ? <span className="text-[13px] text-slate-500">после сохранения — «Ожидает получения»</span> : null;
+                    if (!saved?.isPurchase || !onToggleReceived)
+                      return d.isPurchase ? <span className="text-[13px] text-slate-500">после сохранения — «Ожидает получения»</span> : null;
                     return saved.receivedAt ? (
                       <span className="text-[13px]">
                         <span className="font-semibold text-ok">Получено</span>{' '}
@@ -316,7 +383,7 @@ export function ReviewDialog({
           )}
         </div>
       </div>
-      {viewing && <ExpenseView expense={viewing} onClose={() => setViewing(null)} />}
+      {viewing && <ExpenseView lines={savedLines} products={products} expense={viewing} onClose={() => setViewing(null)} />}
     </Modal>
   );
 }

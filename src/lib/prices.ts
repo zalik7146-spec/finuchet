@@ -1,6 +1,13 @@
+import { supplierKey } from './modelIdentity';
 import type { Expense, ExpenseLine, Product } from '../types';
 
 export interface PricePoint {
+  lineId?: string;
+  rawName?: string;
+  docUnit?: string;
+  docQuantity?: number | null;
+  basis?: string;
+  vendorId?: string;
   expenseId: string;
   productId: string;
   vendor: string;
@@ -24,9 +31,32 @@ export interface PurchasePrice extends PricePoint {
 /** Одна средневзвешенная цена товара на документ. Неполную партию нельзя оценить целиком. */
 export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): PurchasePrice[] {
   type Batch = { quantityMillis: number; totalCents: number; complete: boolean };
+  const verified: PurchasePrice[] = [];
+  const documents = new Map(expenses.map((e) => [e.id, e]));
   const batches = new Map<string, Map<string, Batch>>();
   for (const line of lines) {
     if (!line.productId) continue;
+    const e = documents.get(line.expenseId);
+    if (!e) continue;
+    if (line.meta && line.baseQuantity && line.baseQuantity > 0) {
+      verified.push({
+        productId: line.productId,
+        lineId: line.id,
+        rawName: line.rawName,
+        docUnit: line.docUnit,
+        docQuantity: line.docQuantity,
+        vendorId: supplierKey(e.vendor, e.vendorInn),
+        basis: [line.meta.vat, line.meta.freight].join('/'),
+        date: e.date,
+        expenseId: e.id,
+        vendor: e.vendor,
+        documentNumber: e.documentNumber,
+        quantity: line.baseQuantity,
+        unitPrice: line.lineTotal / line.baseQuantity,
+        totalCents: Math.round(line.lineTotal * 100),
+      });
+      continue;
+    }
     const products = batches.get(line.expenseId) ?? new Map<string, Batch>();
     const batch = products.get(line.productId) ?? { quantityMillis: 0, totalCents: 0, complete: true };
     if (line.baseQuantity && Number.isFinite(line.baseQuantity) && line.baseQuantity > 0 && Number.isFinite(line.lineTotal) && line.lineTotal >= 0) {
@@ -45,12 +75,24 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
       if (!batch.complete || !batch.quantityMillis) continue;
       const quantity = batch.quantityMillis / 1000;
       result.push({
-        expenseId: expense.id, date: expense.date, documentNumber: expense.documentNumber, vendor: expense.vendor,
-        productId, quantity, totalCents: batch.totalCents, unitPrice: batch.totalCents / 100 / quantity,
+        expenseId: expense.id,
+        date: expense.date,
+        documentNumber: expense.documentNumber,
+        vendor: expense.vendor,
+        productId,
+        quantity,
+        totalCents: batch.totalCents,
+        unitPrice: batch.totalCents / 100 / quantity,
       });
     }
   }
-  return result;
+  return [...result, ...verified].sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.documentNumber.localeCompare(b.documentNumber, 'ru', { numeric: true }) ||
+      a.expenseId.localeCompare(b.expenseId) ||
+      (a.lineId ?? '').localeCompare(b.lineId ?? ''),
+  );
 }
 
 export interface PriceImpact {
@@ -62,16 +104,22 @@ export interface PriceImpact {
 }
 
 /** Цены передаются в порядке документов. Для всех счетов одного дня база — последний счёт более ранней даты. */
-export function priceImpacts(points: PurchasePrice[], products: Product[], currentIds: Set<string>): PriceImpact[] {
+export function priceImpacts(
+  points: PurchasePrice[],
+  products: Product[],
+  currentIds: Set<string>,
+  scope: 'company' | 'vendor' = 'company',
+): PriceImpact[] {
   const catalog = new Map(products.map((p) => [p.id, p]));
   const latest = new Map<string, PurchasePrice>();
   const earlier = new Map<string, PurchasePrice>();
   const result: PriceImpact[] = [];
   for (const current of points) {
-    const last = latest.get(current.productId);
-    if (last && last.date < current.date) earlier.set(current.productId, last);
-    latest.set(current.productId, current);
-    const previous = earlier.get(current.productId);
+    const key = JSON.stringify([current.productId, current.basis, scope === 'vendor' ? (current.vendorId ?? current.vendor) : null]);
+    const last = latest.get(key);
+    if (last && last.date < current.date) earlier.set(key, last);
+    latest.set(key, current);
+    const previous = earlier.get(key);
     const product = catalog.get(current.productId);
     if (!previous || !product || !currentIds.has(current.expenseId)) continue;
     const difference = current.unitPrice - previous.unitPrice;
@@ -82,9 +130,11 @@ export function priceImpacts(points: PurchasePrice[], products: Product[], curre
     const magnitude = numerator < 0n ? -numerator : numerator;
     const cents = (2n * magnitude + priorQuantity) / (2n * priorQuantity);
     result.push({
-      product, current, previous,
+      product,
+      current,
+      previous,
       amount: Number(numerator < 0n ? -cents : cents) / 100,
-      percent: previous.unitPrice > 0 ? difference / previous.unitPrice * 100 : null,
+      percent: previous.unitPrice > 0 ? (difference / previous.unitPrice) * 100 : null,
     });
   }
   return result.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || b.current.date.localeCompare(a.current.date));
@@ -133,6 +183,7 @@ export function productSummaries(
   expenses: Expense[],
   from: string,
   to: string,
+  companyPoints: PricePoint[] = points,
 ): ProductSummary[] {
   const dateById = new Map(expenses.map((e) => [e.id, e.date]));
   const byProduct = new Map<string, PricePoint[]>();
@@ -155,7 +206,9 @@ export function productSummaries(
   return products.map((product) => {
     const history = [...(byProduct.get(product.id) ?? [])].sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
     const last = history.at(-1) ?? null;
-    const prev = last ? history.filter((point) => point.date < last.date).at(-1) ?? null : null;
+    const prev = last
+      ? (companyPoints.filter((point) => point.productId === product.id && point.date < last.date && point.basis === last.basis).at(-1) ?? null)
+      : null;
     const b = bought.get(product.id) ?? { q: 0, t: 0 };
     return {
       product,

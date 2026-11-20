@@ -28,8 +28,8 @@ test('awaitingReceipt: только неполученные покупки, п�
   ]);
 });
 
-test('awaitingReceipt: документ с датой в будущем ждёт 0 дней', () => {
-  expect(awaitingReceipt([exp({ isPurchase: true, receivedAt: null, date: '2026-11-20' })], '2026-11-17')[0].waitingDays).toBe(0);
+test('awaitingReceipt: документ с датой в будущем исключён из факта на сегодня', () => {
+  expect(awaitingReceipt([exp({ isPurchase: true, receivedAt: null, date: '2026-11-20' })], '2026-11-17')).toHaveLength(0);
 });
 
 const f = (preset: Filter['preset'], from = '', to = ''): Filter => ({ preset, from, to, categoryIds: [], search: '' });
@@ -63,8 +63,12 @@ test('previousPeriod: всё время → null', () => {
 });
 
 test('totalsByVendor объединяет написания контрагента и показывает первое', () => {
-  const list = [exp({ id: 'a', vendor: 'ООО «Комус»', amount: 100 }), exp({ id: 'b', vendor: 'Комус', amount: 50 }), exp({ id: 'c', vendor: 'Софтлайн', amount: 120 })];
-  expect(totalsByVendor(list, 10)).toEqual([
+  const list = [
+    exp({ id: 'a', vendor: 'ООО «Комус»', vendorInn: '7700000000', amount: 100 }),
+    exp({ id: 'b', vendor: 'Комус', vendorInn: '7700000000', amount: 50 }),
+    exp({ id: 'c', vendor: 'Софтлайн', amount: 120 }),
+  ];
+  expect(totalsByVendor(list, 10)).toMatchObject([
     { vendor: 'ООО «Комус»', total: 150, count: 2 },
     { vendor: 'Софтлайн', total: 120, count: 1 },
   ]);

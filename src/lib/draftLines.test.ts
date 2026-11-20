@@ -79,7 +79,7 @@ test('позиции для сохранения: новый товар полу
     ],
     ids,
   );
-  expect(input).toEqual([
+  expect(input).toMatchObject([
     { position: 0, rawName: 'Мука в/с мешок 50 кг', productId: 'p2', docQuantity: 10, docUnit: 'меш', baseQuantity: 500, lineTotal: 15400 },
     { position: 1, rawName: 'Доставка', productId: null, docQuantity: null, docUnit: 'меш', baseQuantity: null, lineTotal: 2200 },
   ]);

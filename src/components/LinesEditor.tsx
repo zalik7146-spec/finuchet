@@ -20,6 +20,7 @@ export function LinesEditor({
   products,
   amount,
   amountFieldId,
+  suggest,
   showErrors,
   onChange,
   renderHint,
@@ -30,6 +31,7 @@ export function LinesEditor({
   /** Итог документа — для проверки, что позиции сходятся. */
   amount: number;
   amountFieldId: string;
+  suggest: (line: DraftLine) => string | undefined;
   showErrors: boolean;
   onChange: (lines: DraftLine[]) => void;
   /** Подсказка под строкой (сравнение цен). */
@@ -47,12 +49,12 @@ export function LinesEditor({
   /** Ввод в поле «Товар»: точное совпадение — товар из справочника, иначе новый товар с этим названием. */
   const setProductText = (l: DraftLine, text: string) => {
     const found = byName.get(key(text));
-    if (found) patch(l.key, { productId: found.id, newProduct: undefined, notGoods: false });
+    if (found) patch(l.key, { meta: { ...l.meta, confirmed: true }, productId: found.id, newProduct: undefined, notGoods: false });
     else patch(l.key, { productId: null, notGoods: false, newProduct: { name: text, unit: l.newProduct?.unit ?? 'кг' } });
   };
 
   const sum = lines.reduce((s, l) => s + (parseAmount(l.lineTotal) || 0), 0);
-  const diff = Math.abs(sum - amount);
+  const diff = Math.abs(Math.round(sum * 100) - Math.round(amount * 100)) / 100;
   const newCount = lines.filter((l) => !l.notGoods && !l.productId && l.newProduct?.name.trim()).length;
   const issues = lines.flatMap((line, i) => {
     const invalid = validateLine(line);
@@ -84,19 +86,19 @@ export function LinesEditor({
             {rises > 0 && (
               <>
                 {' · '}
-                <span className="font-semibold text-warn">
-                  {rises} дороже прошлой закупки
-                </span>
+                <span className="font-semibold text-warn">{rises} дороже прошлой закупки</span>
               </>
             )}
             {' · '}
-            {amount > 0 && diff > 1 ? (
+            {amount > 0 && diff > 0 ? (
               <button className="font-semibold text-warn underline" onClick={() => document.getElementById(amountFieldId)?.focus()}>
                 не сходится с итогом на <span className="num">{formatRub(diff)}</span>
               </button>
             ) : amount > 0 ? (
               <span className="text-ok">сходится с итогом</span>
-            ) : 'укажите итог документа'}
+            ) : (
+              'укажите итог документа'
+            )}
           </span>
         ) : (
           <span className="text-slate-400">нет — расход сохранится без позиций</span>
@@ -107,15 +109,21 @@ export function LinesEditor({
         <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px]">
           <h3 className="font-semibold text-warn">Проверьте позиции</h3>
           <ul className="mt-1 space-y-1">
-            {issues.map((issue) => <li key={issue.target}>
-              <button className="text-left text-slate-700 hover:underline" onClick={() => {
-                const field = document.getElementById(issue.target);
-                field?.focus();
-                field?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-              }}>
-                <strong>Строка {issue.number}</strong>{issue.name && ` · ${issue.name}`} — {issue.text}
-              </button>
-            </li>)}
+            {issues.map((issue) => (
+              <li key={issue.target}>
+                <button
+                  className="text-left text-slate-700 hover:underline"
+                  onClick={() => {
+                    const field = document.getElementById(issue.target);
+                    field?.focus();
+                    field?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                  }}
+                >
+                  <strong>Строка {issue.number}</strong>
+                  {issue.name && ` · ${issue.name}`} — {issue.text}
+                </button>
+              </li>
+            ))}
           </ul>
         </div>
       )}
@@ -135,12 +143,13 @@ export function LinesEditor({
                 <th className="px-3 py-1.5 font-semibold">Позиция в документе</th>
                 <th className="px-3 py-1.5 font-semibold">Товар из справочника</th>
                 <th className="px-3 py-1.5 text-right font-semibold">Кол-во</th>
-                <th className="px-3 py-1.5 text-right font-semibold">Сумма с НДС</th>
+                <th className="px-3 py-1.5 text-right font-semibold">Сумма строки</th>
                 <th className="px-3 py-1.5 text-right font-semibold">Цена/ед.</th>
                 <th />
               </tr>
             </thead>
             {lines.map((l) => {
+              const candidate = !l.productId ? suggest(l) : undefined;
               const product = l.productId ? (byId.get(l.productId) ?? null) : null;
               const unit: BaseUnit | null = product?.unit ?? l.newProduct?.unit ?? null;
               const price = l.notGoods ? null : lineUnitPrice(l);
@@ -202,13 +211,15 @@ export function LinesEditor({
                         className="field num !h-8 text-right"
                         inputMode="decimal"
                         id={`${l.key}-lineTotal`}
-                        aria-label="Сумма позиции с НДС"
+                        aria-label="Сумма позиции по документу"
                         value={l.lineTotal}
                         onChange={(e) => patch(l.key, { lineTotal: e.target.value })}
                       />
                     </td>
                     <td className="num px-3 pt-2 text-right text-[13px] whitespace-nowrap">
-                      <span className="leading-8">{price !== null && unit ? `${formatRub(price)}/${unit}` : <span className="text-slate-400">—</span>}</span>
+                      <span className="leading-8">
+                        {price !== null && unit ? `${formatRub(price)}/${unit}` : <span className="text-slate-400">—</span>}
+                      </span>
                     </td>
                     <td className="pt-2 pr-2 text-center">
                       <button
@@ -223,7 +234,13 @@ export function LinesEditor({
                   </tr>
                   <tr className="text-xs">
                     <td className="truncate px-3 pt-1 pb-2 text-slate-400">
-                      {error ? <span className="text-bad">{error}</span> : warning ? <span className="text-warn">{warning}</span> : <span className="num">{docInfo}</span>}
+                      {error ? (
+                        <span className="text-bad">{error}</span>
+                      ) : warning ? (
+                        <span className="text-warn">{warning}</span>
+                      ) : (
+                        <span className="num">{docInfo}</span>
+                      )}
                     </td>
                     <td className="px-3 pt-1 pb-2" colSpan={4}>
                       <span className="flex flex-wrap items-center gap-x-2 text-slate-500">
@@ -251,7 +268,10 @@ export function LinesEditor({
                               </span>
                             ) : null}
                             {(product || l.newProduct?.name.trim()) && <span className="text-slate-300">·</span>}
-                            <button className="link !text-xs !font-normal !text-slate-500 hover:!text-accent" onClick={() => patch(l.key, { notGoods: true, productId: null, newProduct: undefined })}>
+                            <button
+                              className="link !text-xs !font-normal !text-slate-500 hover:!text-accent"
+                              onClick={() => patch(l.key, { notGoods: true, productId: null, newProduct: undefined })}
+                            >
                               не товар
                             </button>
                           </>
@@ -260,6 +280,88 @@ export function LinesEditor({
                     </td>
                     <td />
                   </tr>
+                  {!l.notGoods && (
+                    <tr>
+                      <td colSpan={6} className="px-3 pb-2 text-xs">
+                        <details>
+                          <summary className="cursor-pointer font-medium">
+                            {product || l.newProduct?.name ? 'Данные для сравнения цен' : 'Уточнить товар'} ·{' '}
+                            {l.meta?.category || 'Без товарной категории'}
+                          </summary>
+                          <div className="my-2 flex flex-wrap gap-3">
+                            {candidate && !product && (
+                              <button className="link" onClick={() => setProductText(l, candidate)}>
+                                Вариант: {candidate}
+                              </button>
+                            )}
+                            {product && (
+                              <label>
+                                <input
+                                  type="checkbox"
+                                  checked={!!l.meta?.confirmed}
+                                  onChange={(e) => patch(l.key, { meta: { ...l.meta, confirmed: e.target.checked } })}
+                                />{' '}
+                                Модель проверена
+                              </label>
+                            )}
+                            {(['sku', 'category'] as const).map((k) => (
+                              <label key={k}>
+                                {k === 'sku' ? 'Артикул поставщика' : 'Товарная категория'}
+                                <input
+                                  className="field"
+                                  value={l.meta?.[k] ?? ''}
+                                  onChange={(e) => patch(l.key, { meta: { ...l.meta, [k]: e.target.value } })}
+                                />
+                              </label>
+                            ))}
+                            <label>
+                              Базовых единиц в единице поставщика
+                              <input
+                                className="field"
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={l.meta?.factor ?? ''}
+                                onChange={(e) => patch(l.key, { meta: { ...l.meta, factor: Number(e.target.value) || undefined } })}
+                              />
+                            </label>
+                            <label>
+                              НДС
+                              <select
+                                className="field"
+                                value={l.meta?.vat ?? ''}
+                                onChange={(e) => patch(l.key, { meta: { ...l.meta, vat: e.target.value as 'gross' | 'net' } })}
+                              >
+                                <option value="">Уточнить</option>
+                                <option value="gross">С НДС</option>
+                                <option value="net">Без НДС</option>
+                              </select>
+                            </label>
+                            <label>
+                              Доставка
+                              <select
+                                className="field"
+                                value={l.meta?.freight ?? ''}
+                                onChange={(e) => patch(l.key, { meta: { ...l.meta, freight: e.target.value as 'included' | 'excluded' } })}
+                              >
+                                <option value="">Уточнить</option>
+                                <option value="included">Включена</option>
+                                <option value="excluded">Отдельно</option>
+                              </select>
+                            </label>
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={!!l.meta?.finalTotal}
+                                onChange={(e) => patch(l.key, { meta: { ...l.meta, finalTotal: e.target.checked } })}
+                              />{' '}
+                              Сумма строки после скидок проверена
+                            </label>
+                          </div>
+                        </details>
+                      </td>
+                    </tr>
+                  )}
                   {hint && (
                     <tr>
                       <td colSpan={6} className="px-3 pb-2.5">

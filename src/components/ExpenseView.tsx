@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
-import type { Expense } from '../types';
+import { useState, type ReactNode } from 'react';
+import { downloadOriginal } from '../lib/originals';
+import { comparisonIssue, conflictingProductIds } from '../lib/modelIdentity';
+import type { Expense, ExpenseLine, Product } from '../types';
 import { CONFIDENCE_LABEL, SOURCE_LABEL, displayFileName, formatDate, formatRub } from '../lib/format';
 import { Modal } from './ui';
 
@@ -13,10 +15,31 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Карточка расхода только для просмотра. Открывается поверх других окон, не трогая их состояние. */
-export function ExpenseView({ expense: e, onClose, extra }: { expense: Expense; onClose: () => void; extra?: ReactNode }) {
+export function ExpenseView({
+  expense: e,
+  onClose,
+  extra,
+  lines = [],
+  products = [],
+}: {
+  expense: Expense;
+  onClose: () => void;
+  extra?: ReactNode;
+  lines?: ExpenseLine[];
+  products?: Product[];
+}) {
+  const [error, setError] = useState('');
+  const conflicts = conflictingProductIds(lines, products);
   return (
     <Modal title={e.vendor || 'Расход'} subtitle={`Добавлен ${new Date(e.createdAt).toLocaleString('ru-RU')}`} onClose={onClose} width="max-w-lg" top>
+      {e.sourceHash && (
+        <button className="link px-5 py-2" onClick={() => downloadOriginal(e.sourceHash!, e.sourceFileName).catch((err) => setError(String(err)))}>
+          Скачать оригинал
+        </button>
+      )}
+      {error && <p role="alert">{error}</p>}
       <dl>
+        <Row label="ИНН поставщика">{e.vendorInn || 'Требует сверки'}</Row>
         <Row label="Сумма">
           <span className="num font-semibold">{formatRub(e.amount)}</span>
         </Row>
@@ -32,6 +55,37 @@ export function ExpenseView({ expense: e, onClose, extra }: { expense: Expense; 
           {e.sourceType !== 'manual' && ` · уверенность ИИ: ${CONFIDENCE_LABEL[e.aiConfidence]}`}
         </Row>
       </dl>
+      <div className="px-5 py-3 text-sm">
+        <h3 className="font-semibold">Позиции и распределение суммы</h3>
+        {lines
+          .filter((l) => l.expenseId === e.id)
+          .map((l) => {
+            const p = products.find((x) => x.id === l.productId);
+            return (
+              <p key={l.id} className="border-b py-2">
+                {l.meta?.recognized && l.meta.recognized.rawName !== l.rawName && (
+                  <small>
+                    Распознано: {l.meta.recognized.rawName}
+                    <br />
+                  </small>
+                )}
+                {l.rawName} · {l.docQuantity} {l.docUnit} · {formatRub(l.lineTotal)}
+                <br />
+                {l.meta?.category || 'Без категории'} · {p?.name || 'Уточнить товар'} · {l.baseQuantity} {p?.unit}
+                {p && l.baseQuantity ? ' · ' + formatRub(l.lineTotal / l.baseQuantity) + '/' + p.unit : ''} ·{' '}
+                {comparisonIssue(l, p, conflicts) || 'Сопоставима'} ·{' '}
+                {l.meta?.vat === 'gross' ? 'С НДС' : l.meta?.vat === 'net' ? 'Без НДС' : 'НДС неизвестен'} ·{' '}
+                {l.meta?.freight === 'included' ? 'доставка включена' : l.meta?.freight === 'excluded' ? 'доставка отдельно' : 'доставка неизвестна'}
+              </p>
+            );
+          })}
+        <p>
+          Остаток без детализации ·{' '}
+          {formatRub(
+            (Math.round(e.amount * 100) - lines.filter((l) => l.expenseId === e.id).reduce((v, l) => v + Math.round(l.lineTotal * 100), 0)) / 100,
+          )}
+        </p>
+      </div>
       {extra}
     </Modal>
   );

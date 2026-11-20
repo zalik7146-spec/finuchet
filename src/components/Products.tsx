@@ -47,9 +47,16 @@ export function Products({
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div>
           <h2 className="text-sm font-bold">Товары</h2>
-          <p className="text-xs text-slate-500">Цены за единицу с НДС · куплено за период: {periodLabel}</p>
+          <p className="text-xs text-slate-500">Сопоставимые цены за единицу · куплено за период: {periodLabel}</p>
         </div>
-        <input type="search" className="field !w-56" placeholder="Поиск товара" aria-label="Поиск товара" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input
+          type="search"
+          className="field !w-56"
+          placeholder="Поиск товара"
+          aria-label="Поиск товара"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </header>
 
       {summaries.length === 0 ? (
