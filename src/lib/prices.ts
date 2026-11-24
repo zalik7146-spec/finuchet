@@ -1,4 +1,4 @@
-import { supplierKey } from './modelIdentity';
+import { supplierKeyResolver } from './suppliers';
 import type { Expense, ExpenseLine, Product } from '../types';
 
 export interface PricePoint {
@@ -41,6 +41,7 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
   type Batch = { quantityMillis: number; totalCents: number; complete: boolean };
   const verified: PurchasePrice[] = [];
   const documents = new Map(expenses.map((e) => [e.id, e]));
+  const supplierKey = supplierKeyResolver(expenses);
   const batches = new Map<string, Map<string, Batch>>();
   for (const line of lines) {
     if (!line.productId) continue;
@@ -54,7 +55,7 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
         rawName: line.rawName,
         docUnit: line.docUnit,
         docQuantity: line.docQuantity,
-        vendorId: supplierKey(e.vendor, e.vendorInn),
+        vendorId: supplierKey(e) ?? 'expense:' + e.id,
         basis: [line.meta.vat, line.meta.freight].join('/'),
         date: e.date,
         expenseId: e.id,
@@ -88,6 +89,7 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
         date: expense.date,
         documentNumber: expense.documentNumber,
         vendor: expense.vendor,
+        vendorId: supplierKey(expense) ?? 'expense:' + expense.id,
         productId,
         quantity,
         totalCents: batch.totalCents,

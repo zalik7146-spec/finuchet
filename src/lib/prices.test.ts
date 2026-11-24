@@ -28,7 +28,7 @@ const pt = (over: Partial<PricePoint>): PricePoint => ({
 
 test('pricePoints: цена за базовую единицу с поставщиком и документом расхода', () => {
   const points = pricePoints([line({})], [exp({ id: 'e1', vendor: 'Мельница №1', date: '2026-11-03', documentNumber: '512' })]);
-  expect(points).toEqual([{ ...pt({ expenseId: 'e1' }), quantity: 500, totalCents: 1375000 }]);
+  expect(points).toEqual([{ ...pt({ expenseId: 'e1' }), vendorId: 'name:мельница №1', quantity: 500, totalCents: 1375000 }]);
 });
 
 test('pricePoints: строки без товара и без количества не дают точек', () => {

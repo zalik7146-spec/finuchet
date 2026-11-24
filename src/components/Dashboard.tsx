@@ -84,6 +84,7 @@ function Empty({ text = 'Нет расходов за выбранный пер�
 /** Дашборд закупщика: расходы к прошлому периоду, закупки в пути, рост цен, поставщики и направления. */
 export function Dashboard({
   expenses,
+  allExpenses,
   previousTotal,
   categories,
   filter,
@@ -102,6 +103,7 @@ export function Dashboard({
   recent?: ReactNode;
   /** Отфильтрованная выборка. */
   expenses: Expense[];
+  allExpenses: Expense[];
   /** Сумма за предыдущий такой же период; null — сравнивать не с чем. */
   previousTotal: number | null;
   categories: Category[];
@@ -119,7 +121,7 @@ export function Dashboard({
 }) {
   const total = useMemo(() => sumAmounts(expenses), [expenses]);
   const byCat = useMemo(() => totalsByCategory(expenses, categories), [expenses, categories]);
-  const byVendor = useMemo(() => totalsByVendor(expenses, 10), [expenses]);
+  const byVendor = useMemo(() => totalsByVendor(expenses, 10, allExpenses), [expenses, allExpenses]);
   const { buckets, granularity } = useMemo(() => timelineByCategory(expenses, filter), [expenses, filter]);
   const chart = useMemo(() => buckets.map((b) => ({ ...b, label: formatBucket(b.key) })), [buckets]);
   const [compare, setCompare] = useState<PriceImpact | null>(null);
@@ -389,7 +391,7 @@ export function Dashboard({
                   <div className="flex items-baseline justify-between gap-3 text-sm">
                     <details className="min-w-0">
                       <summary>{v.vendor}</summary>
-                      <small>{v.documents[0]?.vendorInn || 'Сверьте ИНН в карточке документа'}</small>
+                      <small>{v.key.startsWith('inn:') ? v.key.slice(4) : 'Сверьте ИНН в карточке документа'}</small>
                       {v.documents.map((e) => (
                         <button className="link block text-xs" key={e.id} onClick={() => onOpenDocument(e.id)}>
                           {e.vendor} · № {e.documentNumber} · {formatRub(e.amount)}

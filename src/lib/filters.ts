@@ -1,6 +1,6 @@
 import type { Category, Expense, Filter, PeriodPreset } from '../types';
 import { formatDate, toIso } from './format';
-import { supplierKey, supplierName } from './modelIdentity';
+import { supplierDisplayName, supplierKeyResolver, supplierName } from './suppliers';
 
 export const PRESET_LABEL: Record<PeriodPreset, string> = {
   thisMonth: 'Текущий месяц',
@@ -186,15 +186,17 @@ export function sumInRange(expenses: Expense[], range: { from: string; to: strin
   return round2(expenses.reduce((s, e) => (e.date >= range.from && e.date <= range.to ? s + e.amount : s), 0));
 }
 
-/** Топ поставщиков по ИНН или названию без учёта кавычек, регистра и лишних пробелов. */
+/** Топ поставщиков по ИНН или названию без организационно-правовой формы. */
 export function totalsByVendor(
   expenses: Expense[],
   limit: number,
+  allExpenses: Expense[] = expenses,
 ): Array<{ vendor: string; total: number; count: number; key: string; documents: Expense[] }> {
   const acc = new Map<string, { vendor: string; total: number; count: number; key: string; documents: Expense[] }>();
+  const supplierKey = supplierKeyResolver(allExpenses);
   for (const e of expenses) {
-    const k = supplierKey(e.vendor, e.vendorInn);
-    const row = acc.get(k) ?? { vendor: e.vendor.replace(/\\+(?=["«»„“”])/g, ''), total: 0, count: 0, key: k, documents: [] };
+    const k = supplierKey(e) ?? 'unconfirmed:' + supplierName(e.vendor);
+    const row = acc.get(k) ?? { vendor: supplierDisplayName(e.vendor), total: 0, count: 0, key: k, documents: [] };
     row.total = round2(row.total + e.amount);
     row.count += 1;
     row.documents.push(e);

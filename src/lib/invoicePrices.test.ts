@@ -7,9 +7,9 @@ const row = (expenseId: string, docQuantity: number, lineTotal: number, patch: P
   id: expenseId, expenseId, position: 0, rawName: 'Мука в/с', productId: null,
   docQuantity, docUnit: 'кг', baseQuantity: null, lineTotal, meta: {}, ...patch,
 });
-const old = exp({ id: 'old', date: '2026-10-31', vendor: 'ООО «Склад»' });
+const old = exp({ id: 'old', date: '2026-10-31', vendor: 'Общество с ограниченной ответственностью «Склад»' });
 const sameDay = exp({ id: 'same', date: old.date, vendor: 'ООО "Склад"' });
-const latest = exp({ id: 'next', date: '2026-11-02', vendor: 'ООО Склад', vendorInn: '1234567890' });
+const latest = exp({ id: 'next', date: '2026-11-02', vendor: 'ОАО Склад', vendorInn: '1234567890' });
 const current = new Set([latest.id]);
 
 test('старые строки без метаданных и справочника дают сравнение с взвешенной ценой предыдущего дня', () => {

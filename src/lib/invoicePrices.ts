@@ -1,5 +1,6 @@
 import type { BaseUnit, Expense, ExpenseLine, Product } from '../types';
-import { supplierKey, supplierName, technicalName, unitName } from './modelIdentity';
+import { technicalName, unitName } from './modelIdentity';
+import { supplierKeyResolver } from './suppliers';
 import { comparePrices, priceQuantity, priceTotal, type PriceImpact, type PurchasePrice } from './prices';
 
 export interface InvoicePriceImpact extends PriceImpact {
@@ -9,14 +10,7 @@ export interface InvoicePriceImpact extends PriceImpact {
 /** История цен в единицах накладной. Не выводит НДС, скидку или фасовку из отсутствующих данных. */
 export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], currentIds: Set<string>) {
   const documents = new Map(expenses.map((e) => [e.id, e]));
-  const supplierInns = new Map<string, Set<string>>();
-  for (const e of expenses) {
-    if (!e.vendorInn) continue;
-    const name = supplierName(e.vendor);
-    const inns = supplierInns.get(name) ?? new Set<string>();
-    inns.add(e.vendorInn);
-    supplierInns.set(name, inns);
-  }
+  const supplierKey = supplierKeyResolver(expenses);
   const groups = new Map<string, { product: Product; days: Map<string, PurchasePrice[]> }>();
   const eligibleIds = new Set<string>();
   for (const line of lines) {
@@ -25,12 +19,10 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     const unit = unitName(line.docUnit);
     if (!e || e.currency !== 'RUB' || line.meta?.service || !name || !['кг', 'шт', 'л', 'м'].includes(unit)) continue;
     if (!priceQuantity(line.docQuantity) || !priceTotal(line.lineTotal) || line.lineTotal === 0) continue;
-    const vendor = supplierName(e.vendor);
-    const inns = supplierInns.get(vendor);
-    if (!e.vendorInn && (!vendor || (inns && inns.size > 1))) continue;
-    const inn = e.vendorInn || inns?.values().next().value;
+    const vendorId = supplierKey(e);
+    if (!vendorId) continue;
     const basis = [line.meta?.vat ?? '', line.meta?.freight ?? ''].join('/');
-    const id = JSON.stringify([supplierKey(e.vendor, inn), name, unit, line.meta?.sku?.trim() ?? '', basis]);
+    const id = JSON.stringify([vendorId, name, unit, line.meta?.sku?.trim() ?? '', basis]);
     const group = groups.get(id) ?? {
       product: { id, name: line.rawName.trim(), unit: unit as BaseUnit, aliases: [], createdAt: 0 },
       days: new Map<string, PurchasePrice[]>(),

@@ -1,4 +1,5 @@
 import { parseQuantity } from './draftLines';
+import { supplierKeyResolver } from './suppliers';
 import type { DraftLine, Expense, ExpenseLine, Product } from '../types';
 
 export function technicalName(value: string) {
@@ -14,14 +15,6 @@ export function technicalName(value: string) {
     .replace(/\s*\/\s*/g, '/')
     .replace(/\s+/g, ' ');
 }
-export function supplierName(value: string) {
-  return value.normalize('NFKC').toLowerCase().replace(/\\*["«»„“”]/g, '').trim().replace(/\s+/g, ' ');
-}
-
-export function supplierKey(vendor: string, inn?: string) {
-  return inn ? 'inn:' + inn : 'name:' + supplierName(vendor);
-}
-
 function characteristics(raw: string): string[] {
   const s = technicalName(raw);
   return [
@@ -60,13 +53,14 @@ export function matchingModel(
   expenses: Expense[],
 ) {
   const name = technicalName(line.rawName);
-  const source = supplierKey(vendor, inn);
-  const owners = new Map(expenses.map((e) => [e.id, supplierKey(e.vendor, e.vendorInn)]));
+  const supplierKey = supplierKeyResolver([...expenses, { vendor, vendorInn: inn }]);
+  const source = supplierKey({ vendor, vendorInn: inn });
+  const owners = new Map(expenses.map((e) => [e.id, supplierKey(e)]));
   const exact = history.filter(
     (l) =>
       l.meta?.confirmed &&
       l.productId &&
-      owners.get(l.expenseId) === source &&
+      source !== null && owners.get(l.expenseId) === source &&
       ((technicalName(l.rawName) === name && !(line.meta?.sku && l.meta.sku && line.meta.sku !== l.meta.sku)) ||
         (!!line.meta?.sku && l.meta.sku === line.meta.sku && !conflictingModels([line.rawName, l.rawName]))),
   );

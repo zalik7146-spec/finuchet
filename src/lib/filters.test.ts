@@ -83,13 +83,35 @@ test('кавычки и экранированные кавычки не раз�
   const documents = [
     exp({ id: 'a', vendor: 'ООО \\"КАЗИНСКОЕ\\"', amount: 5654682.60 }),
     exp({ id: 'b', vendor: 'ООО «КАЗИНСКОЕ»', amount: 3185819 }),
-    exp({ id: 'c', vendor: 'АО «КАЗИНСКОЕ»', amount: 10 }),
+    exp({ id: 'c', vendor: 'АО «КАЗАНСКОЕ»', amount: 10 }),
   ];
   expect(totalsByVendor(documents, 10)).toMatchObject([
     { vendor: 'ООО "КАЗИНСКОЕ"', total: 8840501.60, count: 2, documents: documents.slice(0, 2) },
     { total: 10, count: 1 },
   ]);
   expect(applyFilter(documents, { ...f('all'), search: 'ООО "КАЗИНСКОЕ"' })).toEqual(documents.slice(0, 2));
+});
+
+test('полные и сокращённые правовые формы группируются по оставшемуся названию', () => {
+  const documents = [
+    exp({ id: 'a', vendor: 'Общество с ограниченной ответственностью "СОФИЯ"', amount: 6593384 }),
+    exp({ id: 'b', vendor: 'ООО «СОФИЯ»', amount: 2787882.44 }),
+    exp({ id: 'c', vendor: 'Открытое акционерное общество «СОФИЯ»', amount: 1988725 }),
+    exp({ id: 'd', vendor: 'София ИП', amount: 10 }),
+    exp({ id: 'e', vendor: 'София Агро', amount: 1 }),
+  ];
+  expect(totalsByVendor(documents, 10)).toMatchObject([
+    { total: 11370001.44, count: 4, documents: documents.slice(0, 4) },
+    { total: 1, count: 1 },
+  ]);
+});
+
+test('ИНН вне выбранного периода учитывается при группировке, одноимённые поставщики с разными ИНН разделены', () => {
+  const noInn = exp({ id: 'a', vendor: 'ИП «София»', amount: 20 });
+  const first = exp({ id: 'b', vendor: 'ООО София', vendorInn: '1234567890', amount: 50 });
+  const second = exp({ id: 'c', vendor: 'АО София', vendorInn: '0987654321', amount: 30 });
+  expect(totalsByVendor([noInn, first], 10)).toMatchObject([{ total: 70, count: 2 }]);
+  expect(totalsByVendor([noInn, first], 10, [noInn, first, second])).toMatchObject([{ total: 50, count: 1 }, { total: 20, count: 1 }]);
 });
 
 test('timelineByCategory раскладывает суммы по направлениям внутри дня', () => {

@@ -75,12 +75,12 @@ test('две поставки в один день используют общу
   expect(effects.find((r) => r.current.expenseId === 'z')?.previous.expenseId).toBe('old');
   expect(effects.find((r) => r.current.expenseId === 'a')?.previous.expenseId).toBe('old');
 });
-test('отсутствие ИНН не объединяет похожие названия, разные ИНН разделяют даже одно написание', async () => {
+test('одно название без ИНН даёт одну группу, разные подтверждённые ИНН разделяются', async () => {
   const { totalsByVendor } = await import('./filters');
   const rows = ['ООО София', 'София', 'ООО София', 'ООО София'].map((vendor, i) =>
     exp({ id: String(i), vendor, vendorInn: ['', '', '1234567890', '0987654321'][i] }),
   );
-  expect(totalsByVendor(rows, 10)).toHaveLength(4);
+  expect(totalsByVendor(rows, 10)).toHaveLength(3);
 });
 test('единицы поставщика и неизвестная база расходов требуют подтверждения', () => {
   const l = row('0', 5, 25);

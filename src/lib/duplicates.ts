@@ -1,19 +1,9 @@
 import type { Expense } from '../types';
+import { supplierName } from './suppliers';
 
-export type DupFields = Pick<Expense, 'vendor' | 'amount' | 'date' | 'documentNumber'>;
+export type DupFields = Pick<Expense, 'vendor' | 'vendorInn' | 'amount' | 'date' | 'documentNumber'>;
 
-const LEGAL_FORMS = /^(ооо|оао|зао|пао|ао|ип|нао)\s+/;
-
-/** Название контрагента для сравнения: без регистра, кавычек и организационно-правовой формы. */
-export function normalizeVendor(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/[«»"'“”„]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(LEGAL_FORMS, '')
-    .trim();
-}
+export { supplierName as normalizeVendor };
 
 const normalizeNumber = (s: string) => s.toLowerCase().replace(/[\s№#]/g, '');
 
@@ -22,8 +12,9 @@ const normalizeNumber = (s: string) => s.toLowerCase().replace(/[\s№#]/g, '');
  * либо, если номера нет хотя бы у одного, — тот же контрагент, сумма и дата.
  */
 export function isDuplicate(a: DupFields, b: DupFields): boolean {
-  const va = normalizeVendor(a.vendor);
-  if (!va || va !== normalizeVendor(b.vendor)) return false;
+  if (a.vendorInn && b.vendorInn && a.vendorInn !== b.vendorInn) return false;
+  const va = supplierName(a.vendor);
+  if (!va || va !== supplierName(b.vendor)) return false;
   const na = normalizeNumber(a.documentNumber);
   const nb = normalizeNumber(b.documentNumber);
   if (na && nb) return na === nb;
@@ -42,7 +33,7 @@ export function findDuplicatePairs(expenses: Expense[], dismissed: Set<string>):
   // Группируем по контрагенту, чтобы не сравнивать всё со всем
   const groups = new Map<string, Expense[]>();
   for (const e of expenses) {
-    const v = normalizeVendor(e.vendor);
+    const v = supplierName(e.vendor);
     if (!v) continue;
     groups.set(v, [...(groups.get(v) ?? []), e]);
   }

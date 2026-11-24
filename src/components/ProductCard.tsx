@@ -6,6 +6,7 @@ import { pricePoints, priceImpacts, type PurchasePrice, type PricePoint } from '
 import { PALETTE } from '../lib/defaults';
 import { formatDate, formatRub } from '../lib/format';
 import { PriceComparison } from './PriceComparison';
+import { supplierDisplayName } from '../lib/suppliers';
 import type { PriceImpact } from '../lib/prices';
 import { Confirm, Label, Modal } from './ui';
 
@@ -47,12 +48,21 @@ export function ProductCard({
     () => points.filter((p) => p.productId === product.id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
     [points, product.id],
   );
-  const vendors = useMemo(() => [...new Set(history.map((p) => p.vendor))], [history]);
-  const series = vendors.map((v, i) => ({
-    vendor: v,
-    color: PALETTE[i % PALETTE.length],
-    data: history.filter((p) => p.vendor === v).map((p) => ({ ...p, t: toTime(p.date) })),
-  }));
+  const series = useMemo(() => {
+    const vendors = new Map<string, (PurchasePrice & { t: number })[]>();
+    for (const p of history) {
+      const key = p.vendorId ?? p.vendor;
+      const points = vendors.get(key) ?? [];
+      points.push({ ...p, t: toTime(p.date) });
+      vendors.set(key, points);
+    }
+    return [...vendors].map(([key, data], i) => ({
+      key,
+      vendor: supplierDisplayName(data[0].vendor),
+      color: PALETTE[i % PALETTE.length],
+      data,
+    }));
+  }, [history]);
 
   const [name, setName] = useState(product.name);
   const [unit, setUnit] = useState<BaseUnit>(product.unit);
@@ -178,7 +188,7 @@ export function ProductCard({
                   />
                   {series.map((s) => (
                     <Scatter
-                      key={s.vendor}
+                      key={s.key}
                       name={s.vendor}
                       data={s.data}
                       fill={s.color}
@@ -191,7 +201,7 @@ export function ProductCard({
             </div>
             <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
               {series.map((s) => (
-                <li key={s.vendor} className="flex items-center gap-1.5">
+                <li key={s.key} className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
                   {s.vendor}
                 </li>

@@ -622,6 +622,7 @@ export default function App() {
                       ) : (
                         <Dashboard
                           expenses={filteredExpenses}
+                          allExpenses={expenses}
                           previousTotal={previousTotal}
                           categories={categories}
                           filter={filter}

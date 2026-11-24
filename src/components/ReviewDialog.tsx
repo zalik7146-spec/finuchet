@@ -14,7 +14,7 @@ import { Label, Modal } from './ui';
 function dupFields(d: Draft): DupFields | null {
   const amount = parseAmount(d.amount);
   if (!(amount > 0) || !isValidIsoDate(d.date)) return null;
-  return { vendor: d.vendor, amount, date: d.date, documentNumber: d.documentNumber };
+  return { vendor: d.vendor, vendorInn: d.vendorInn, amount, date: d.date, documentNumber: d.documentNumber };
 }
 
 type Errors = Partial<Record<'vendor' | 'date' | 'amount' | 'categoryId', string>>;
