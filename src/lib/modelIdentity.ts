@@ -14,8 +14,12 @@ export function technicalName(value: string) {
     .replace(/\s*\/\s*/g, '/')
     .replace(/\s+/g, ' ');
 }
+export function supplierName(value: string) {
+  return value.normalize('NFKC').toLowerCase().replace(/\\*["«»„“”]/g, '').trim().replace(/\s+/g, ' ');
+}
+
 export function supplierKey(vendor: string, inn?: string) {
-  return inn ? 'inn:' + inn : 'name:' + vendor.trim().toLowerCase();
+  return inn ? 'inn:' + inn : 'name:' + supplierName(vendor);
 }
 
 function characteristics(raw: string): string[] {

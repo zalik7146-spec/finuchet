@@ -1,6 +1,6 @@
 import type { Category, Expense, Filter, PeriodPreset } from '../types';
 import { formatDate, toIso } from './format';
-import { supplierKey } from './modelIdentity';
+import { supplierKey, supplierName } from './modelIdentity';
 
 export const PRESET_LABEL: Record<PeriodPreset, string> = {
   thisMonth: 'Текущий месяц',
@@ -43,13 +43,15 @@ export function periodLabel(f: Filter): string {
 export function applyFilter(expenses: Expense[], f: Filter): Expense[] {
   const { from, to } = periodRange(f);
   const q = f.search.trim().toLowerCase();
+  const vendorQuery = supplierName(q);
   const cats = new Set(f.categoryIds);
   return expenses
     .filter((e) => {
       if (from && e.date < from) return false;
       if (to && e.date > to) return false;
       if (cats.size && !cats.has(e.categoryId)) return false;
-      if (q && !`${e.vendor} ${e.description} ${e.documentNumber}`.toLowerCase().includes(q)) return false;
+      if (q && !`${e.vendor} ${e.description} ${e.documentNumber}`.toLowerCase().includes(q)
+        && !(vendorQuery && supplierName(e.vendor).includes(vendorQuery))) return false;
       return true;
     })
     .sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : a.date < b.date ? 1 : -1));
@@ -184,7 +186,7 @@ export function sumInRange(expenses: Expense[], range: { from: string; to: strin
   return round2(expenses.reduce((s, e) => (e.date >= range.from && e.date <= range.to ? s + e.amount : s), 0));
 }
 
-/** Топ поставщиков: написания одного контрагента («ООО Комус», «Комус») объединяются, показывается первое встреченное. */
+/** Топ поставщиков по ИНН или названию без учёта кавычек, регистра и лишних пробелов. */
 export function totalsByVendor(
   expenses: Expense[],
   limit: number,
@@ -192,7 +194,7 @@ export function totalsByVendor(
   const acc = new Map<string, { vendor: string; total: number; count: number; key: string; documents: Expense[] }>();
   for (const e of expenses) {
     const k = supplierKey(e.vendor, e.vendorInn);
-    const row = acc.get(k) ?? { vendor: e.vendor, total: 0, count: 0, key: k, documents: [] };
+    const row = acc.get(k) ?? { vendor: e.vendor.replace(/\\+(?=["«»„“”])/g, ''), total: 0, count: 0, key: k, documents: [] };
     row.total = round2(row.total + e.amount);
     row.count += 1;
     row.documents.push(e);

@@ -1,13 +1,9 @@
 import type { BaseUnit, Expense, ExpenseLine, Product } from '../types';
-import { technicalName, unitName } from './modelIdentity';
+import { supplierKey, supplierName, technicalName, unitName } from './modelIdentity';
 import { comparePrices, priceQuantity, priceTotal, type PriceImpact, type PurchasePrice } from './prices';
 
 export interface InvoicePriceImpact extends PriceImpact {
   baselineRows: PurchasePrice[];
-}
-
-function supplierName(value: string) {
-  return value.normalize('NFKC').toLowerCase().replace(/["«»„“”]/g, '').trim().replace(/\s+/g, ' ');
 }
 
 /** История цен в единицах накладной. Не выводит НДС, скидку или фасовку из отсутствующих данных. */
@@ -34,7 +30,7 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     if (!e.vendorInn && (!vendor || (inns && inns.size > 1))) continue;
     const inn = e.vendorInn || inns?.values().next().value;
     const basis = [line.meta?.vat ?? '', line.meta?.freight ?? ''].join('/');
-    const id = JSON.stringify([inn ? 'inn:' + inn : 'name:' + vendor, name, unit, line.meta?.sku?.trim() ?? '', basis]);
+    const id = JSON.stringify([supplierKey(e.vendor, inn), name, unit, line.meta?.sku?.trim() ?? '', basis]);
     const group = groups.get(id) ?? {
       product: { id, name: line.rawName.trim(), unit: unit as BaseUnit, aliases: [], createdAt: 0 },
       days: new Map<string, PurchasePrice[]>(),

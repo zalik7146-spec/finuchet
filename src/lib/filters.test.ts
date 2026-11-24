@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Filter } from '../types';
-import { awaitingReceipt, previousPeriod, recentFirst, timeline, timelineByCategory, totalsByVendor } from './filters';
+import { applyFilter, awaitingReceipt, previousPeriod, recentFirst, timeline, timelineByCategory, totalsByVendor } from './filters';
 import { exp } from './test-helpers';
 
 test('recentFirst сортирует по времени добавления, а не по дате документа', () => {
@@ -77,6 +77,19 @@ test('totalsByVendor объединяет написания контраген�
 test('totalsByVendor ограничивает число строк', () => {
   const list = [exp({ id: 'a', vendor: 'А', amount: 3 }), exp({ id: 'b', vendor: 'Б', amount: 2 }), exp({ id: 'c', vendor: 'В', amount: 1 })];
   expect(totalsByVendor(list, 2).map((v) => v.vendor)).toEqual(['А', 'Б']);
+});
+
+test('кавычки и экранированные кавычки не разделяют поставщика в отчёте и поиске', () => {
+  const documents = [
+    exp({ id: 'a', vendor: 'ООО \\"КАЗИНСКОЕ\\"', amount: 5654682.60 }),
+    exp({ id: 'b', vendor: 'ООО «КАЗИНСКОЕ»', amount: 3185819 }),
+    exp({ id: 'c', vendor: 'АО «КАЗИНСКОЕ»', amount: 10 }),
+  ];
+  expect(totalsByVendor(documents, 10)).toMatchObject([
+    { vendor: 'ООО "КАЗИНСКОЕ"', total: 8840501.60, count: 2, documents: documents.slice(0, 2) },
+    { total: 10, count: 1 },
+  ]);
+  expect(applyFilter(documents, { ...f('all'), search: 'ООО "КАЗИНСКОЕ"' })).toEqual(documents.slice(0, 2));
 });
 
 test('timelineByCategory раскладывает суммы по направлениям внутри дня', () => {
