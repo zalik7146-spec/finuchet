@@ -28,10 +28,10 @@ export function validateLine(l: DraftLine): string | null {
   return null;
 }
 
-/** Предупреждение: позиция сохранится, но не попадёт в сравнение цен. */
+/** Предупреждение о данных для подтверждённого сравнения. */
 export function lineWarning(l: DraftLine): string | null {
   if (l.notGoods) return null;
-  if (!l.productId && !l.newProduct?.name.trim()) return 'Не привязана к товару — не попадёт в сравнение цен';
+  if (!l.productId && !l.newProduct?.name.trim()) return 'Для подтверждённого сравнения укажите товар';
   if (parseQuantity(l.baseQuantity) === null) return 'Нет количества — цена за единицу не посчитается';
   return null;
 }

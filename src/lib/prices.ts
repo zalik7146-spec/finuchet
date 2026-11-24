@@ -28,6 +28,14 @@ export interface PurchasePrice extends PricePoint {
   totalCents: number;
 }
 
+export function priceQuantity(value: number | null): value is number {
+  return value !== null && Number.isSafeInteger(Math.round(value * 1000)) && Math.round(value * 1000) > 0;
+}
+
+export function priceTotal(value: number) {
+  return value >= 0 && Number.isSafeInteger(Math.round(value * 100));
+}
+
 /** Одна средневзвешенная цена товара на документ. Неполную партию нельзя оценить целиком. */
 export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): PurchasePrice[] {
   type Batch = { quantityMillis: number; totalCents: number; complete: boolean };
@@ -38,7 +46,8 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
     if (!line.productId) continue;
     const e = documents.get(line.expenseId);
     if (!e) continue;
-    if (line.meta && line.baseQuantity && line.baseQuantity > 0) {
+    if (line.meta) {
+      if (!priceQuantity(line.baseQuantity) || !priceTotal(line.lineTotal)) continue;
       verified.push({
         productId: line.productId,
         lineId: line.id,
@@ -59,7 +68,7 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
     }
     const products = batches.get(line.expenseId) ?? new Map<string, Batch>();
     const batch = products.get(line.productId) ?? { quantityMillis: 0, totalCents: 0, complete: true };
-    if (line.baseQuantity && Number.isFinite(line.baseQuantity) && line.baseQuantity > 0 && Number.isFinite(line.lineTotal) && line.lineTotal >= 0) {
+    if (priceQuantity(line.baseQuantity) && priceTotal(line.lineTotal)) {
       batch.quantityMillis += Math.round(line.baseQuantity * 1000);
       batch.totalCents += Math.round(line.lineTotal * 100);
     } else {
@@ -72,7 +81,7 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
   const ordered = [...expenses].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   for (const expense of ordered) {
     for (const [productId, batch] of batches.get(expense.id) ?? []) {
-      if (!batch.complete || !batch.quantityMillis) continue;
+      if (!batch.complete || !Number.isSafeInteger(batch.quantityMillis) || !Number.isSafeInteger(batch.totalCents)) continue;
       const quantity = batch.quantityMillis / 1000;
       result.push({
         expenseId: expense.id,
@@ -103,6 +112,21 @@ export interface PriceImpact {
   percent: number | null;
 }
 
+export function comparePrices(product: Product, current: PurchasePrice, previous: PurchasePrice): PriceImpact {
+  const priorQuantity = BigInt(Math.round(previous.quantity * 1000));
+  const currentQuantity = BigInt(Math.round(current.quantity * 1000));
+  const numerator = BigInt(current.totalCents) * priorQuantity - BigInt(previous.totalCents) * currentQuantity;
+  const magnitude = numerator < 0n ? -numerator : numerator;
+  const cents = (2n * magnitude + priorQuantity) / (2n * priorQuantity);
+  return {
+    product,
+    current,
+    previous,
+    amount: Number(numerator < 0n ? -cents : cents) / 100,
+    percent: previous.unitPrice > 0 ? ((current.unitPrice - previous.unitPrice) / previous.unitPrice) * 100 : null,
+  };
+}
+
 /** Цены передаются в порядке документов. Для всех счетов одного дня база — последний счёт более ранней даты. */
 export function priceImpacts(
   points: PurchasePrice[],
@@ -122,20 +146,7 @@ export function priceImpacts(
     const previous = earlier.get(key);
     const product = catalog.get(current.productId);
     if (!previous || !product || !currentIds.has(current.expenseId)) continue;
-    const difference = current.unitPrice - previous.unitPrice;
-    // Считаем в копейках и тысячных единицы, чтобы результат в половину копейки округлялся симметрично.
-    const priorQuantity = BigInt(Math.round(previous.quantity * 1000));
-    const currentQuantity = BigInt(Math.round(current.quantity * 1000));
-    const numerator = BigInt(current.totalCents) * priorQuantity - BigInt(previous.totalCents) * currentQuantity;
-    const magnitude = numerator < 0n ? -numerator : numerator;
-    const cents = (2n * magnitude + priorQuantity) / (2n * priorQuantity);
-    result.push({
-      product,
-      current,
-      previous,
-      amount: Number(numerator < 0n ? -cents : cents) / 100,
-      percent: previous.unitPrice > 0 ? (difference / previous.unitPrice) * 100 : null,
-    });
+    result.push(comparePrices(product, current, previous));
   }
   return result.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || b.current.date.localeCompare(a.current.date));
 }

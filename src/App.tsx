@@ -13,6 +13,7 @@ import { Duplicates } from './components/Duplicates';
 import { findDuplicatePairs } from './lib/duplicates';
 import { parseQuantity, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
+import { invoicePriceReport } from './lib/invoicePrices';
 import { matchingModel, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
 import { fileDigest, saveOriginal } from './lib/originals';
 import { ProductCard } from './components/ProductCard';
@@ -165,6 +166,10 @@ export default function App() {
     return points.filter((p) => ids.has(p.expenseId));
   }, [points, scopedExpenses]);
   const impacts = useMemo(() => priceImpacts(points, products, new Set(filteredExpenses.map((e) => e.id))), [points, products, filteredExpenses]);
+  const invoicePrices = useMemo(
+    () => invoicePriceReport(lines, expenses, new Set(filteredExpenses.map((e) => e.id))),
+    [lines, expenses, filteredExpenses],
+  );
   const [openProductId, setOpenProductId] = useState<string | null>(null);
   const openProduct = openProductId ? products.find((p) => p.id === openProductId) : undefined;
   const previousTotal = useMemo(() => {
@@ -369,7 +374,7 @@ export default function App() {
     setExporting(true);
     try {
       const { downloadExcel } = await import('./lib/excel');
-      await downloadExcel(filteredExpenses, categories, filter, lines, products, impacts);
+      await downloadExcel(filteredExpenses, categories, filter, lines, products, impacts, invoicePrices.impacts);
       notify('ok', `Отчёт сформирован: ${filteredExpenses.length} заяв. за период «${periodLabel(filter)}».`);
     } catch (e) {
       console.error(e);
@@ -624,6 +629,7 @@ export default function App() {
                           lines={lines}
                           points={points}
                           impacts={impacts}
+                          invoicePrices={invoicePrices}
                           onToggleCategory={toggleCategory}
                           onOpenAwaiting={() => {
                             setPurchasesTab('awaiting');

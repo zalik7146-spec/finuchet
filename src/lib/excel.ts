@@ -1,4 +1,5 @@
 import { comparisonIssue, conflictingProductIds } from './modelIdentity';
+import type { InvoicePriceImpact } from './invoicePrices';
 import type { PriceImpact } from './prices';
 import { allocateDocuments } from './allocation';
 import type { Worksheet } from 'exceljs';
@@ -82,6 +83,7 @@ export async function downloadExcel(
   lines: ExpenseLine[] = [],
   products: Product[] = [],
   impacts: PriceImpact[] = [],
+  invoiceImpacts: InvoicePriceImpact[] = [],
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
@@ -231,6 +233,17 @@ export async function downloadExcel(
     ]);
   styleHeader(effect);
   autoWidth(effect, [15]);
+  const invoiceEffect = wb.addWorksheet('Оценка цен по накладным');
+  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽']);
+  for (const { product, current, previous, baselineRows, percent, amount } of invoiceImpacts) {
+    invoiceEffect.addRow([
+      current.rawName, current.vendor, current.date, current.documentNumber, product.unit,
+      current.quantity, current.totalCents / 100, current.unitPrice, previous.date,
+      [...new Set(baselineRows.map((row) => row.documentNumber || row.expenseId))].join(', '), previous.unitPrice, percent, amount,
+    ]);
+  }
+  styleHeader(invoiceEffect);
+  autoWidth(invoiceEffect, [7, 13]);
   const coverage = wb.addWorksheet('Охват сравнения');
   coverage.addRow([
     'Документ',

@@ -285,10 +285,18 @@ export function LinesEditor({
                       <td colSpan={6} className="px-3 pb-2 text-xs">
                         <details>
                           <summary className="cursor-pointer font-medium">
-                            {product || l.newProduct?.name ? 'Данные для сравнения цен' : 'Уточнить товар'} ·{' '}
+                            Данные для сравнения цен ·{' '}
                             {l.meta?.category || 'Без товарной категории'}
                           </summary>
                           <div className="my-2 flex flex-wrap gap-3">
+                            <label>
+                              Количество в накладной
+                              <input className="field" inputMode="decimal" value={l.docQuantity} onChange={(e) => patch(l.key, { docQuantity: e.target.value })} />
+                            </label>
+                            <label>
+                              Единица в накладной
+                              <input className="field" value={l.docUnit} maxLength={30} onChange={(e) => patch(l.key, { docUnit: e.target.value })} />
+                            </label>
                             {candidate && !product && (
                               <button className="link" onClick={() => setProductText(l, candidate)}>
                                 Вариант: {candidate}
