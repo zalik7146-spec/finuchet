@@ -8,7 +8,8 @@ import { amountToInput, isValidIsoDate, parseAmount } from './lib/format';
 import { Capture } from './components/Capture';
 import { Categories } from './components/Categories';
 import { Dashboard } from './components/Dashboard';
-import { IconCalendar, IconCategories, IconLogout, IconMembers, IconOverview, IconPurchases, IconRegistry, Logo } from './components/icons';
+import { PriceReport } from './components/PriceReport';
+import { IconCalendar, IconCategories, IconLogout, IconMembers, IconOverview, IconPurchases, IconTrendUp, Logo } from './components/icons';
 import { Duplicates } from './components/Duplicates';
 import { findDuplicatePairs } from './lib/duplicates';
 import { parseQuantity, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
@@ -29,15 +30,21 @@ import { Registry } from './components/Registry';
 import { ReviewDialog, ReviewSkeleton } from './components/ReviewDialog';
 import { Confirm, Toasts, type Toast } from './components/ui';
 
-type View = 'dashboard' | 'registry' | 'purchases' | 'planner' | 'categories' | 'members';
+type View = 'dashboard' | 'prices' | 'purchases' | 'planner' | 'categories' | 'members';
 const VIEWS: { id: View; label: string; Icon: (p: SVGProps<SVGSVGElement>) => ReactElement }[] = [
   { id: 'dashboard', label: 'Обзор', Icon: IconOverview },
-  { id: 'registry', label: 'Реестр заявок', Icon: IconRegistry },
-  { id: 'purchases', label: 'Закупки', Icon: IconPurchases },
+  { id: 'purchases', label: 'Документы и закупки', Icon: IconPurchases },
+  { id: 'prices', label: 'Влияние изменения цен', Icon: IconTrendUp },
   { id: 'planner', label: 'Планирование', Icon: IconCalendar },
   { id: 'categories', label: 'Направления', Icon: IconCategories },
   ...(cloudEnabled ? [{ id: 'members' as const, label: 'Участники', Icon: IconMembers }] : []),
 ];
+
+const PURCHASE_TABS = [
+  ['registry', 'Все документы'],
+  ['awaiting', 'Ожидают получения'],
+  ['products', 'Товары'],
+] as const;
 
 const DEMO_USER: AppUser = { uid: 'demo', name: 'Демо-режим', email: 'данные хранятся в этом браузере' };
 
@@ -159,7 +166,7 @@ export default function App() {
   }, [lines, products]);
   const points = useMemo(() => pricePoints(eligible, expenses), [eligible, expenses]);
   const [viewingId, setViewingId] = useState<string | null>(null);
-  const [purchasesTab, setPurchasesTab] = useState<'awaiting' | 'products'>('awaiting');
+  const [purchasesTab, setPurchasesTab] = useState<(typeof PURCHASE_TABS)[number][0]>('registry');
   const scopedExpenses = useMemo(() => applyFilter(expenses, { ...filter, preset: 'all' }), [expenses, filter]);
   const scopedPoints = useMemo(() => {
     const ids = new Set(scopedExpenses.map((e) => e.id));
@@ -422,6 +429,15 @@ export default function App() {
     );
   }
 
+  const openPurchases = (tab: (typeof PURCHASE_TABS)[number][0]) => {
+    setPurchasesTab(tab);
+    setView('purchases');
+    window.scrollTo(0, 0);
+  };
+  const openPrices = () => {
+    setView('prices');
+    window.scrollTo(0, 0);
+  };
   const title = VIEWS.find((v) => v.id === view)!.label;
   const isEmpty = !loading && expenses.length === 0;
   const busy = review?.state === 'loading';
@@ -456,7 +472,7 @@ export default function App() {
         <nav className="flex flex-1 flex-col gap-0.5 p-2.5" aria-label="Разделы">
           {VIEWS.map(({ id, label, Icon }) => {
             const active = view === id;
-            const badge = id === 'purchases' ? awaitingTotals.count : id === 'registry' ? duplicatePairs.length : 0;
+            const badge = id === 'purchases' ? awaitingTotals.count : 0;
             return (
               <button
                 key={id}
@@ -464,15 +480,16 @@ export default function App() {
                 onClick={() => {
                   setView(id);
                   setNavOpen(false);
+                  window.scrollTo(0, 0);
                 }}
-                className={`flex h-9 items-center gap-2.5 rounded-md px-2.5 text-left text-sm font-semibold ${active ? 'bg-slate-100 text-ink' : 'text-slate-600 hover:bg-slate-50 hover:text-ink'}`}
+                className={`flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm leading-4 font-semibold ${active ? 'bg-slate-100 text-ink' : 'text-slate-600 hover:bg-slate-50 hover:text-ink'}`}
               >
                 <Icon className={active ? 'text-accent' : 'text-slate-400'} />
-                <span className="min-w-0 flex-1 truncate">{label}</span>
+                <span className="min-w-0 flex-1">{label}</span>
                 {badge > 0 && (
                   <span
-                    className={`num min-w-5 rounded-full px-1.5 text-center text-[11px] leading-5 font-semibold ${id === 'registry' ? 'bg-amber-100 text-warn' : 'bg-blue-50 text-accent'}`}
-                    title={id === 'registry' ? 'Возможные дубли' : 'Ожидают получения'}
+                    className="num min-w-5 rounded-full bg-blue-50 px-1.5 text-center text-[11px] leading-5 font-semibold text-accent"
+                    title="Ожидают получения"
                   >
                     {badge}
                   </span>
@@ -534,7 +551,7 @@ export default function App() {
           <div className="min-w-0 flex-1 truncate text-sm">
             <span className="hidden text-slate-400 sm:inline">ФинУчет ИИ / </span>
             <span className="font-bold">{title}</span>
-            {(view === 'dashboard' || view === 'registry') && (
+            {(view === 'dashboard' || view === 'prices' || (view === 'purchases' && purchasesTab !== 'awaiting')) && (
               <span className="num ml-2 hidden text-xs text-slate-500 md:inline">{periodLabel(filter)}</span>
             )}
           </div>
@@ -561,30 +578,63 @@ export default function App() {
           {view === 'purchases' ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex rounded-md border border-line bg-white p-0.5" role="tablist" aria-label="Закупки">
-                  {(
-                    [
-                      ['awaiting', 'Ожидают получения'],
-                      ['products', 'Товары'],
-                    ] as const
-                  ).map(([id, label]) => (
+                <div className="flex flex-wrap rounded-md border border-line bg-white p-0.5" role="tablist" aria-label="Документы и закупки"
+                  onKeyDown={(event) => {
+                    const index = PURCHASE_TABS.findIndex(([id]) => id === purchasesTab);
+                    const last = PURCHASE_TABS.length - 1;
+                    const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+                      : event.key === 'ArrowLeft' ? (index + last) % PURCHASE_TABS.length
+                      : event.key === 'ArrowRight' ? (index + 1) % PURCHASE_TABS.length : null;
+                    if (next === null) return;
+                    event.preventDefault();
+                    setPurchasesTab(PURCHASE_TABS[next][0]);
+                    event.currentTarget.querySelectorAll('button')[next]?.focus();
+                  }}
+                >
+                  {PURCHASE_TABS.map(([id, label]) => (
                     <button
                       key={id}
+                      id={`purchase-tab-${id}`}
                       role="tab"
                       aria-selected={purchasesTab === id}
+                      aria-controls="purchase-panel"
+                      tabIndex={purchasesTab === id ? 0 : -1}
                       onClick={() => setPurchasesTab(id)}
                       className={`h-8 rounded px-3 text-[13px] font-semibold ${purchasesTab === id ? 'bg-ink text-white' : 'text-slate-600 hover:bg-slate-100'}`}
                     >
-                      {label}
+                      {label}{id === 'awaiting' && awaitingTotals.count > 0 && ` · ${awaitingTotals.count}`}
                     </button>
                   ))}
                 </div>
-                {purchasesTab === 'products' && <FilterBar filter={filter} categories={categories} onChange={setFilter} />}
               </div>
-              {purchasesTab === 'awaiting' ? (
-                <Purchases products={products} lines={lines} expenses={expenses} onReceived={(e) => toggleReceived(e.id, true)} />
-              ) : (
-                <Products summaries={summaries} periodLabel={periodLabel(filter)} onOpen={setOpenProductId} />
+              <div id="purchase-panel" role="tabpanel" aria-labelledby={`purchase-tab-${purchasesTab}`} className="flex min-w-0 flex-col gap-4">
+                {purchasesTab !== 'awaiting' && <FilterBar filter={filter} categories={categories} onChange={setFilter} />}
+                {purchasesTab === 'awaiting' ? (
+                  <Purchases products={products} lines={lines} expenses={expenses} onReceived={(e) => toggleReceived(e.id, true)} />
+                ) : purchasesTab === 'products' ? (
+                  <Products summaries={summaries} periodLabel={periodLabel(filter)} onOpen={setOpenProductId} />
+                ) : (
+                  <>
+                    <Duplicates
+                      pairs={duplicatePairs}
+                      onDelete={setToDelete}
+                      onDismiss={(a, b) => {
+                        if (store) run(() => store.dismissDuplicate(a.id, b.id), 'Пара отмечена: не дубль.');
+                      }}
+                    />
+                    <Registry {...registryProps} expenses={filteredExpenses} />
+                    {isEmpty && <button className="btn self-start" onClick={() => setView('dashboard')}>Перейти к загрузке</button>}
+                  </>
+                )}
+              </div>
+            </>
+          ) : view === 'prices' ? (
+            <>
+              <h1 className="text-xl font-bold tracking-tight">Влияние изменения цен</h1>
+              <FilterBar filter={filter} categories={categories} onChange={setFilter} />
+              {loading ? <div className="skeleton h-64" aria-busy="true" /> : (
+                <PriceReport expenses={filteredExpenses} lines={lines} points={points} impacts={impacts}
+                  invoicePrices={invoicePrices} onOpenDocument={setViewingId} onOpenProduct={setOpenProductId} />
               )}
             </>
           ) : view === 'planner' ? (
@@ -595,66 +645,39 @@ export default function App() {
             <Categories categories={categories} expenses={expenses} onSave={saveCategory} onDelete={requestDeleteCategory} />
           ) : (
             <>
-              {view === 'dashboard' && capture}
+              {capture}
               {isEmpty ? (
                 <section className="card px-6 py-14 text-center">
                   <h2 className="text-lg font-bold">Загрузите первый чек</h2>
                   <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
-                    Перетащите PDF-счёт или фото чека в зону загрузки либо опишите расход текстом. После проверки он появится в реестре и на графиках.
+                    Перетащите PDF-счёт или фото чека в зону загрузки либо опишите расход текстом. После проверки он появится в документах и на графиках.
                   </p>
-                  {view === 'registry' && (
-                    <button className="btn mt-5" onClick={() => setView('dashboard')}>
-                      Перейти к загрузке
-                    </button>
-                  )}
                 </section>
               ) : (
                 <>
                   <FilterBar filter={filter} categories={categories} onChange={setFilter} />
-                  {view === 'dashboard' ? (
-                    <>
-                      {loading ? (
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-busy="true">
-                          {[0, 1, 2, 3].map((i) => (
-                            <div key={i} className="skeleton h-[84px]" />
-                          ))}
-                        </div>
-                      ) : (
-                        <Dashboard
-                          expenses={filteredExpenses}
-                          allExpenses={expenses}
-                          previousTotal={previousTotal}
-                          categories={categories}
-                          filter={filter}
-                          awaiting={awaitingTotals}
-                          lines={lines}
-                          points={points}
-                          impacts={impacts}
-                          invoicePrices={invoicePrices}
-                          onToggleCategory={toggleCategory}
-                          onOpenAwaiting={() => {
-                            setPurchasesTab('awaiting');
-                            setView('purchases');
-                          }}
-                          onOpenDocument={setViewingId}
-                          onOpenProduct={setOpenProductId}
-                          recent={
-                            <Registry {...registryProps} expenses={recentFirst(filteredExpenses)} limit={8} onShowAll={() => setView('registry')} />
-                          }
-                        />
-                      )}
-                    </>
+                  {loading ? (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-busy="true">
+                      {[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-[84px]" />)}
+                    </div>
                   ) : (
-                    <>
-                      <Duplicates
-                        pairs={duplicatePairs}
-                        onDelete={setToDelete}
-                        onDismiss={(a, b) => {
-                          if (store) run(() => store.dismissDuplicate(a.id, b.id), 'Пара отмечена: не дубль.');
-                        }}
-                      />
-                      <Registry {...registryProps} expenses={filteredExpenses} />
-                    </>
+                    <Dashboard
+                      expenses={filteredExpenses}
+                      allExpenses={expenses}
+                      previousTotal={previousTotal}
+                      categories={categories}
+                      filter={filter}
+                      awaiting={awaitingTotals}
+                      lines={lines}
+                      invoicePrices={invoicePrices}
+                      onToggleCategory={toggleCategory}
+                      onOpenAwaiting={() => openPurchases('awaiting')}
+                      onOpenPrices={openPrices}
+                      onOpenDocument={setViewingId}
+                      recent={
+                        <Registry {...registryProps} expenses={recentFirst(filteredExpenses)} limit={8} onShowAll={() => openPurchases('registry')} />
+                      }
+                    />
                   )}
                 </>
               )}

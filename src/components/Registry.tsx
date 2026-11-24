@@ -26,7 +26,7 @@ export function Registry({
   return (
     <section className="card overflow-hidden">
       <header className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 className="text-sm font-bold">{limit ? 'Последние операции' : 'Реестр заявок'}</h2>
+        <h2 className="text-sm font-bold">{limit ? 'Последние операции' : 'Все документы'}</h2>
         <span className="num text-xs text-slate-500">
           {expenses.length} шт. · {formatRub(sumAmounts(expenses))}
         </span>
