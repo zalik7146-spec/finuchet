@@ -11,7 +11,7 @@ export function Capture({
 }: {
   busy: boolean;
   onFile: (file: File) => void;
-  onText: (text: string) => void;
+  onText: (text: string) => Promise<boolean>;
   onManual: () => void;
   onInvalid: (message: string) => void;
 }) {
@@ -32,11 +32,11 @@ export function Capture({
     if (!busy) take(e.dataTransfer.files[0]);
   };
 
-  const submitText = () => {
+  const submitText = async () => {
+    if (busy) return;
     const t = text.trim();
     if (!t) return onInvalid('Введите текст расхода.');
-    onText(t);
-    setText('');
+    if (await onText(t)) setText((value) => value.trim() === t ? '' : value);
   };
 
   return (

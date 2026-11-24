@@ -244,9 +244,9 @@ export default function App() {
     setReview({ state: 'loading', source: input.file?.name ?? 'текстовая заметка', token });
     try {
       const drafts = await extractExpenses(input, categories, products, await getAccessToken());
-      if (extractToken.current !== token) return; // пользователь закрыл окно
+      if (extractToken.current !== token) return false; // пользователь закрыл окно
       const hash = input.file ? await fileDigest(input.file) : undefined;
-      if (extractToken.current !== token) return;
+      if (extractToken.current !== token) return false;
       for (const [index, draft] of drafts.entries()) {
         draft.sourceHash = hash;
         draft.importKey = hash ? hash + '-' + index : undefined;
@@ -261,10 +261,12 @@ export default function App() {
         }
       }
       setReview({ state: 'ready', mode: 'new', drafts, sourceFile: input.file });
+      return true;
     } catch (e) {
-      if (extractToken.current !== token) return;
+      if (extractToken.current !== token) return false;
       setReview(null);
       fail(e);
+      return false;
     }
   };
 

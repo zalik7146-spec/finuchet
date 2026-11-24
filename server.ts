@@ -7,6 +7,7 @@ import { finalConfidence, type Confidence } from './server/confidence';
 import { xlsxToText } from './server/xlsx';
 import { linesMismatch, sanitizeLines } from './server/lines';
 import { shortenVendor } from './server/vendor';
+import { RecognitionError, recognizeWithFallback } from './server/recognition';
 
 try {
   process.loadEnvFile();
@@ -24,12 +25,6 @@ const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-3.1-flash
   .map((m) => m.trim())
   .filter(Boolean);
 const MODELS = [...new Set([MODEL, ...FALLBACK_MODELS])];
-// Скан или многостраничный PDF модель может читать полминуты, поэтому основной модели — больше времени.
-// Общий бюджет меньше 90 секунд, которые ждёт браузер, чтобы пользователь получил внятную ошибку, а не обрыв.
-const PRIMARY_TIMEOUT_MS = 40_000;
-const FALLBACK_TIMEOUT_MS = 25_000;
-const TOTAL_BUDGET_MS = 82_000;
-const MIN_ATTEMPT_MS = 8_000; // меньше этого запасной модели давать бессмысленно
 const ALLOWED_MIME = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -277,7 +272,7 @@ app.post('/api/expenses/extract', requireMember, upload.single('file'), async (r
               amount: { type: Type.NUMBER },
               description: { type: Type.STRING },
               documentNumber: { type: Type.STRING },
-              categoryId: { type: Type.STRING, enum: categories.map((c) => c.id) },
+              categoryId: { type: Type.STRING },
               confidence: { type: Type.STRING, enum: ['high', 'medium', 'low'] },
               lines: {
                 type: Type.ARRAY,
@@ -303,59 +298,21 @@ app.post('/api/expenses/extract', requireMember, upload.single('file'), async (r
       },
     };
 
-    // Каждый запрос начинается с основной модели; если она перегружена, исчерпала квоту или молчит,
-    // пробуем запасные, пока не кончится общий бюджет времени.
-    const deadline = Date.now() + TOTAL_BUDGET_MS;
-    let responseText: string | undefined;
-    let sawTimeout = false;
-    let allQuota = true;
-    for (const [i, model] of MODELS.entries()) {
-      const remaining = deadline - Date.now();
-      if (i > 0 && remaining < MIN_ATTEMPT_MS) break;
-      const abort = new AbortController();
-      const started = Date.now();
-      const timer = setTimeout(() => abort.abort(), Math.min(i === 0 ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS, remaining));
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [{ role: 'user', parts }],
-          config: { abortSignal: abort.signal, temperature: 0, responseMimeType: 'application/json', responseSchema },
-        });
-        responseText = response.text;
-        console.log(`[extract] ${model}: ответ за ${Date.now() - started} мс${i > 0 ? ' (запасная модель)' : ''}`);
-        break;
-      } catch (err) {
-        const timedOut = abort.signal.aborted;
-        const status = (err as { status?: number })?.status;
-        sawTimeout ||= timedOut;
-        allQuota &&= status === 429;
-        console.error(
-          `[extract] ${model}:`,
-          timedOut ? `нет ответа за ${Date.now() - started} мс` : `ошибка ${status ?? ''} ${String((err as Error)?.message).slice(0, 300)}`,
-        );
-      } finally {
-        clearTimeout(timer);
-      }
-    }
+    const parsed = await recognizeWithFallback(
+      MODELS,
+      (model, signal) => ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts }],
+        config: { abortSignal: signal, temperature: 0, responseMimeType: 'application/json', responseSchema },
+      }),
+      (model, result, duration, providerStatus) => console.info('[extract]', { model, result, duration, providerStatus }),
+    );
 
-    if (responseText === undefined) {
-      if (allQuota) {
-        throw new HttpError(429, 'quota', 'Исчерпан лимит запросов к ИИ. Попробуйте позже или добавьте расход вручную.');
-      }
-      if (sawTimeout) {
-        throw new HttpError(504, 'timeout', 'ИИ сейчас перегружен и не ответил вовремя. Попробуйте ещё раз через минуту или добавьте расход вручную.');
-      }
-      throw new HttpError(502, 'ai_error', 'Сервис распознавания вернул ошибку. Попробуйте ещё раз позже.');
+    const items = sanitizeItems(parsed, categories, new Set(products.map((p) => p.id)));
+    if (!items.length) {
+      throw new HttpError(422, 'no_expenses', 'Не удалось извлечь расход. Проверьте, видна ли сумма к оплате, или добавьте расход вручную.');
     }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(responseText ?? '');
-    } catch {
-      throw new HttpError(502, 'bad_json', 'ИИ вернул ответ в неожиданном формате. Попробуйте ещё раз.');
-    }
-
-    res.json({ items: sanitizeItems(parsed, categories, new Set(products.map((p) => p.id))) });
+    res.json({ items });
   } catch (err) {
     next(err);
   }
@@ -369,7 +326,7 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
       .json({ code: tooLarge ? 'too_large' : 'bad_upload', message: tooLarge ? 'Файл больше 15 МБ.' : 'Не удалось принять файл.' });
     return;
   }
-  if (err instanceof HttpError) {
+  if (err instanceof HttpError || err instanceof RecognitionError) {
     res.status(err.status).json({ code: err.code, message: err.message });
     return;
   }
