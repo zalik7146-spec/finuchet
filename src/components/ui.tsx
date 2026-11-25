@@ -91,11 +91,11 @@ export interface Toast {
 
 export function Toasts({ items, onDismiss }: { items: Toast[]; onDismiss: (id: number) => void }) {
   return (
-    <div className="fixed right-4 bottom-4 z-50 flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
+    <div className="pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 z-50 flex max-h-[32dvh] w-[min(380px,calc(100vw-2rem))] -translate-x-1/2 flex-col gap-2 overflow-y-auto" aria-live="polite">
       {items.map((t) => (
-        <div key={t.id} className="card flex items-start gap-3 px-4 py-3 text-sm" role={t.kind === 'error' ? 'alert' : 'status'}>
+        <div key={t.id} className="pointer-events-auto card flex shrink-0 items-start gap-3 px-4 py-3 text-sm" role={t.kind === 'error' ? 'alert' : 'status'}>
           <span className={`font-bold ${t.kind === 'error' ? 'text-bad' : 'text-ok'}`}>{t.kind === 'error' ? 'Ошибка' : 'Готово'}</span>
-          <span className="min-w-0 flex-1 text-slate-700">{t.text}</span>
+          <span className="min-w-0 flex-1 break-words text-slate-700">{t.text}</span>
           <button className="link text-slate-400" onClick={() => onDismiss(t.id)} aria-label="Скрыть уведомление">
             ×
           </button>
