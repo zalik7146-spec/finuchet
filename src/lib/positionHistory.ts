@@ -1,10 +1,12 @@
 import type { Expense, ExpenseLine, Product } from '../types';
 import { comparisonIssue, conflictingProductIds, technicalName, unitName } from './modelIdentity';
 import { priceQuantity, priceTotal } from './prices';
+import { poultryPriceGroup } from './poultryPrices';
 import { supplierKeyResolver } from './suppliers';
 
 export interface DocumentPrice {
   doc: Expense;
+  rawNames: string[];
   price: number;
   delta: number | null;
   percent: number | null;
@@ -15,6 +17,8 @@ export interface PositionHistory {
   name: string;
   unit: string;
   terms: string;
+  marking?: string;
+  family?: string;
   history: DocumentPrice[];
 }
 
@@ -24,7 +28,7 @@ const serviceUnits: Record<string, string> = {
   человек: 'чел', чел: 'чел', место: 'место', мест: 'место',
   усл: 'услуга', услуга: 'услуга', 'усл. ед': 'услуга', смена: 'смена', сутки: 'сутки',
 };
-type Batch = { doc: Expense; cents: number; millis: number; complete: boolean };
+type Batch = { rawNames: Set<string>; doc: Expense; cents: number; millis: number; complete: boolean };
 
 export function positionHistories(lines: ExpenseLine[], expenses: Expense[], products: Product[]): PositionHistory[] {
   const documents = new Map(expenses.map(e => [e.id, e]));
@@ -41,7 +45,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     }
   }
   const supplierKey = supplierKeyResolver(expenses);
-  const groups = new Map<string, { name: string; unit: string; terms: string; batches: Map<string, Batch> }>();
+  const groups = new Map<string, { name: string; unit: string; terms: string; family?: string; marking?: string; batches: Map<string, Batch> }>();
   for (const line of lines) {
     const doc = documents.get(line.expenseId);
     const raw = technicalName(line.rawName);
@@ -58,39 +62,43 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     if (!unit || (!verified && !physicalUnits.has(unit) && !serviceUnit)) continue;
     const sku = line.meta?.sku?.trim();
     const linked = product && !conflicts.has(product.id) && (verified || (unit === product.unit && namedId === product.id && !sku));
-    const identity = linked ? ['product', product.id] : ['raw', raw, sku || '', sku ? supplierKey(doc) ?? doc.id : ''];
+    const poultry = !service ? poultryPriceGroup(raw, doc.vendor) : undefined;
+    const identity = poultry ? ['poultry', poultry.name, poultry.condition, poultry.marking, sku || '', sku ? supplierKey(doc) ?? doc.id : ''] : linked ? ['product', product.id] : ['raw', raw, sku || '', sku ? supplierKey(doc) ?? doc.id : ''];
     const vat = line.meta?.vat;
     const freight = line.meta?.freight;
     const id = JSON.stringify([service, identity, unit, vat, freight]);
+    const family = poultry?.marking ? JSON.stringify([poultry.name, poultry.condition, unit, vat, freight, sku || '', sku ? supplierKey(doc) ?? doc.id : '']) : undefined;
     const terms = [
-      service ? 'Услуга' : '', sku && !linked ? sku + ' · ' + doc.vendor : '',
+      poultry?.condition, poultry?.marking, poultry?.review ? 'Требует уточнения' : '',
+      service ? 'Услуга' : '', sku && (!linked || poultry) ? sku + ' · ' + doc.vendor : '',
       vat === 'gross' ? 'с НДС' : vat === 'net' ? 'без НДС' : '',
       freight === 'included' ? 'с доставкой' : freight === 'excluded' ? 'доставка отдельно' : '',
     ].filter(Boolean).join(' · ');
-    const group = groups.get(id) ?? { name: linked ? product.name : line.rawName.trim(), unit, terms, batches: new Map<string, Batch>() };
-    const batch = group.batches.get(doc.id) ?? { doc, cents: 0, millis: 0, complete: true };
+    const group = groups.get(id) ?? { name: poultry?.name ?? (linked ? product.name : line.rawName.trim()), unit, terms, family, marking: poultry?.marking, batches: new Map<string, Batch>() };
+    const batch = group.batches.get(doc.id) ?? { doc, cents: 0, millis: 0, complete: true, rawNames: new Set<string>() };
     const quantity = verified ? line.baseQuantity : line.docQuantity;
     if (priceQuantity(quantity) && priceTotal(line.lineTotal) && Math.round(line.lineTotal * 100) > 0) {
       batch.millis += Math.round(quantity * 1000);
       batch.cents += Math.round(line.lineTotal * 100);
     } else batch.complete = false;
+    batch.rawNames.add(line.rawName.trim());
     group.batches.set(doc.id, batch);
     groups.set(id, group);
   }
 
   const byDocument = (a: Expense, b: Expense) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt || a.id.localeCompare(b.id);
   const result: PositionHistory[] = [];
-  for (const [id, { name, unit, terms, batches }] of groups) {
+  for (const [id, { name, unit, terms, family, marking, batches }] of groups) {
     const ordered = [...batches.values()].filter(b => b.complete && b.cents > 0 && Number.isSafeInteger(b.cents) && Number.isSafeInteger(b.millis))
       .sort((a, b) => byDocument(a.doc, b.doc));
-    const history = ordered.map(({ doc, cents, millis }, i) => {
+    const history = ordered.map(({ doc, cents, millis, rawNames }, i) => {
       const prev = ordered[i - 1];
       const price = cents * 10 / millis;
-      if (!prev) return { doc, price, delta: null, percent: null };
+      if (!prev) return { doc, rawNames: [...rawNames], price, delta: null, percent: null };
       const difference = Number(BigInt(cents) * BigInt(prev.millis) - BigInt(prev.cents) * BigInt(millis));
-      return { doc, price, delta: difference * 10 / millis / prev.millis, percent: difference * 100 / millis / prev.cents };
+      return { doc, rawNames: [...rawNames], price, delta: difference * 10 / millis / prev.millis, percent: difference * 100 / millis / prev.cents };
     });
-    if (history.length) result.push({ id, name, unit, terms, history });
+    if (history.length) result.push({ id, name, unit, terms, family, marking, history });
   }
   return result.sort((a, b) => byDocument(b.history.at(-1)!.doc, a.history.at(-1)!.doc)
     || a.name.localeCompare(b.name, 'ru') || a.id.localeCompare(b.id));

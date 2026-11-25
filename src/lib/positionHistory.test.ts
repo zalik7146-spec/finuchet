@@ -52,3 +52,40 @@ test('confirmed packages converted into base units compare with the same catalog
   expect(series).toHaveLength(1);
   expect(series[0].history[1]).toMatchObject({ price: 24, delta: -6, percent: -20 });
 });
+
+const poultryDocs = [
+  exp({ id: 'a', date: '2026-11-20', vendor: 'ООО «СОФИЯ»' }),
+  exp({ id: 'b', date: '2026-11-24', vendor: 'Общество с ограниченной ответственностью "М-ТОРГ"' }),
+];
+test('confirmed poultry cuts compare across suppliers only with the document condition', () => {
+  const rows = [
+    line('a', 2, 920, { rawName: 'Филе ЦБ ФС ОФ (зам.)' }),
+    line('b', 1, 470, { rawName: 'Филе ЦБ (замороженное)' }),
+    line('a', 1, 420, { rawName: 'Филе ЦБ (охл.)' }),
+    line('b', 1, 410, { rawName: 'Филе ЦБ' }),
+    line('b', 1, 440, { rawName: 'Окорочок ЦБ бескостный без кожи (замороженный)' }),
+    line('a', 1, 460, { rawName: 'Филе окорочка ЦБ без кожи ФС ОФ (зам.)' }),
+  ];
+  const series = positionHistories(rows, poultryDocs, []);
+  expect(series).toHaveLength(4);
+  expect(series.find(s => s.name.includes('грудка') && s.terms === 'Замороженное')?.history[1].delta).toBe(10);
+  expect(series.find(s => s.name.includes('окорочка'))?.history[1].delta).toBe(-20);
+  expect(series.filter(s => s.history.length === 1).map(s => s.terms).sort()).toEqual(['Охлаждённое', 'Состояние не указано']);
+});
+
+test('trim lines in one document stay independent by marking including unlabeled trim and unknown suppliers', () => {
+  const trim = 'Тушка ЦБ бескостная (набор для шаурмы) ФС ';
+  const rows = [
+    line('a', 10, 3950, { rawName: trim + 'ОФ (зам.)' }),
+    line('a', 10, 3750, { rawName: trim + 'ФБ (зам.)' }),
+    line('b', 8, 3160, { rawName: 'Мясо ЦБ «Шаурма» (замороженная)' }),
+    line('c', 5, 1900, { rawName: 'Мясо ЦБ «Шаурма» (замороженная)' }),
+    line('b', 3, 900, { rawName: 'Тушка ЦБ целая (зам.)' }),
+  ];
+  const result = positionHistories(rows, [...poultryDocs, exp({ id: 'c', vendor: 'Другой' })], []);
+  expect(result).toHaveLength(5);
+  const trims = result.filter(s => s.family);
+  expect(new Set(trims.map(s => s.family)).size).toBe(1);
+  expect(new Map(trims.map(s => [s.marking, s.history[0].price]))).toEqual(new Map([['ОФ',395],['ФБ',375],['Без маркировки',395]]));
+  expect(trims.every(s => s.history[0].delta === null)).toBe(true);
+});

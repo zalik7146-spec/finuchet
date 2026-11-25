@@ -1,5 +1,6 @@
 import type { BaseUnit, Expense, ExpenseLine, Product } from '../types';
 import { technicalName, unitName } from './modelIdentity';
+import { poultryPriceGroup } from './poultryPrices';
 import { supplierKeyResolver } from './suppliers';
 import { comparePrices, priceQuantity, priceTotal, type PriceImpact, type PurchasePrice } from './prices';
 
@@ -22,9 +23,12 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     const vendorId = supplierKey(e);
     if (!vendorId) continue;
     const basis = [line.meta?.vat ?? '', line.meta?.freight ?? ''].join('/');
-    const id = JSON.stringify([vendorId, name, unit, line.meta?.sku?.trim() ?? '', basis]);
+    const poultry = poultryPriceGroup(name, e.vendor);
+    const item = poultry ? [poultry.name, poultry.condition, poultry.marking] : name;
+    const displayName = poultry ? [poultry.name, poultry.condition, poultry.marking].filter(Boolean).join(' · ') : line.rawName.trim();
+    const id = JSON.stringify([vendorId, item, unit, line.meta?.sku?.trim() ?? '', basis]);
     const group = groups.get(id) ?? {
-      product: { id, name: line.rawName.trim(), unit: unit as BaseUnit, aliases: [], createdAt: 0 },
+      product: { id, name: displayName, unit: unit as BaseUnit, aliases: [], createdAt: 0 },
       days: new Map<string, PurchasePrice[]>(),
     };
     const day = group.days.get(e.date) ?? [];
