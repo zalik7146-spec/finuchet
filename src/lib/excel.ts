@@ -1,4 +1,5 @@
 import { comparisonIssue, conflictingProductIds } from './modelIdentity';
+import type { PositionHistory } from './positionHistory';
 import type { InvoicePriceImpact } from './invoicePrices';
 import type { PriceImpact } from './prices';
 import { allocateDocuments } from './allocation';
@@ -288,14 +289,36 @@ export async function downloadExcel(
     allocation.addRow([r.expense.documentNumber, r.expense.categoryName, r.name, r.category, r.cents / 100]);
   styleHeader(allocation);
   autoWidth(allocation, [5]);
-  const buffer = await wb.xlsx.writeBuffer();
-  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const { from, to } = periodRange(filter);
   const suffix = from || to ? `${from || 'начало'}_${to || 'сегодня'}` : 'все-время';
+  await saveWorkbook(wb, `finuchet_${suffix}.xlsx`);
+}
+
+export async function downloadPriceHistory(series: PositionHistory[]) {
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Динамика цен');
+  ws.addRow(['Позиция', 'Условия', 'Единица', 'Дата', 'Заявка №', 'Поставщик', 'Цена, ₽/ед.', 'Изменение, ₽/ед.', 'Изменение, %']);
+  for (const s of series) {
+    for (const p of [...s.history].reverse()) {
+      ws.addRow([s.name, s.terms, s.unit, isoToUtcDate(p.doc.date), p.doc.documentNumber, p.doc.vendor,
+        p.price, p.delta, p.percent === null ? null : p.percent / 100]);
+    }
+  }
+  ws.getColumn(4).numFmt = 'dd.mm.yyyy';
+  ws.getColumn(9).numFmt = '0.0%';
+  styleHeader(ws);
+  autoWidth(ws, [7, 8]);
+  await saveWorkbook(wb, 'finuchet_динамика_цен.xlsx');
+}
+
+async function saveWorkbook(wb: import('exceljs').Workbook, filename: string) {
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `finuchet_${suffix}.xlsx`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();

@@ -14,6 +14,7 @@ import { Duplicates } from './components/Duplicates';
 import { findDuplicatePairs } from './lib/duplicates';
 import { parseQuantity, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
+import { positionHistories } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
 import { matchingModel, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
 import { fileDigest, saveOriginal } from './lib/originals';
@@ -34,7 +35,7 @@ type View = 'dashboard' | 'prices' | 'purchases' | 'planner' | 'categories' | 'm
 const VIEWS: { id: View; label: string; Icon: (p: SVGProps<SVGSVGElement>) => ReactElement }[] = [
   { id: 'dashboard', label: 'Обзор', Icon: IconOverview },
   { id: 'purchases', label: 'Документы и закупки', Icon: IconPurchases },
-  { id: 'prices', label: 'Влияние изменения цен', Icon: IconTrendUp },
+  { id: 'prices', label: 'Динамика цен', Icon: IconTrendUp },
   { id: 'planner', label: 'Планирование', Icon: IconCalendar },
   { id: 'categories', label: 'Направления', Icon: IconCategories },
   ...(cloudEnabled ? [{ id: 'members' as const, label: 'Участники', Icon: IconMembers }] : []),
@@ -173,6 +174,7 @@ export default function App() {
     return points.filter((p) => ids.has(p.expenseId));
   }, [points, scopedExpenses]);
   const impacts = useMemo(() => priceImpacts(points, products, new Set(filteredExpenses.map((e) => e.id))), [points, products, filteredExpenses]);
+  const histories = useMemo(() => positionHistories(lines, expenses, products), [lines, expenses, products]);
   const invoicePrices = useMemo(
     () => invoicePriceReport(lines, expenses, new Set(filteredExpenses.map((e) => e.id))),
     [lines, expenses, filteredExpenses],
@@ -382,7 +384,12 @@ export default function App() {
   const exportExcel = async () => {
     setExporting(true);
     try {
-      const { downloadExcel } = await import('./lib/excel');
+      const { downloadExcel, downloadPriceHistory } = await import('./lib/excel');
+      if (view === 'prices') {
+        await downloadPriceHistory(histories);
+        notify('ok', 'История цен выгружена.');
+        return;
+      }
       await downloadExcel(filteredExpenses, categories, filter, lines, products, impacts, invoicePrices.impacts);
       notify('ok', `Отчёт сформирован: ${filteredExpenses.length} заяв. за период «${periodLabel(filter)}».`);
     } catch (e) {
@@ -553,7 +560,7 @@ export default function App() {
           <div className="min-w-0 flex-1 truncate text-sm">
             <span className="hidden text-slate-400 sm:inline">ФинУчет ИИ / </span>
             <span className="font-bold">{title}</span>
-            {(view === 'dashboard' || view === 'prices' || (view === 'purchases' && purchasesTab !== 'awaiting')) && (
+            {(view === 'dashboard' || (view === 'purchases' && purchasesTab !== 'awaiting')) && (
               <span className="num ml-2 hidden text-xs text-slate-500 md:inline">{periodLabel(filter)}</span>
             )}
           </div>
@@ -561,8 +568,8 @@ export default function App() {
             <button
               className="btn btn-primary"
               onClick={exportExcel}
-              disabled={exporting || filteredExpenses.length === 0}
-              title={filteredExpenses.length === 0 ? 'Нет данных в текущей выборке' : 'Отчёт по текущему фильтру'}
+              disabled={exporting || (view === 'prices' ? !histories.length : !filteredExpenses.length)}
+              title={view === 'prices' ? 'Вся история цен по позициям' : filteredExpenses.length === 0 ? 'Нет данных в текущей выборке' : 'Отчёт по текущему фильтру'}
             >
               {exporting ? 'Формируем…' : 'Скачать Excel'}
             </button>
@@ -632,11 +639,10 @@ export default function App() {
             </>
           ) : view === 'prices' ? (
             <>
-              <h1 className="text-xl font-bold tracking-tight">Влияние изменения цен</h1>
-              <FilterBar filter={filter} categories={categories} onChange={setFilter} />
+              <h1 className="text-xl font-bold tracking-tight">Динамика цен</h1>
+              <p className="-mt-2 text-sm text-slate-600">Цена за единицу от заявки к заявке за всё время. Свежие позиции сверху.</p>
               {loading ? <div className="skeleton h-64" aria-busy="true" /> : (
-                <PriceReport expenses={filteredExpenses} lines={lines} points={points} impacts={impacts}
-                  invoicePrices={invoicePrices} onOpenDocument={setViewingId} onOpenProduct={setOpenProductId} />
+                <PriceReport series={histories} onOpenDocument={setViewingId} />
               )}
             </>
           ) : view === 'planner' ? (

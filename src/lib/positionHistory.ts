@@ -1,0 +1,97 @@
+import type { Expense, ExpenseLine, Product } from '../types';
+import { comparisonIssue, conflictingProductIds, technicalName, unitName } from './modelIdentity';
+import { priceQuantity, priceTotal } from './prices';
+import { supplierKeyResolver } from './suppliers';
+
+export interface DocumentPrice {
+  doc: Expense;
+  price: number;
+  delta: number | null;
+  percent: number | null;
+}
+
+export interface PositionHistory {
+  id: string;
+  name: string;
+  unit: string;
+  terms: string;
+  history: DocumentPrice[];
+}
+
+const physicalUnits = new Set(['шт', 'кг', 'г', 'л', 'мл', 'м', 'м2', 'м3', 'см2', 'т', 'км', 'квт.ч', 'т.шт']);
+const serviceUnits: Record<string, string> = {
+  час: 'ч', часа: 'ч', часов: 'ч', ч: 'ч', рейс: 'рейс', рейса: 'рейс', рейсов: 'рейс',
+  человек: 'чел', чел: 'чел', место: 'место', мест: 'место',
+  усл: 'услуга', услуга: 'услуга', 'усл. ед': 'услуга', смена: 'смена', сутки: 'сутки',
+};
+type Batch = { doc: Expense; cents: number; millis: number; complete: boolean };
+
+export function positionHistories(lines: ExpenseLine[], expenses: Expense[], products: Product[]): PositionHistory[] {
+  const documents = new Map(expenses.map(e => [e.id, e]));
+  const catalog = new Map(products.map(p => [p.id, p]));
+  const conflicts = conflictingProductIds(lines, products);
+  // Only an unambiguous exact catalogue name/alias can bridge legacy and confirmed rows.
+  const owners = new Map<string, Set<string>>();
+  for (const product of products) {
+    for (const name of [product.name, ...product.aliases]) {
+      const key = technicalName(name);
+      const ids = owners.get(key) ?? new Set<string>();
+      ids.add(product.id);
+      owners.set(key, ids);
+    }
+  }
+  const supplierKey = supplierKeyResolver(expenses);
+  const groups = new Map<string, { name: string; unit: string; terms: string; batches: Map<string, Batch> }>();
+  for (const line of lines) {
+    const doc = documents.get(line.expenseId);
+    const raw = technicalName(line.rawName);
+    if (!doc || doc.currency !== 'RUB' || !raw) continue;
+    const rawUnit = unitName(line.docUnit);
+    const serviceUnit = Object.hasOwn(serviceUnits, rawUnit) ? serviceUnits[rawUnit] : undefined;
+    const docUnit = serviceUnit ?? (rawUnit === 'куб' ? 'м3' : rawUnit === 'тн' ? 'т' : rawUnit);
+    const service = line.meta?.service ?? !!serviceUnit;
+    const namedIds = owners.get(raw);
+    const namedId = namedIds?.size === 1 ? [...namedIds][0] : undefined;
+    const product = !service ? catalog.get(line.productId ?? namedId ?? '') : undefined;
+    const verified = product && !comparisonIssue(line, product, conflicts);
+    const unit = verified ? product.unit : docUnit;
+    if (!unit || (!verified && !physicalUnits.has(unit) && !serviceUnit)) continue;
+    const sku = line.meta?.sku?.trim();
+    const linked = product && !conflicts.has(product.id) && (verified || (unit === product.unit && namedId === product.id && !sku));
+    const identity = linked ? ['product', product.id] : ['raw', raw, sku || '', sku ? supplierKey(doc) ?? doc.id : ''];
+    const vat = line.meta?.vat;
+    const freight = line.meta?.freight;
+    const id = JSON.stringify([service, identity, unit, vat, freight]);
+    const terms = [
+      service ? 'Услуга' : '', sku && !linked ? sku + ' · ' + doc.vendor : '',
+      vat === 'gross' ? 'с НДС' : vat === 'net' ? 'без НДС' : '',
+      freight === 'included' ? 'с доставкой' : freight === 'excluded' ? 'доставка отдельно' : '',
+    ].filter(Boolean).join(' · ');
+    const group = groups.get(id) ?? { name: linked ? product.name : line.rawName.trim(), unit, terms, batches: new Map<string, Batch>() };
+    const batch = group.batches.get(doc.id) ?? { doc, cents: 0, millis: 0, complete: true };
+    const quantity = verified ? line.baseQuantity : line.docQuantity;
+    if (priceQuantity(quantity) && priceTotal(line.lineTotal) && Math.round(line.lineTotal * 100) > 0) {
+      batch.millis += Math.round(quantity * 1000);
+      batch.cents += Math.round(line.lineTotal * 100);
+    } else batch.complete = false;
+    group.batches.set(doc.id, batch);
+    groups.set(id, group);
+  }
+
+  const byDocument = (a: Expense, b: Expense) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+  const result: PositionHistory[] = [];
+  for (const [id, { name, unit, terms, batches }] of groups) {
+    const ordered = [...batches.values()].filter(b => b.complete && b.cents > 0 && Number.isSafeInteger(b.cents) && Number.isSafeInteger(b.millis))
+      .sort((a, b) => byDocument(a.doc, b.doc));
+    const history = ordered.map(({ doc, cents, millis }, i) => {
+      const prev = ordered[i - 1];
+      const price = cents * 10 / millis;
+      if (!prev) return { doc, price, delta: null, percent: null };
+      const difference = Number(BigInt(cents) * BigInt(prev.millis) - BigInt(prev.cents) * BigInt(millis));
+      return { doc, price, delta: difference * 10 / millis / prev.millis, percent: difference * 100 / millis / prev.cents };
+    });
+    if (history.length) result.push({ id, name, unit, terms, history });
+  }
+  return result.sort((a, b) => byDocument(b.history.at(-1)!.doc, a.history.at(-1)!.doc)
+    || a.name.localeCompare(b.name, 'ru') || a.id.localeCompare(b.id));
+}
