@@ -2,6 +2,7 @@ import { comparisonIssue, conflictingProductIds } from './modelIdentity';
 import type { PositionHistory } from './positionHistory';
 import type { InvoicePriceImpact } from './invoicePrices';
 import type { PriceImpact } from './prices';
+import { reconcileDocuments, reconciliationLabel, unreconciledPriceReason } from './reconciliation';
 import { allocateDocuments } from './allocation';
 import type { Worksheet } from 'exceljs';
 import type { Category, Expense, ExpenseLine, Filter, Product } from '../types';
@@ -261,6 +262,7 @@ export async function downloadExcel(
   ]);
   const scoped = new Map(expenses.map((e) => [e.id, e]));
   const compared = new Set(impacts.map((x) => x.current.lineId));
+  const reconciliations = reconcileDocuments(expenses, lines);
   const catalog = new Map(products.map((p) => [p.id, p]));
   const conflicts = conflictingProductIds(lines, products);
   for (const l of lines) {
@@ -272,7 +274,9 @@ export async function downloadExcel(
       l.rawName,
       doc.vendor,
       p?.name,
-      comparisonIssue(l, p, conflicts) || (compared.has(l.id) ? 'Сопоставлено' : 'Первая сопоставимая цена'),
+      reconciliations.get(doc.id)?.status !== 'exact'
+        ? unreconciledPriceReason
+        : comparisonIssue(l, p, conflicts) || (compared.has(l.id) ? 'Сопоставлено' : 'Первая сопоставимая цена'),
       l.lineTotal,
       l.docUnit,
       l.docQuantity,
@@ -289,6 +293,19 @@ export async function downloadExcel(
     allocation.addRow([r.expense.documentNumber, r.expense.categoryName, r.name, r.category, r.cents / 100]);
   styleHeader(allocation);
   autoWidth(allocation, [5]);
+  const reconciliationSheet = wb.addWorksheet('Сверка документов');
+  reconciliationSheet.addRow(['Дата', 'Документ', 'Поставщик', 'Сумма документа', 'Сумма строк', 'Разница', 'Статус']);
+  for (const expense of sorted) {
+    const result = reconciliations.get(expense.id)!;
+    reconciliationSheet.addRow([
+      isoToUtcDate(expense.date), expense.documentNumber, expense.vendor,
+      result.amountCents / 100, result.lineCents / 100, result.differenceCents / 100, reconciliationLabel[result.status],
+    ]);
+  }
+  reconciliationSheet.getColumn(1).numFmt = 'dd.mm.yyyy';
+  for (const column of [4, 5, 6]) reconciliationSheet.getColumn(column).numFmt = RUB;
+  styleHeader(reconciliationSheet);
+  autoWidth(reconciliationSheet, [4, 5, 6]);
   const { from, to } = periodRange(filter);
   const suffix = from || to ? `${from || 'начало'}_${to || 'сегодня'}` : 'все-время';
   await saveWorkbook(wb, `finuchet_${suffix}.xlsx`);

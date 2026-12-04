@@ -4,6 +4,8 @@ import { comparisonIssue, conflictingProductIds } from '../lib/modelIdentity';
 import type { Expense, ExpenseLine, Product } from '../types';
 import { CONFIDENCE_LABEL, SOURCE_LABEL, displayFileName, formatDate, formatRub } from '../lib/format';
 import { Modal } from './ui';
+import { documentReconciliation, unreconciledPriceReason } from '../lib/reconciliation';
+import { DocumentReconciliation } from './DocumentReconciliation';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -30,6 +32,8 @@ export function ExpenseView({
 }) {
   const [error, setError] = useState('');
   const conflicts = conflictingProductIds(lines, products);
+  const documentLines = lines.filter((line) => line.expenseId === e.id);
+  const reconciliation = documentReconciliation(e.amount, documentLines.map((line) => line.lineTotal));
   return (
     <Modal title={e.vendor || 'Расход'} subtitle={`Добавлен ${new Date(e.createdAt).toLocaleString('ru-RU')}`} onClose={onClose} width="max-w-lg" top>
       {e.sourceHash && (
@@ -57,9 +61,8 @@ export function ExpenseView({
       </dl>
       <div className="px-5 py-3 text-sm">
         <h3 className="font-semibold">Позиции и распределение суммы</h3>
-        {lines
-          .filter((l) => l.expenseId === e.id)
-          .map((l) => {
+        <DocumentReconciliation result={reconciliation} />
+        {documentLines.map((l) => {
             const p = products.find((x) => x.id === l.productId);
             return (
               <p key={l.id} className="border-b py-2">
@@ -73,18 +76,12 @@ export function ExpenseView({
                 <br />
                 {l.meta?.category || 'Без категории'} · {p?.name || 'Уточнить товар'} · {l.baseQuantity} {p?.unit}
                 {p && l.baseQuantity ? ' · ' + formatRub(l.lineTotal / l.baseQuantity) + '/' + p.unit : ''} ·{' '}
-                {comparisonIssue(l, p, conflicts) || 'Сопоставима'} ·{' '}
+                {reconciliation.status !== 'exact' ? unreconciledPriceReason : (comparisonIssue(l, p, conflicts) || 'Сопоставима')} ·{' '}
                 {l.meta?.vat === 'gross' ? 'С НДС' : l.meta?.vat === 'net' ? 'Без НДС' : 'НДС неизвестен'} ·{' '}
                 {l.meta?.freight === 'included' ? 'доставка включена' : l.meta?.freight === 'excluded' ? 'доставка отдельно' : 'доставка неизвестна'}
               </p>
             );
           })}
-        <p>
-          Остаток без детализации ·{' '}
-          {formatRub(
-            (Math.round(e.amount * 100) - lines.filter((l) => l.expenseId === e.id).reduce((v, l) => v + Math.round(l.lineTotal * 100), 0)) / 100,
-          )}
-        </p>
       </div>
       {extra}
     </Modal>

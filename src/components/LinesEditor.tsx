@@ -2,6 +2,8 @@ import { Fragment, useId, type ReactNode } from 'react';
 import { BASE_UNITS, type BaseUnit, type DraftLine, type Product } from '../types';
 import { emptyLine } from '../lib/extract';
 import { lineUnitPrice, lineWarning, packingWarning, validateLine } from '../lib/draftLines';
+import { documentReconciliation } from '../lib/reconciliation';
+import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount } from '../lib/format';
 
 const key = (s: string) => s.trim().toLowerCase();
@@ -19,7 +21,6 @@ export function LinesEditor({
   lines,
   products,
   amount,
-  amountFieldId,
   suggest,
   showErrors,
   onChange,
@@ -30,7 +31,6 @@ export function LinesEditor({
   products: Product[];
   /** Итог документа — для проверки, что позиции сходятся. */
   amount: number;
-  amountFieldId: string;
   suggest: (line: DraftLine) => string | undefined;
   showErrors: boolean;
   onChange: (lines: DraftLine[]) => void;
@@ -53,8 +53,8 @@ export function LinesEditor({
     else patch(l.key, { productId: null, notGoods: false, newProduct: { name: text, unit: l.newProduct?.unit ?? 'кг' } });
   };
 
-  const sum = lines.reduce((s, l) => s + (parseAmount(l.lineTotal) || 0), 0);
-  const diff = Math.abs(Math.round(sum * 100) - Math.round(amount * 100)) / 100;
+  const lineAmounts = lines.map((line) => parseAmount(line.lineTotal));
+  const reconciliation = lineAmounts.every(Number.isFinite) ? documentReconciliation(amount, lineAmounts) : null;
   const newCount = lines.filter((l) => !l.notGoods && !l.productId && l.newProduct?.name.trim()).length;
   const issues = lines.flatMap((line, i) => {
     const invalid = validateLine(line);
@@ -66,7 +66,8 @@ export function LinesEditor({
     if (packing) messages.push({ field: 'baseQuantity', text: packing });
     return messages.map((issue) => ({ ...issue, target: `${line.key}-${issue.field}`, number: i + 1, name: line.rawName }));
   });
-  const rises = countPriceRises?.(lines) ?? 0;
+  const canCompare = amount > 0 && reconciliation?.status === 'exact';
+  const rises = canCompare ? (countPriceRises?.(lines) ?? 0) : 0;
 
   return (
     <div className="mt-5">
@@ -89,22 +90,13 @@ export function LinesEditor({
                 <span className="font-semibold text-warn">{rises} дороже прошлой закупки</span>
               </>
             )}
-            {' · '}
-            {amount > 0 && diff > 0 ? (
-              <button className="font-semibold text-warn underline" onClick={() => document.getElementById(amountFieldId)?.focus()}>
-                не сходится с итогом на <span className="num">{formatRub(diff)}</span>
-              </button>
-            ) : amount > 0 ? (
-              <span className="text-ok">сходится с итогом</span>
-            ) : (
-              'укажите итог документа'
-            )}
           </span>
         ) : (
           <span className="text-slate-400">нет — расход сохранится без позиций</span>
         )}
       </div>
 
+      {amount > 0 && reconciliation && <DocumentReconciliation result={reconciliation} />}
       {issues.length > 0 && (
         <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px]">
           <h3 className="font-semibold text-warn">Проверьте позиции</h3>
@@ -155,7 +147,7 @@ export function LinesEditor({
               const price = l.notGoods ? null : lineUnitPrice(l);
               const error = showErrors ? validateLine(l) : null;
               const warning = lineWarning(l);
-              const hint = renderHint?.(l, product);
+              const hint = canCompare ? renderHint?.(l, product) : undefined;
               const docInfo = l.docQuantity || l.docUnit ? `в документе: ${l.docQuantity} ${l.docUnit}`.trim() : '';
               return (
                 <tbody key={l.key} className="border-b border-line last:border-b-0 hover:bg-slate-50/50">

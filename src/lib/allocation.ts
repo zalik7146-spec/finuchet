@@ -12,7 +12,8 @@ export function allocateDocuments(expenses: Expense[], lines: ExpenseLine[]) {
     rows.push({ expense, name: l.rawName, category: l.meta?.category?.trim() || 'Без товарной категории', cents });
   }
   for (const [id, cents] of remaining) {
-    if (cents) rows.push({ expense: docs.get(id)!, name: 'Остаток без детализации', category: 'Остаток без детализации', cents });
+    const label = cents < 0 ? 'Строки превышают сумму документа' : 'Остаток без детализации';
+    if (cents) rows.push({ expense: docs.get(id)!, name: label, category: label, cents });
   }
   return rows;
 }

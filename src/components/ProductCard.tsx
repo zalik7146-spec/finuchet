@@ -8,6 +8,7 @@ import { formatDate, formatRub } from '../lib/format';
 import { PriceComparison } from './PriceComparison';
 import { supplierDisplayName } from '../lib/suppliers';
 import type { PriceImpact } from '../lib/prices';
+import { reconcileDocuments } from '../lib/reconciliation';
 import { Confirm, Label, Modal } from './ui';
 
 const DAY = 86_400_000;
@@ -112,9 +113,10 @@ export function ProductCard({
       .filter((l) => l.productId === product.id || l.productId === target.id)
       .map((l) => (moved.has(l.id) ? { ...l, productId: target.id, meta: { ...l.meta, confirmed: true } } : l));
     const conflicts = conflictingProductIds(revised, catalog);
+    const reconciliations = reconcileDocuments(expenses, lines);
     const eligible = revised.filter(
       (l) =>
-        !comparisonIssue(
+        reconciliations.get(l.expenseId)?.status === 'exact' && !comparisonIssue(
           l,
           catalog.find((p) => p.id === l.productId),
           conflicts,

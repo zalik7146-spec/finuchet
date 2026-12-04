@@ -1,3 +1,4 @@
+import { lineSplitSuffix } from './splitExpense';
 import type { Category, DataStore, Expense, ExpenseLine, ExpenseLineInput, PlannedPurchase, Product, PurchaseComment, Trip } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
 import { pairKey } from './duplicates';
@@ -170,6 +171,16 @@ export function createLocalStore(): DataStore {
       const now = Date.now();
       state = load();
       const keys = new Set(state.expenses.map((e) => e.importKey).filter(Boolean));
+      const incomingKeys = new Set(items.flatMap((item) => item.importKey ? [item.importKey] : []));
+      const splitRoots = new Set<string>();
+      for (const key of incomingKeys) {
+        if (!key.endsWith(lineSplitSuffix)) continue;
+        const root = key.slice(0, -lineSplitSuffix.length);
+        if (!incomingKeys.has(root) || keys.has(root) || keys.has(key)) {
+          throw new Error('Документ уже загружен или передан без второй части. Откройте реестр для сверки.');
+        }
+        splitRoots.add(root);
+      }
       const created = items
         .filter((it) => {
           if (!it.importKey) return true;
@@ -181,6 +192,9 @@ export function createLocalStore(): DataStore {
               (it.vendorInn && e.vendorInn ? it.vendorInn === e.vendorInn : sameName(e.vendor, it.vendor)),
           );
           if (duplicate && duplicate.sourceHash !== it.sourceHash) {
+            if (splitRoots.has(it.importKey) || it.importKey.endsWith(lineSplitSuffix)) {
+              throw new Error('Документ уже зарегистрирован из другого источника. Откройте его для сверки.');
+            }
             if (duplicate.amount !== it.amount) throw new Error('Такой номер и дата уже зарегистрированы с другой суммой');
             return false;
           }

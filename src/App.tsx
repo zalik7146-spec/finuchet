@@ -17,6 +17,7 @@ import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib
 import { positionHistories } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
 import { matchingModel, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
+import { reconcileDocuments } from './lib/reconciliation';
 import { fileDigest, saveOriginal } from './lib/originals';
 import { ProductCard } from './components/ProductCard';
 import { Products } from './components/Products';
@@ -163,8 +164,9 @@ export default function App() {
   const eligible = useMemo(() => {
     const catalog = new Map(products.map((p) => [p.id, p]));
     const conflicts = conflictingProductIds(lines, products);
-    return lines.filter((l) => !comparisonIssue(l, catalog.get(l.productId ?? ''), conflicts));
-  }, [lines, products]);
+    const reconciliations = reconcileDocuments(expenses, lines);
+    return lines.filter((l) => reconciliations.get(l.expenseId)?.status === 'exact' && !comparisonIssue(l, catalog.get(l.productId ?? ''), conflicts));
+  }, [expenses, lines, products]);
   const points = useMemo(() => pricePoints(eligible, expenses), [eligible, expenses]);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [purchasesTab, setPurchasesTab] = useState<(typeof PURCHASE_TABS)[number][0]>('registry');

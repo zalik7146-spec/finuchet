@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import type { Category, Draft, DraftLine, Expense, ExpenseLine, Product } from '../types';
+import { splitExpense, type SplitPlan } from '../lib/splitExpense';
 import { matchingModel } from '../lib/modelIdentity';
 import { SourcePreview } from './SourcePreview';
 import { validateLine } from '../lib/draftLines';
 import { LinesEditor } from './LinesEditor';
 import { findMatchesFor, isDuplicate, type DupFields } from '../lib/duplicates';
-import { emptyDraft, newKey } from '../lib/extract';
-import { CONFIDENCE_LABEL, SOURCE_LABEL, amountToInput, displayFileName, formatDate, formatRub, isValidIsoDate, parseAmount } from '../lib/format';
+import { emptyDraft } from '../lib/extract';
+import { CONFIDENCE_LABEL, SOURCE_LABEL, displayFileName, formatDate, formatRub, isValidIsoDate, parseAmount } from '../lib/format';
 import { ExpenseView } from './ExpenseView';
 import { Label, Modal } from './ui';
 
@@ -82,36 +83,26 @@ export function ReviewDialog({
   const [drafts, setDrafts] = useState<Draft[]>(initial);
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [splitPlans, setSplitPlans] = useState<Record<string, SplitPlan>>({});
   const [viewing, setViewing] = useState<Expense | null>(null);
 
   const patch = (key: string, p: Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...p } : d)));
   const remove = (key: string) => setDrafts((ds) => ds.filter((d) => d.key !== key));
   const add = () => setDrafts((ds) => [...ds, emptyDraft(categories[0]?.id ?? '')]);
 
-  /** Делит позицию на две: сумма пополам, вторую часть можно отнести к другому направлению. */
-  const split = (d: Draft) => {
-    const total = parseAmount(d.amount);
-    const first = total > 0 ? Math.floor((total / 2) * 100) / 100 : 0;
-    const second = total > 0 ? Math.round((total - first) * 100) / 100 : 0;
-    setDrafts((ds) =>
-      ds.flatMap((x) =>
-        x.key === d.key
-          ? [
-              { ...x, amount: total > 0 ? amountToInput(first) : x.amount },
-              {
-                ...x,
-                key: newKey(),
-                importKey: x.importKey ? x.importKey + '-split-' + newKey() : undefined,
-                id: undefined,
-                lines: [],
-                amount: total > 0 ? amountToInput(second) : '',
-              },
-            ]
-          : [x],
-      ),
-    );
+  const setSplitPlan = (key: string, plan?: SplitPlan) => {
+    setSplitPlans((current) => {
+      const updated = { ...current };
+      if (plan) updated[key] = plan;
+      else delete updated[key];
+      return updated;
+    });
   };
 
+  const splits = drafts.map((draft) => {
+    const plan = splitPlans[draft.key];
+    return plan && categories.some((category) => category.id === plan.categoryId) ? splitExpense(draft, plan) : null;
+  });
   const errors = drafts.map((d) => validate(d, categories));
   const hasErrors = errors.some((e) => Object.keys(e).length > 0) || drafts.some((d) => d.lines.some((l) => validateLine(l) !== null));
 
@@ -123,10 +114,10 @@ export function ReviewDialog({
 
   const save = async () => {
     setShowErrors(true);
-    if (hasErrors || !drafts.length) return;
+    if (hasErrors || !drafts.length || drafts.some((draft, i) => splitPlans[draft.key] && !splits[i])) return;
     setSaving(true);
     try {
-      await onSave(drafts);
+      await onSave(drafts.flatMap((draft, i) => splits[i] ?? [draft]));
     } finally {
       setSaving(false);
     }
@@ -173,6 +164,8 @@ export function ReviewDialog({
 
           {drafts.map((d, i) => {
             const err = showErrors ? errors[i] : {};
+            const splitPlan = splitPlans[d.key];
+            const splitResult = splits[i];
             const unsure = d.sourceType !== 'manual' && d.aiConfidence !== 'high';
             const fields = dupFields(d);
             const savedMatches = fields ? findMatchesFor(fields, expenses, d.id) : [];
@@ -217,9 +210,11 @@ export function ReviewDialog({
                   </span>
                   {mode === 'new' && (
                     <span className="ml-auto flex gap-4">
-                      <button className="link" onClick={() => split(d)}>
-                        Разбить
-                      </button>
+                      {d.lines.length > 1 && categories.length > 1 && !splitPlan && (
+                        <button className="link" onClick={() => setSplitPlan(d.key, { categoryId: '', lineKeys: [] })}>
+                          Распределить по строкам
+                        </button>
+                      )}
                       <button className="link link-danger" onClick={() => remove(d.key)}>
                         Удалить расход
                       </button>
@@ -330,12 +325,47 @@ export function ReviewDialog({
                   lines={d.lines}
                   products={products}
                   amount={parseAmount(d.amount) || 0}
-                  amountFieldId={`${d.key}-amount`}
                   showErrors={showErrors}
                   onChange={(lines) => setLines(d, lines)}
                   renderHint={renderLineHint ? (line, product) => renderLineHint(d, line, product) : undefined}
                   countPriceRises={countPriceRises ? (lines) => countPriceRises(d, lines) : undefined}
                 />
+
+                {splitPlan && (
+                  <fieldset className="mt-4 space-y-2 rounded-md border border-line p-3 text-sm">
+                    <legend className="font-semibold">Распределение строк</legend>
+                    <Label text="Второе направление">
+                      <select className="field" value={splitPlan.categoryId} onChange={(e) => setSplitPlan(d.key, { ...splitPlan, categoryId: e.target.value })}>
+                        <option value="">Выберите направление</option>
+                        {categories.filter((category) => category.id !== d.categoryId).map((category) => (
+                          <option key={category.id} value={category.id}>{category.name}</option>
+                        ))}
+                      </select>
+                    </Label>
+                    <p>Отметьте строки для второго направления. Остальные останутся в основном.</p>
+                    {d.lines.map((line) => (
+                      <label key={line.key} className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={splitPlan.lineKeys.includes(line.key)}
+                          onChange={(e) => setSplitPlan(d.key, {
+                            ...splitPlan,
+                            lineKeys: e.target.checked ? [...splitPlan.lineKeys, line.key] : splitPlan.lineKeys.filter((key) => key !== line.key),
+                          })}
+                        />
+                        {line.rawName || 'Строка без названия'} · {line.lineTotal || '—'} ₽
+                      </label>
+                    ))}
+                    {splitResult ? (
+                      <p className="num">Основное направление {formatRub(parseAmount(splitResult[0].amount))} · второе {formatRub(parseAmount(splitResult[1].amount))}</p>
+                    ) : (
+                      <p className={showErrors ? 'text-bad' : 'text-slate-600'}>
+                        Сверьте итог документа, выберите второе направление и оставьте положительную сумму в каждой части.
+                      </p>
+                    )}
+                    <button className="link" onClick={() => setSplitPlan(d.key)}>Отменить распределение</button>
+                  </fieldset>
+                )}
 
                 <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
                   <label className="flex cursor-pointer items-center gap-2">
