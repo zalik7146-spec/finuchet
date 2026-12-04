@@ -1,7 +1,7 @@
 import { comparisonIssue, conflictingProductIds } from './modelIdentity';
 import type { PositionHistory } from './positionHistory';
-import type { InvoicePriceImpact } from './invoicePrices';
-import type { PriceImpact } from './prices';
+import type { invoicePriceReport } from './invoicePrices';
+import { summarizePriceImpacts, type PriceImpact } from './prices';
 import { reconcileDocuments, reconciliationLabel, unreconciledPriceReason } from './reconciliation';
 import { allocateDocuments } from './allocation';
 import type { Worksheet } from 'exceljs';
@@ -85,7 +85,7 @@ export async function downloadExcel(
   lines: ExpenseLine[] = [],
   products: Product[] = [],
   impacts: PriceImpact[] = [],
-  invoiceImpacts: InvoicePriceImpact[] = [],
+  invoicePrices: Pick<ReturnType<typeof invoicePriceReport>, 'impacts' | 'currentEligibleCount'> = { impacts: [], currentEligibleCount: 0 },
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
@@ -236,12 +236,13 @@ export async function downloadExcel(
   styleHeader(effect);
   autoWidth(effect, [15]);
   const invoiceEffect = wb.addWorksheet('Оценка цен по накладным');
-  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽']);
-  for (const { product, current, previous, baselineRows, percent, amount } of invoiceImpacts) {
+  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽', 'Условия цены']);
+  for (const { product, current, previous, baselineRows, percent, amount, termsUnconfirmed } of invoicePrices.impacts) {
     invoiceEffect.addRow([
       current.rawName, current.vendor, current.date, current.documentNumber, product.unit,
       current.quantity, current.totalCents / 100, current.unitPrice, previous.date,
       [...new Set(baselineRows.map((row) => row.documentNumber || row.expenseId))].join(', '), previous.unitPrice, percent, amount,
+      termsUnconfirmed ? 'Уточнить НДС, доставку или скидку' : 'Условия указаны',
     ]);
   }
   styleHeader(invoiceEffect);
@@ -265,18 +266,19 @@ export async function downloadExcel(
   const reconciliations = reconcileDocuments(expenses, lines);
   const catalog = new Map(products.map((p) => [p.id, p]));
   const conflicts = conflictingProductIds(lines, products);
+  let confirmedEligibleCount = 0;
   for (const l of lines) {
     const doc = scoped.get(l.expenseId);
     if (!doc) continue;
     const p = catalog.get(l.productId ?? '');
+    const issue = reconciliations.get(doc.id)?.status !== 'exact' ? unreconciledPriceReason : comparisonIssue(l, p, conflicts);
+    if (!issue) confirmedEligibleCount++;
     coverage.addRow([
       doc.documentNumber,
       l.rawName,
       doc.vendor,
       p?.name,
-      reconciliations.get(doc.id)?.status !== 'exact'
-        ? unreconciledPriceReason
-        : comparisonIssue(l, p, conflicts) || (compared.has(l.id) ? 'Сопоставлено' : 'Первая сопоставимая цена'),
+      issue || (compared.has(l.id) ? 'Сопоставлено' : 'Нет более ранней сопоставимой цены'),
       l.lineTotal,
       l.docUnit,
       l.docQuantity,
@@ -287,6 +289,18 @@ export async function downloadExcel(
   }
   styleHeader(coverage);
   autoWidth(coverage, [6]);
+  const priceSummary = wb.addWorksheet('Итоги анализа цен');
+  priceSummary.addRow(['Метод', 'Допущено строк', 'Строк с базой', 'Нулевой эффект', 'Подорожание', 'Удешевление', 'Итого']);
+  for (const [label, rows, eligibleCount] of [
+    ['Оценка по накладным', invoicePrices.impacts, invoicePrices.currentEligibleCount],
+    ['Подтверждённое сравнение', impacts, confirmedEligibleCount],
+  ] as const) {
+    const { rise, fall, net, unchanged } = summarizePriceImpacts(rows);
+    priceSummary.addRow([label, eligibleCount, rows.length, unchanged, rows.length ? rise : null, rows.length ? fall : null, rows.length ? net : null]);
+  }
+  for (const column of [5, 6, 7]) priceSummary.getColumn(column).numFmt = RUB;
+  styleHeader(priceSummary);
+  autoWidth(priceSummary, [5, 6, 7]);
   const allocation = wb.addWorksheet('Распределение');
   allocation.addRow(['Документ', 'Направление бюджета', 'Строка', 'Товарная категория', 'Сумма']);
   for (const r of allocateDocuments(expenses, lines))

@@ -2,12 +2,12 @@ import { useMemo, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { allocateDocuments } from '../lib/allocation';
 import type { invoicePriceReport } from '../lib/invoicePrices';
+import { summarizePriceImpacts } from '../lib/prices';
 import { IconPie, IconTrendUp, IconTruck, IconWallet } from './icons';
 import type { Category, Expense, ExpenseLine, Filter } from '../types';
 import { sumAmounts, timelineByCategory, totalsByCategory, totalsByVendor } from '../lib/filters';
-import { formatBucket, formatDate, formatRub, formatRubShort } from '../lib/format';
+import { formatBucket, formatDate, formatRub, formatRubShort, formatSignedRub } from '../lib/format';
 
-const signedRub = (n: number) => `${n > 0 ? '+' : ''}${formatRub(n)}`;
 
 /** Бейдж изменения к прошлому периоду: рост расходов — нейтральный, это не обязательно плохо. */
 function DeltaBadge({ pct, title }: { pct: number; title: string }) {
@@ -128,7 +128,7 @@ export function Dashboard({
     return [...byCategory].sort((a, b) => b[1].cents - a[1].cents);
   }, [expenses, lines]);
   const impacts = invoicePrices.impacts;
-  const totalImpact = impacts.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) / 100;
+  const totalImpact = summarizePriceImpacts(impacts).net;
   const catById = new Map(categories.map((c) => [c.id, c]));
   const stackIds = byCat.map((c) => c.id);
   const count = expenses.length;
@@ -166,8 +166,8 @@ export function Dashboard({
         <Kpi
           icon={<IconTrendUp />}
           label="Влияние цен"
-          value={impacts.length ? signedRub(totalImpact) : '—'}
-          hint={impacts.length ? 'Оценка по накладным' : 'Нет сопоставимых закупок'}
+          value={impacts.length ? formatSignedRub(totalImpact) : '—'}
+          hint={`По накладным · с базой ${impacts.length} из ${invoicePrices.currentEligibleCount} строк`}
           onClick={onOpenPrices}
         />
         <Kpi

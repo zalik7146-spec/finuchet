@@ -96,6 +96,13 @@ export function ProductCard({
   }, [store, product.id, lines]);
   const rows = lines.filter((l) => l.productId === product.id);
   const docs = new Map(expenses.map((e) => [e.id, e]));
+  const documentCount = new Set(rows.filter((line) => docs.has(line.expenseId)).map((line) => line.expenseId)).size;
+  const conflicts = useMemo(() => conflictingProductIds(lines, products), [lines, products]);
+  const unresolved = rows.flatMap((line) => {
+    const document = docs.get(line.expenseId);
+    const reason = comparisonIssue(line, product, conflicts);
+    return document && reason ? [{ line, document, reason }] : [];
+  });
   const ids = new Set(expenses.map((e) => e.id));
   const modelPoints = points.filter((p) => p.productId === product.id);
   const company = priceImpacts(modelPoints, [product], ids);
@@ -142,10 +149,10 @@ export function ProductCard({
   };
 
   return (
-    <Modal title={product.name} subtitle={`Сопоставимые цены за ${product.unit} · закупок: ${history.length}`} onClose={onClose}>
+    <Modal title={product.name} subtitle={`Документов: ${documentCount} · сопоставимых цен за ${product.unit}: ${history.length}`} onClose={onClose}>
       <div className="px-5 py-4">
         {history.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-400">Закупок этого товара пока нет.</p>
+          <p className="py-6 text-center text-sm text-slate-400">{documentCount ? 'Пока нет сопоставимых цен по зарегистрированным документам.' : 'Закупок этого товара пока нет.'}</p>
         ) : (
           <>
             <div className="h-56">
@@ -243,6 +250,22 @@ export function ProductCard({
 
       <div className="border-t p-5 text-sm">
         <h3 className="font-bold">Сравнение закупок</h3>
+        {unresolved.length > 0 && (
+          <details className="my-3" open={history.length === 0}>
+            <summary>Строки, требующие проверки ({unresolved.length})</summary>
+            <ul>
+              {unresolved.map(({ line, document, reason }) => (
+                <li key={line.id} className="py-1">
+                  <button className="link" onClick={() => onOpenExpense(document.id)}>
+                    {document.vendor} · {formatDate(document.date)}{document.documentNumber && ' · № ' + document.documentNumber}
+                  </button>
+                  {' · '}{line.rawName}{line.docQuantity != null && ` · ${line.docQuantity} ${line.docUnit}`}
+                  {' · '}{formatRub(line.lineTotal)} · {reason}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {modelPoints.map((p) => (
           <details key={p.lineId ?? p.expenseId}>
             <summary>

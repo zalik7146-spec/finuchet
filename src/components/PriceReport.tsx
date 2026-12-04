@@ -151,12 +151,7 @@ export function PriceReport({ series, onOpenDocument }: { series: PositionHistor
     || s.history.some(p => p.rawNames.some(n => n.toLocaleLowerCase('ru').includes(search))));
   const last = (s: PositionHistory) => s.history[s.history.length - 1];
   function cardsFor(key: keyof typeof tabs) {
-    const cards = new Map<string, PositionHistory>();
-    for (const s of matches) {
-      if (key !== 'all' && direction(last(s).delta) !== key) continue;
-      if (!cards.has(s.family ?? s.id)) cards.set(s.family ?? s.id, s);
-    }
-    return [...cards.values()];
+    return key === 'all' ? matches : matches.filter((series) => direction(last(series).delta) === key);
   }
   const visible = cardsFor(filter);
   const pages = Math.ceil(visible.length / PAGE_SIZE);

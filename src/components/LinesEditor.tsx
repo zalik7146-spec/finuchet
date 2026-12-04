@@ -141,7 +141,7 @@ export function LinesEditor({
               </tr>
             </thead>
             {lines.map((l) => {
-              const candidate = !l.productId ? suggest(l) : undefined;
+              const candidate = !l.productId && !l.notGoods ? suggest(l) : undefined;
               const product = l.productId ? (byId.get(l.productId) ?? null) : null;
               const unit: BaseUnit | null = product?.unit ?? l.newProduct?.unit ?? null;
               const price = l.notGoods ? null : lineUnitPrice(l);
@@ -178,6 +178,11 @@ export function LinesEditor({
                           value={product?.name ?? l.newProduct?.name ?? ''}
                           onChange={(e) => setProductText(l, e.target.value)}
                         />
+                      )}
+                      {candidate && byName.has(key(candidate)) && (
+                        <button className="link mt-1 text-left text-xs" onClick={() => setProductText(l, candidate)}>
+                          Выбрать из справочника: {candidate}
+                        </button>
                       )}
                     </td>
                     <td className="px-3 pt-2">
@@ -289,11 +294,6 @@ export function LinesEditor({
                               Единица в накладной
                               <input className="field" value={l.docUnit} maxLength={30} onChange={(e) => patch(l.key, { docUnit: e.target.value })} />
                             </label>
-                            {candidate && !product && (
-                              <button className="link" onClick={() => setProductText(l, candidate)}>
-                                Вариант: {candidate}
-                              </button>
-                            )}
                             {product && (
                               <label>
                                 <input

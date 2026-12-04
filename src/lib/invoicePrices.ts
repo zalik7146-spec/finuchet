@@ -6,6 +6,7 @@ import { comparePrices, priceQuantity, priceTotal, type PriceImpact, type Purcha
 
 export interface InvoicePriceImpact extends PriceImpact {
   baselineRows: PurchasePrice[];
+  termsUnconfirmed: boolean;
 }
 
 /** История цен в единицах накладной. Не выводит НДС, скидку или фасовку из отсутствующих данных. */
@@ -14,6 +15,8 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
   const supplierKey = supplierKeyResolver(expenses);
   const groups = new Map<string, { product: Product; days: Map<string, PurchasePrice[]> }>();
   const eligibleIds = new Set<string>();
+  const confirmedTerms = new Set<string>();
+  let currentEligibleCount = 0;
   for (const line of lines) {
     const e = documents.get(line.expenseId);
     const name = technicalName(line.rawName);
@@ -40,6 +43,8 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
       quantity, totalCents, unitPrice: totalCents / 100 / quantity, basis,
     });
     eligibleIds.add(line.id);
+    if (currentIds.has(e.id)) currentEligibleCount++;
+    if (line.meta?.vat && line.meta.freight && line.meta.finalTotal) confirmedTerms.add(line.id);
     group.days.set(e.date, day);
     groups.set(id, group);
   }
@@ -51,7 +56,12 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
       const rows = days.get(date)!;
       if (previous) {
         for (const current of rows) {
-          if (currentIds.has(current.expenseId)) impacts.push({ ...comparePrices(product, current, previous), baselineRows });
+          if (!currentIds.has(current.expenseId)) continue;
+          impacts.push({
+            ...comparePrices(product, current, previous),
+            baselineRows,
+            termsUnconfirmed: !confirmedTerms.has(current.lineId!) || baselineRows.some((row) => !confirmedTerms.has(row.lineId!)),
+          });
         }
       }
       const totalCents = rows.reduce((sum, row) => sum + row.totalCents, 0);
@@ -62,7 +72,7 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     }
   }
   impacts.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || b.current.date.localeCompare(a.current.date));
-  return { impacts, eligibleIds };
+  return { impacts, eligibleIds, currentEligibleCount };
 }
 
 export function priceImpactTimeline(impacts: PriceImpact[]) {

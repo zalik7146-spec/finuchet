@@ -1,3 +1,4 @@
+import { conflictingProductIds, unitName } from './modelIdentity';
 import { supplierKeyResolver } from './suppliers';
 import type { Expense, ExpenseLine, Product } from '../types';
 
@@ -114,6 +115,19 @@ export interface PriceImpact {
   percent: number | null;
 }
 
+export function summarizePriceImpacts(rows: PriceImpact[]) {
+  let riseCents = 0;
+  let fallCents = 0;
+  let unchanged = 0;
+  for (const row of rows) {
+    const cents = Math.round(row.amount * 100);
+    if (cents > 0) riseCents += cents;
+    else if (cents < 0) fallCents += cents;
+    else unchanged++;
+  }
+  return { rise: riseCents / 100, fall: fallCents / 100, net: (riseCents + fallCents) / 100, unchanged };
+}
+
 export function comparePrices(product: Product, current: PurchasePrice, previous: PurchasePrice): PriceImpact {
   const priorQuantity = BigInt(Math.round(previous.quantity * 1000));
   const currentQuantity = BigInt(Math.round(current.quantity * 1000));
@@ -183,8 +197,12 @@ export interface ProductSummary {
   prev: PricePoint | null;
   /** Последняя цена к предыдущей закупке, %. */
   changePct: number | null;
-  /** Куплено за период в базовой единице товара. */
+  /** Количество, которое можно выразить в базовой единице товара. */
   boughtQuantity: number;
+  /** Количества в единицах документа, ожидающие проверки пересчёта или привязки. */
+  documentQuantities: Array<{ unit: string; quantity: number }>;
+  /** Строки, в которых отсутствует количество или единица документа. */
+  missingQuantityCount: number;
   boughtTotal: number;
 }
 
@@ -207,14 +225,36 @@ export function productSummaries(
     history.push(point);
     byProduct.set(point.productId, history);
   }
-  const bought = new Map<string, { q: number; t: number }>();
-  for (const l of lines) {
-    const date = dateById.get(l.expenseId);
-    if (!l.productId || !date || (from && date < from) || (to && date > to)) continue;
-    const b = bought.get(l.productId) ?? { q: 0, t: 0 };
-    b.q += l.baseQuantity ?? 0;
-    b.t += l.lineTotal;
-    bought.set(l.productId, b);
+  const catalog = new Map(products.map((product) => [product.id, product]));
+  const conflicts = conflictingProductIds(lines, products);
+  type Volume = { baseMillis: number; cents: number; documentMillis: Map<string, number>; missing: number };
+  const bought = new Map<string, Volume>();
+  for (const line of lines) {
+    const date = dateById.get(line.expenseId);
+    const product = line.productId ? catalog.get(line.productId) : undefined;
+    if (!product || !date || line.meta?.service || (from && date < from) || (to && date > to)) continue;
+    const volume = bought.get(product.id) ?? { baseMillis: 0, cents: 0, documentMillis: new Map<string, number>(), missing: 0 };
+    volume.cents += Math.round(line.lineTotal * 100);
+    const unit = unitName(line.docUnit);
+    const quantity = line.docQuantity;
+    const base = line.baseQuantity;
+    if (!unit || !priceQuantity(quantity)) {
+      volume.missing++;
+    } else {
+      const factor = line.meta?.factor;
+      const direct = unit === product.unit && (base === null || base === quantity);
+      const converted = line.meta?.confirmed && factor !== undefined && Number.isFinite(factor) && factor > 0
+        && priceQuantity(base) && Math.abs(quantity * factor - base) < 0.00051;
+      if (!conflicts.has(product.id) && direct) {
+        volume.baseMillis += Math.round(quantity * 1000);
+      } else if (!conflicts.has(product.id) && converted && base !== null) {
+        volume.baseMillis += Math.round(base * 1000);
+      } else {
+        const originalUnit = line.docUnit.trim();
+        volume.documentMillis.set(originalUnit, (volume.documentMillis.get(originalUnit) ?? 0) + Math.round(quantity * 1000));
+      }
+    }
+    bought.set(product.id, volume);
   }
   return products.map((product) => {
     const history = [...(byProduct.get(product.id) ?? [])].sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
@@ -222,14 +262,16 @@ export function productSummaries(
     const prev = last
       ? (companyPoints.filter((point) => point.productId === product.id && point.date < last.date && point.basis === last.basis).at(-1) ?? null)
       : null;
-    const b = bought.get(product.id) ?? { q: 0, t: 0 };
+    const volume = bought.get(product.id);
     return {
       product,
       last,
       prev,
       changePct: last && prev && prev.unitPrice > 0 ? ((last.unitPrice - prev.unitPrice) / prev.unitPrice) * 100 : null,
-      boughtQuantity: Math.round(b.q * 1000) / 1000,
-      boughtTotal: Math.round(b.t * 100) / 100,
+      boughtQuantity: (volume?.baseMillis ?? 0) / 1000,
+      documentQuantities: Array.from(volume?.documentMillis ?? [], ([unit, millis]) => ({ unit, quantity: millis / 1000 })),
+      missingQuantityCount: volume?.missing ?? 0,
+      boughtTotal: (volume?.cents ?? 0) / 100,
     };
   });
 }

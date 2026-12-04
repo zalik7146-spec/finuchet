@@ -4,6 +4,7 @@ const money = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximum
 const moneyShort = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
 
 export const formatRub = (n: number) => `${money.format(n)} ₽`;
+export const formatSignedRub = (n: number) => (n > 0 ? '+' : '') + formatRub(n);
 export const formatRubShort = (n: number) => moneyShort.format(n);
 
 /** YYYY-MM-DD → ДД.ММ.ГГГГ */

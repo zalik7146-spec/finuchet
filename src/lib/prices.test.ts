@@ -80,10 +80,49 @@ const product = (id: string, name = id): Product => ({ id, name, unit: 'кг', a
 
 test('productSummaries: количество и сумма — только в периоде', () => {
   const expenses = [exp({ id: 'oct', date: '2026-10-10' }), exp({ id: 'nov', date: '2026-11-10' })];
-  const lines = [line({ id: 'a', expenseId: 'oct', baseQuantity: 100, lineTotal: 2600 }), line({ id: 'b', expenseId: 'nov', baseQuantity: 500, lineTotal: 14500 })];
+  const lines = [line({ id: 'a', expenseId: 'oct', baseQuantity: 100, lineTotal: 2600 }), line({ id: 'b', expenseId: 'nov', baseQuantity: 500, lineTotal: 14500, meta: { confirmed: true, factor: 50 } })];
   const [s] = productSummaries([product('flour')], pricePoints(lines, expenses), lines, expenses, '2026-11-01', '2026-11-30');
   expect(s.boughtQuantity).toBe(500);
   expect(s.boughtTotal).toBe(14500);
+});
+
+test('productSummaries: 102 банки без коэффициента остаются штуками', () => {
+  const lines = [line({
+    rawName: 'Ананасы Кормилица 3100 мл 1х6', productId: 'pineapple',
+    docQuantity: 102, docUnit: 'шт', baseQuantity: 102, lineTotal: 63665.34, meta: { confirmed: true },
+  })];
+  const [summary] = productSummaries([product('pineapple', 'Ананасы Кормилица')], [], lines, [exp({ id: 'e1' })], '', '');
+  expect(summary).toMatchObject({
+    boughtQuantity: 0, documentQuantities: [{ unit: 'шт', quantity: 102 }], missingQuantityCount: 0, boughtTotal: 63665.34,
+  });
+});
+
+test('productSummaries: количество в кг, проверенный пересчёт и исходные единицы учитываются отдельно', () => {
+  const expenses = [exp({ id: 'e1', date: '2026-11-30' }), exp({ id: 'outside', date: '2026-12-01' })];
+  const lines = [
+    line({ id: 'a', docQuantity: 20, docUnit: 'килограммы', baseQuantity: null, lineTotal: 100 }),
+    line({ id: 'b', docQuantity: 2, baseQuantity: 100, meta: { confirmed: true, factor: 50 }, lineTotal: 200 }),
+    line({ id: 'c', docQuantity: 3, baseQuantity: 150, meta: { factor: 50 }, lineTotal: 30 }),
+    line({ id: 'd', docQuantity: 4, baseQuantity: 150, meta: { confirmed: true, factor: 50 }, lineTotal: 40 }),
+    line({ id: 'e', docQuantity: 5, docUnit: 'кор', baseQuantity: 50, lineTotal: 50 }),
+    line({ id: 'f', docQuantity: null, baseQuantity: 100, lineTotal: 60 }),
+    line({ id: 'g', meta: { service: true }, lineTotal: 1000 }),
+    line({ id: 'h', expenseId: 'outside', lineTotal: 1000 }),
+  ];
+  const [summary] = productSummaries([product('flour')], [], lines, expenses, '2026-11-01', '2026-11-30');
+  expect(summary).toMatchObject({
+    boughtQuantity: 120, documentQuantities: [{ unit: 'меш', quantity: 7 }, { unit: 'кор', quantity: 5 }],
+    missingQuantityCount: 1, boughtTotal: 480,
+  });
+});
+
+test('productSummaries: конфликт характеристик оставляет количество в единице документа', () => {
+  const lines = [
+    line({ id: 'a', rawName: 'Филе курицы замороженное', docUnit: 'кг', docQuantity: 8, baseQuantity: 8 }),
+    line({ id: 'b', rawName: 'Филе курицы охлажденное', docUnit: 'меш', docQuantity: 1, baseQuantity: 50, meta: { confirmed: true, factor: 50 } }),
+  ];
+  const [summary] = productSummaries([product('flour', 'Филе курицы')], [], lines, [exp({ id: 'e1' })], '', '');
+  expect(summary).toMatchObject({ boughtQuantity: 0, documentQuantities: [{ unit: 'кг', quantity: 8 }, { unit: 'меш', quantity: 1 }] });
 });
 
 test('productSummaries: изменение — по двум последним закупкам', () => {

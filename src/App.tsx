@@ -9,14 +9,15 @@ import { Capture } from './components/Capture';
 import { Categories } from './components/Categories';
 import { Dashboard } from './components/Dashboard';
 import { PriceReport } from './components/PriceReport';
+import { PriceImpactReport } from './components/PriceImpactReport';
 import { IconCalendar, IconCategories, IconLogout, IconMembers, IconOverview, IconPurchases, IconTrendUp, Logo } from './components/icons';
 import { Duplicates } from './components/Duplicates';
 import { findDuplicatePairs } from './lib/duplicates';
-import { parseQuantity, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
+import { parseQuantity, quantityToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
 import { positionHistories } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
-import { matchingModel, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
+import { matchModelAndQuantity, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
 import { reconcileDocuments } from './lib/reconciliation';
 import { fileDigest, saveOriginal } from './lib/originals';
 import { ProductCard } from './components/ProductCard';
@@ -63,6 +64,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [noAccess, setNoAccess] = useState(false);
   const [view, setView] = useState<View>('dashboard');
+  const [pricesView, setPricesView] = useState<'impact' | 'history'>('history');
   const [navOpen, setNavOpen] = useState(false);
   const [menuHidden, setMenuHidden] = useState(() => {
     try {
@@ -161,12 +163,16 @@ export default function App() {
   // Единый срез: от него работают KPI, графики, таблица и экспорт в Excel
   const filteredExpenses = useMemo(() => applyFilter(expenses, filter), [expenses, filter]);
   const duplicatePairs = useMemo(() => findDuplicatePairs(expenses, dismissals), [expenses, dismissals]);
+  const reconciliations = useMemo(() => reconcileDocuments(expenses, lines), [expenses, lines]);
+  const reconciledLines = useMemo(
+    () => lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact'),
+    [lines, reconciliations],
+  );
   const eligible = useMemo(() => {
     const catalog = new Map(products.map((p) => [p.id, p]));
     const conflicts = conflictingProductIds(lines, products);
-    const reconciliations = reconcileDocuments(expenses, lines);
-    return lines.filter((l) => reconciliations.get(l.expenseId)?.status === 'exact' && !comparisonIssue(l, catalog.get(l.productId ?? ''), conflicts));
-  }, [expenses, lines, products]);
+    return reconciledLines.filter((l) => !comparisonIssue(l, catalog.get(l.productId ?? ''), conflicts));
+  }, [lines, products, reconciledLines]);
   const points = useMemo(() => pricePoints(eligible, expenses), [eligible, expenses]);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [purchasesTab, setPurchasesTab] = useState<(typeof PURCHASE_TABS)[number][0]>('registry');
@@ -175,11 +181,12 @@ export default function App() {
     const ids = new Set(scopedExpenses.map((e) => e.id));
     return points.filter((p) => ids.has(p.expenseId));
   }, [points, scopedExpenses]);
-  const impacts = useMemo(() => priceImpacts(points, products, new Set(filteredExpenses.map((e) => e.id))), [points, products, filteredExpenses]);
-  const histories = useMemo(() => positionHistories(lines, expenses, products), [lines, expenses, products]);
+  const currentIds = useMemo(() => new Set(filteredExpenses.map((expense) => expense.id)), [filteredExpenses]);
+  const impacts = useMemo(() => priceImpacts(points, products, currentIds), [points, products, currentIds]);
+  const histories = useMemo(() => positionHistories(reconciledLines, expenses, products), [reconciledLines, expenses, products]);
   const invoicePrices = useMemo(
-    () => invoicePriceReport(lines, expenses, new Set(filteredExpenses.map((e) => e.id))),
-    [lines, expenses, filteredExpenses],
+    () => invoicePriceReport(reconciledLines, expenses, currentIds),
+    [reconciledLines, expenses, currentIds],
   );
   const [openProductId, setOpenProductId] = useState<string | null>(null);
   const openProduct = openProductId ? products.find((p) => p.id === openProductId) : undefined;
@@ -256,11 +263,12 @@ export default function App() {
         draft.importKey = hash ? hash + '-' + index : undefined;
         for (const line of draft.lines) {
           if (line.notGoods) continue;
-          const model = matchingModel(line, draft.vendor, draft.vendorInn, products, lines, expenses);
+          const match = matchModelAndQuantity(line, draft.vendor, draft.vendorInn, products, lines, expenses);
           const suggestion = products.find((p) => p.id === line.productId);
-          line.candidate = suggestion && !conflictingModels([line.rawName, suggestion.name, ...suggestion.aliases]) ? suggestion.name : line.rawName;
-          line.productId = model?.id ?? null;
-          line.meta = { ...line.meta, confirmed: !!model };
+          line.candidate = suggestion && !conflictingModels([line.rawName, suggestion.name, ...suggestion.aliases]) ? suggestion.name : undefined;
+          line.productId = match?.product.id ?? null;
+          if (match) line.baseQuantity = quantityToInput(match.quantity);
+          line.meta = { ...line.meta, confirmed: !!match, factor: match?.factor };
           line.newProduct = undefined;
         }
       }
@@ -387,12 +395,12 @@ export default function App() {
     setExporting(true);
     try {
       const { downloadExcel, downloadPriceHistory } = await import('./lib/excel');
-      if (view === 'prices') {
+      if (view === 'prices' && pricesView === 'history') {
         await downloadPriceHistory(histories);
         notify('ok', 'История цен выгружена.');
         return;
       }
-      await downloadExcel(filteredExpenses, categories, filter, lines, products, impacts, invoicePrices.impacts);
+      await downloadExcel(filteredExpenses, categories, filter, lines, products, impacts, invoicePrices);
       notify('ok', `Отчёт сформирован: ${filteredExpenses.length} заяв. за период «${periodLabel(filter)}».`);
     } catch (e) {
       console.error(e);
@@ -446,10 +454,12 @@ export default function App() {
     window.scrollTo(0, 0);
   };
   const openPrices = () => {
+    setPricesView('impact');
     setView('prices');
     window.scrollTo(0, 0);
   };
   const title = VIEWS.find((v) => v.id === view)!.label;
+  const historyExport = view === 'prices' && pricesView === 'history';
   const isEmpty = !loading && expenses.length === 0;
   const busy = review?.state === 'loading';
   const capture = (
@@ -570,10 +580,10 @@ export default function App() {
             <button
               className="btn btn-primary"
               onClick={exportExcel}
-              disabled={exporting || (view === 'prices' ? !histories.length : !filteredExpenses.length)}
-              title={view === 'prices' ? 'Вся история цен по позициям' : filteredExpenses.length === 0 ? 'Нет данных в текущей выборке' : 'Отчёт по текущему фильтру'}
+              disabled={exporting || (historyExport ? !histories.length : !filteredExpenses.length)}
+              title={historyExport ? 'Вся история цен по позициям' : filteredExpenses.length === 0 ? 'Нет данных в текущей выборке' : 'Отчёт по текущему фильтру'}
             >
-              {exporting ? 'Формируем…' : 'Скачать Excel'}
+              {exporting ? 'Формируем…' : historyExport ? 'Скачать всю историю' : 'Скачать Excel'}
             </button>
           )}
         </header>
@@ -641,10 +651,31 @@ export default function App() {
             </>
           ) : view === 'prices' ? (
             <>
-              <h1 className="text-xl font-bold tracking-tight">Динамика цен</h1>
-              <p className="-mt-2 text-sm text-slate-600">Цена за единицу от заявки к заявке за всё время. Свежие позиции сверху.</p>
-              {loading ? <div className="skeleton h-64" aria-busy="true" /> : (
-                <PriceReport series={histories} onOpenDocument={setViewingId} />
+              <h1 className="text-xl font-bold tracking-tight">Анализ цен</h1>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Раздел анализа цен">
+                <button className="btn" aria-pressed={pricesView === 'history'} onClick={() => setPricesView('history')}>История по позициям</button>
+                <button className="btn" aria-pressed={pricesView === 'impact'} onClick={() => setPricesView('impact')}>Влияние за период</button>
+              </div>
+              {loading ? <div className="skeleton h-64" aria-busy="true" /> : pricesView === 'history' ? (
+                <>
+                  <p className="text-sm text-slate-600">Цена за единицу от заявки к заявке за всё время. Варианты с разной маркировкой и условиями учитываются отдельно.</p>
+                  <PriceReport series={histories} onOpenDocument={setViewingId} />
+                </>
+              ) : (
+                <>
+                  <FilterBar filter={filter} categories={categories} onChange={setFilter} />
+                  <PriceImpactReport
+                    estimates={invoicePrices.impacts}
+                    estimateEligibleCount={invoicePrices.currentEligibleCount}
+                    confirmed={impacts}
+                    confirmedEligibleCount={eligible.filter((line) => currentIds.has(line.expenseId)).length}
+                    disputedCount={filteredExpenses.filter((expense) => {
+                      const status = reconciliations.get(expense.id)?.status;
+                      return status === 'short' || status === 'over';
+                    }).length}
+                    onOpenDocument={setViewingId}
+                  />
+                </>
               )}
             </>
           ) : view === 'planner' ? (

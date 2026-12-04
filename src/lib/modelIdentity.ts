@@ -2,8 +2,14 @@ import { parseQuantity } from './draftLines';
 import { supplierKeyResolver } from './suppliers';
 import type { DraftLine, Expense, ExpenseLine, Product } from '../types';
 
+const grades = [
+  /(?<![\p{L}\d])(?:в\s*\/\s*с|высш(?:ий|его|ему|им|ем)?(?:\.?\s+сорт(?:а|у|ом|е)?)?)(?![\p{L}\d])/gu,
+  /(?<![\p{L}\d])(?:(?:1|перв(?:ый|ого|ому|ым|ом))\s+сорт(?:а|у|ом|е)?|1\s*\/\s*с)(?![\p{L}\d])/gu,
+  /(?<![\p{L}\d])(?:(?:2|втор(?:ой|ого|ому|ым|ом))\s+сорт(?:а|у|ом|е)?|2\s*\/\s*с)(?![\p{L}\d])/gu,
+];
+
 export function technicalName(value: string) {
-  return value
+  const name = value
     .normalize('NFKC')
     .toLowerCase()
     .trim()
@@ -14,6 +20,7 @@ export function technicalName(value: string) {
     .replace(/(\d)\s*(кг|мл|мм|см|шт|л)(?![а-я])/gu, '$1 $2')
     .replace(/\s*\/\s*/g, '/')
     .replace(/\s+/g, ' ');
+  return grades.reduce((name, pattern, index) => name.replace(pattern, `сорт:${index}`), name);
 }
 function characteristics(raw: string): string[] {
   const s = technicalName(raw);
@@ -23,15 +30,22 @@ function characteristics(raw: string): string[] {
     s.match(/(?:pp|pe|pet|пп|пэт)(?:\/(?:pp|pe|pet|map))*/u)?.[0] ?? '',
     s.match(/прозрачн|салатов|черн|чёрн|белый/u)?.[0] ?? '',
     s.match(/\d+(?:\.\d+)?\s*%/u)?.[0] ?? '',
-    s.match(/высш|перв(?:ый|ого) сорт|втор(?:ой|ого) сорт|в\/с|[12] сорт/u)?.[0] ?? '',
+    s.match(/сорт:[012]/u)?.[0] ?? '',
     s.match(/охлажд|заморож/u)?.[0] ?? '',
     s.match(/говядин|свинин|индейк|куриц|бройлер/u)?.[0] ?? '',
     s.match(/филе|бедро|грудка|голень|четверть|тушка/u)?.[0] ?? '',
   ];
 }
 export function conflictingModels(names: string[]) {
-  const values = names.map(characteristics);
-  return values.some((row) => row.some((v, i) => v && values.some((other) => other[i] && other[i] !== v)));
+  const known: string[] = [];
+  for (const name of names) {
+    for (const [index, value] of characteristics(name).entries()) {
+      if (!value) continue;
+      if (known[index] && known[index] !== value) return true;
+      known[index] = value;
+    }
+  }
+  return false;
 }
 export function unitName(name: string) {
   const u = technicalName(name).replace(/\.$/, '');
@@ -44,14 +58,14 @@ export function unitName(name: string) {
     )[u] ?? u
   );
 }
-export function matchingModel(
+export function matchModelAndQuantity(
   line: DraftLine,
   vendor: string,
   inn: string | undefined,
   products: Product[],
   history: ExpenseLine[],
   expenses: Expense[],
-) {
+): { product: Product; quantity: number; factor?: number } | null {
   const name = technicalName(line.rawName);
   const supplierKey = supplierKeyResolver([...expenses, { vendor, vendorInn: inn }]);
   const source = supplierKey({ vendor, vendorInn: inn });
@@ -72,15 +86,25 @@ export function matchingModel(
   if (conflictingModels(names) || (!exact.length && !characteristics(name).some(Boolean))) return null;
   const qty = parseQuantity(line.docQuantity),
     base = parseQuantity(line.baseQuantity);
-  if (!qty || !base) return null;
-  if (unitName(line.docUnit) === p.unit && qty === base) return p;
+  const unit = unitName(line.docUnit);
+  if (!qty || !unit) return null;
+  if (unit === p.unit && (qty === base || !line.baseQuantity.trim())) return { product: p, quantity: qty };
   const factors = new Set(
     exact
-      .filter((l) => unitName(l.docUnit) === unitName(line.docUnit))
+      .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit)
       .map((l) => l.meta?.factor)
-      .filter(Boolean),
+      .filter((factor): factor is number => factor !== undefined && Number.isFinite(factor) && factor > 0),
   );
-  return factors.size === 1 && Math.abs(qty * Number([...factors][0]) - base) < 0.00051 ? p : null;
+  if (factors.size !== 1) return null;
+  const factor = [...factors][0];
+  const quantityMillis = Math.round(qty * factor * 1000);
+  if (!Number.isSafeInteger(quantityMillis) || quantityMillis <= 0) return null;
+  if (line.baseQuantity.trim() && (base === null || Math.abs(qty * factor - base) >= 0.00051)) return null;
+  return { product: p, quantity: base ?? quantityMillis / 1000, factor };
+}
+
+export function matchingModel(...args: Parameters<typeof matchModelAndQuantity>) {
+  return matchModelAndQuantity(...args)?.product ?? null;
 }
 
 export function conflictingProductIds(lines: ExpenseLine[], products: Product[]) {
@@ -94,10 +118,12 @@ export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?
   if (product && (conflicts?.has(product.id) || conflictingModels([line.rawName, product.name, ...product.aliases])))
     return 'Конфликт характеристик — разделите товар';
   if (!product || !line.meta?.confirmed) return 'Уточнить товар';
-  if (!line.baseQuantity || !line.docQuantity) return 'Уточнить количество';
+  if (!line.baseQuantity || line.baseQuantity < 0 || !Number.isFinite(line.baseQuantity)
+    || !line.docQuantity || line.docQuantity < 0 || !Number.isFinite(line.docQuantity)) return 'Уточнить количество';
   const unit = unitName(line.docUnit);
   if (unit !== product.unit || line.docQuantity !== line.baseQuantity) {
-    if (!line.meta.factor || !unit || Math.abs(line.docQuantity * line.meta.factor - line.baseQuantity) > 0.00051)
+    const factor = line.meta.factor;
+    if (!factor || factor < 0 || !Number.isFinite(factor) || !unit || Math.abs(line.docQuantity * factor - line.baseQuantity) >= 0.00051)
       return 'Подтвердить коэффициент пересчёта';
   }
   if (!line.meta.vat || !line.meta.freight || !line.meta.finalTotal) return 'Уточнить НДС, доставку и итог после скидки';

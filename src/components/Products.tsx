@@ -76,7 +76,7 @@ export function Products({
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ product: p, last, changePct, boughtQuantity, boughtTotal }) => (
+              {rows.map(({ product: p, last, changePct, boughtQuantity, documentQuantities, missingQuantityCount, boughtTotal }) => (
                 <tr key={p.id} className="cursor-pointer border-b border-line last:border-b-0 hover:bg-slate-50/60" onClick={() => onOpen(p.id)}>
                   <td className="px-4 py-2.5">
                     <button className="text-left font-medium hover:underline" onClick={() => onOpen(p.id)}>
@@ -102,9 +102,19 @@ export function Products({
                     {changePct === null ? '—' : `${changePct > 0 ? '+' : ''}${changePct.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`}
                   </td>
                   <td className="num px-4 py-2.5 text-right whitespace-nowrap">
-                    {boughtTotal > 0 ? (
+                    {boughtTotal > 0 || boughtQuantity > 0 || documentQuantities.length > 0 || missingQuantityCount > 0 ? (
                       <>
-                        {fmtQty(boughtQuantity)} {p.unit} · {formatRub(boughtTotal)}
+                        {boughtQuantity > 0 && <div>{fmtQty(boughtQuantity)} {p.unit}</div>}
+                        {documentQuantities.length > 0 && (
+                          <div className="whitespace-normal text-xs text-slate-600">
+                            По документам · {documentQuantities.map(({ unit, quantity }) => `${fmtQty(quantity)} ${unit}`).join(', ')}
+                            {' · требует проверки'}
+                          </div>
+                        )}
+                        {missingQuantityCount > 0 && (
+                          <div className="text-xs text-slate-600">Уточнить количество или единицу · строк: {missingQuantityCount}</div>
+                        )}
+                        <div>{formatRub(boughtTotal)}</div>
                       </>
                     ) : (
                       <span className="text-slate-400">—</span>

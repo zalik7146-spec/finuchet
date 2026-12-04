@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine } from '../types';
 import { invoicePriceHistory, invoicePriceReport, priceImpactTimeline } from './invoicePrices';
+import { summarizePriceImpacts } from './prices';
 import { exp } from './test-helpers';
 
 const row = (expenseId: string, docQuantity: number, lineTotal: number, patch: Partial<ExpenseLine> = {}): ExpenseLine => ({
@@ -18,6 +19,9 @@ test('старые строки без метаданных и справочн�
   const rows = [...before, row('next', 10, 300), row('next', 10, 250, { id: 'down' })];
   const report = invoicePriceReport(rows.reverse(), [latest, sameDay, old], current);
   expect(report.eligibleIds.size).toBe(4);
+  expect(report.currentEligibleCount).toBe(2);
+  expect(report.impacts.every((impact) => impact.termsUnconfirmed)).toBe(true);
+  expect(summarizePriceImpacts(report.impacts)).toEqual({ rise: 25, fall: -25, net: 0, unchanged: 0 });
   expect(report.impacts.map((r) => [r.previous.date, r.previous.unitPrice, r.current.lineId, r.amount, r.baselineRows.length])).toEqual([
     [old.date, 27.5, 'down', -25, 2],
     [old.date, 27.5, 'next', 25, 2],
@@ -27,6 +31,17 @@ test('старые строки без метаданных и справочн�
     { date: old.date, unitPrice: 27.5 },
     { date: latest.date, unitPrice: 27.5 },
   ]);
+});
+
+test('допущенная строка без базы и сравнение с нулевым влиянием различаются', () => {
+  const terms = { vat: 'gross', freight: 'included', finalTotal: true } as const;
+  const rows = [row('old', 1, 25, { meta: terms }), row('next', 2, 50, { meta: terms }),
+    row('next', 1, 20, { id: 'first', rawName: 'Сахар', meta: terms })];
+  const result = invoicePriceReport(rows, [old, latest], current);
+  expect(result.currentEligibleCount).toBe(2);
+  expect(result.impacts).toHaveLength(1);
+  expect(result.impacts[0]).toMatchObject({ amount: 0, termsUnconfirmed: false, baselineRows: [expect.objectContaining({ expenseId: 'old' })] });
+  expect(summarizePriceImpacts(result.impacts)).toEqual({ rise: 0, fall: 0, net: 0, unchanged: 1 });
 });
 
 test('связь со справочником не смешивает разные размеры, поставщиков и условия', () => {
