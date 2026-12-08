@@ -9,6 +9,7 @@ export function Registry({
   loading,
   onChangeCategory,
   onOpen,
+  onView,
   onDelete,
   onShowAll,
 }: {
@@ -18,6 +19,7 @@ export function Registry({
   loading?: boolean;
   onChangeCategory: (e: Expense, categoryId: string) => void;
   onOpen: (e: Expense) => void;
+  onView?: (id: string) => void;
   onDelete?: (e: Expense) => void;
   onShowAll?: () => void;
 }) {
@@ -93,7 +95,10 @@ export function Registry({
                     )}
                   </td>
                   <td className="registry-actions px-4 py-2.5 text-right align-top whitespace-nowrap" role="cell">
-                    {onDelete && <button className="link" onClick={() => onDelete(e)}>В архив</button>}
+                    <div className="flex flex-wrap justify-end gap-x-3">
+                      {onView && <button className="link" onClick={() => onView(e.id)}>Просмотр</button>}
+                      {onDelete && <button className="link" onClick={() => onDelete(e)}>В архив</button>}
+                    </div>
                   </td>
                 </tr>
               ))}

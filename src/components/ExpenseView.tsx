@@ -22,14 +22,14 @@ export function ExpenseView({
   expense: e,
   onClose,
   extra,
-  lines = [],
-  products = [],
+  lines,
+  products,
 }: {
   expense: Expense;
   onClose: () => void;
   extra?: ReactNode;
-  lines?: ExpenseLine[];
-  products?: Product[];
+  lines: ExpenseLine[];
+  products: Product[];
 }) {
   const [error, setError] = useState('');
   const conflicts = conflictingProductIds(lines, products);
