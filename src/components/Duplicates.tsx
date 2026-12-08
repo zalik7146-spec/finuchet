@@ -1,38 +1,36 @@
 import { useState } from 'react';
 import type { Expense } from '../types';
 import { formatDate, formatRub } from '../lib/format';
-import { ExpenseView } from './ExpenseView';
 
 /** Список подозрительных пар над реестром: открыть, удалить одну из записей или отметить «Не дубль». */
 export function Duplicates({
   pairs,
+  onView,
   onDelete,
   onDismiss,
 }: {
   pairs: Array<[Expense, Expense]>;
+  onView: (id: string) => void;
   onDelete?: (e: Expense) => void;
   onDismiss: (a: Expense, b: Expense) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [viewing, setViewing] = useState<Expense | null>(null);
   if (!pairs.length) return null;
 
   const line = (e: Expense) => (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5 text-sm">
-      <span className="num w-24 shrink-0 text-[13px] text-slate-600">{formatDate(e.date)}</span>
-      <span className="min-w-0 flex-1 truncate">
-        <span className="font-medium">{e.vendor}</span>
-        <span className="text-slate-500">
-          {e.documentNumber && ` · № ${e.documentNumber}`} · добавлен {new Date(e.createdAt).toLocaleDateString('ru-RU')}
-        </span>
-      </span>
-      <span className="num shrink-0 font-medium">{formatRub(e.amount)}</span>
-      <span className="flex shrink-0 gap-3">
-        <button className="link" onClick={() => setViewing(e)}>
+    <div className="min-w-0 rounded-lg border border-line p-3 text-sm">
+      <p className="wrap-anywhere font-semibold">{e.vendor || 'Без контрагента'}</p>
+      <p className="num wrap-anywhere mt-1 text-slate-600">
+        {formatDate(e.date)}{e.documentNumber && ` · № ${e.documentNumber}`}
+      </p>
+      <p className="num mt-1 font-semibold">{formatRub(e.amount)}</p>
+      <p className="mt-1 text-slate-600">Добавлен {new Date(e.createdAt).toLocaleDateString('ru-RU')}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button className="btn" onClick={() => onView(e.id)}>
           Открыть
         </button>
-        {onDelete && <button className="link" onClick={() => onDelete(e)}>В архив</button>}
-      </span>
+        {onDelete && <button className="link min-h-10 px-2" onClick={() => onDelete(e)}>В архив</button>}
+      </div>
     </div>
   );
 
@@ -52,11 +50,13 @@ export function Duplicates({
       {open && (
         <ul>
           {pairs.map(([a, b]) => (
-            <li key={`${a.id}|${b.id}`} className="border-t border-line px-4 py-2">
-              {line(a)}
-              {line(b)}
-              <div className="pt-1 pb-1.5">
-                <button className="link" onClick={() => onDismiss(a, b)}>
+            <li key={`${a.id}|${b.id}`} className="border-t border-line px-4 py-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                {line(a)}
+                {line(b)}
+              </div>
+              <div className="pt-1">
+                <button className="link min-h-10" onClick={() => onDismiss(a, b)}>
                   Не дубль — больше не показывать
                 </button>
               </div>
@@ -64,7 +64,6 @@ export function Duplicates({
           ))}
         </ul>
       )}
-      {viewing && <ExpenseView expense={viewing} onClose={() => setViewing(null)} />}
     </section>
   );
 }

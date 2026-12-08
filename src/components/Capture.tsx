@@ -16,12 +16,19 @@ export function Capture({
   onInvalid: (message: string) => void;
 }) {
   const [over, setOver] = useState(false);
+  const [fileMessage, setFileMessage] = useState('');
   const [text, setText] = useState('');
   const [textOpen, setTextOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  const take = (file: File | undefined) => {
-    if (!file) return;
+  const take = (files: FileList | null) => {
+    if (busy || !files?.length) return;
+    if (files.length > 1) {
+      setFileMessage(`Получено файлов: ${files.length}. Ничего не загружено. Добавьте файлы по одному.`);
+      return;
+    }
+    setFileMessage('');
+    const file = files[0];
     const problem = validateFile(file);
     if (problem) onInvalid(problem);
     else onFile(file);
@@ -30,7 +37,7 @@ export function Capture({
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
-    if (!busy) take(e.dataTransfer.files[0]);
+    take(e.dataTransfer.files);
   };
 
   const submitText = async () => {
@@ -46,7 +53,7 @@ export function Capture({
       aria-label="Добавление расхода"
       onDragOver={(e) => {
         e.preventDefault();
-        setOver(true);
+        if (!busy) setOver(true);
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false);
@@ -69,7 +76,7 @@ export function Capture({
         </span>
         <span className="text-base font-bold text-ink">{over ? 'Отпустите, чтобы распознать' : 'Перетащите счёт или чек сюда'}</span>
         <span className="text-sm text-slate-600">
-          <span className="font-semibold text-accent">Выбрать файл</span> · PDF, фото, Excel · до 15 МБ
+          <span className="font-semibold text-accent">Выбрать файл</span> · PDF, фото, Excel · 1 файл до 15 МБ
         </span>
       </button>
       <input
@@ -78,10 +85,11 @@ export function Capture({
         className="hidden"
         accept="application/pdf,image/jpeg,image/png,image/webp,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onChange={(e) => {
-          take(e.target.files?.[0]);
+          take(e.target.files);
           e.target.value = '';
         }}
       />
+      {fileMessage && <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-warn">{fileMessage}</p>}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button className="btn" disabled={busy} onClick={onManual}>Добавить вручную</button>

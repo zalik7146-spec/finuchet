@@ -11,6 +11,8 @@ import { PriceImpactReport } from './components/PriceImpactReport';
 import { IconArchive, IconCalendar, IconCategories, IconMembers, IconMenu, IconOverview, IconRegistry, IconTrendUp } from './components/icons';
 import { SideMenu } from './components/SideMenu';
 import { Duplicates } from './components/Duplicates';
+import { DocumentReviewQueue } from './components/DocumentReviewQueue';
+import { documentsForReview } from './lib/documentReview';
 import { findDuplicatePairs } from './lib/duplicates';
 import { parseQuantity, quantityToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
@@ -50,6 +52,7 @@ const VIEWS: { id: View; label: string; Icon: (p: SVGProps<SVGSVGElement>) => Re
 
 const PURCHASE_TABS = [
   ['registry', 'Реестр'],
+  ['review', 'К проверке'],
   ['awaiting', 'К получению'],
   ['products', 'Товары'],
 ] as const;
@@ -248,6 +251,10 @@ export default function App() {
   const futureExpenses = useMemo(() => registryExpenses.filter((e) => e.date > today), [registryExpenses, today]);
   const duplicatePairs = useMemo(() => findDuplicatePairs(expenses, dismissals), [expenses, dismissals]);
   const reconciliations = useMemo(() => reconcileDocuments(expenses, lines), [expenses, lines]);
+  const reviewDocuments = useMemo(
+    () => documentsForReview(actualExpenses, lines, reconciliations),
+    [actualExpenses, lines, reconciliations],
+  );
   const reconciledLines = useMemo(
     () => lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact'),
     [lines, reconciliations],
@@ -601,7 +608,8 @@ export default function App() {
   const openPrices = (prices: Navigation['prices']) => navigate({ view: 'prices', prices });
   const title = view === 'dashboard' ? 'Изменения цен' : VIEWS.find((v) => v.id === view)!.label;
   const historyExport = view === 'prices' && pricesView === 'history';
-  const showExport = view === 'dashboard' || view === 'prices' || (view === 'purchases' && purchasesTab !== 'awaiting');
+  const showRegistryFilters = purchasesTab === 'registry' || purchasesTab === 'products';
+  const showExport = view === 'dashboard' || view === 'prices' || (view === 'purchases' && showRegistryFilters);
   const isEmpty = !loading && expenses.length === 0;
   const busy = review?.state === 'loading';
   const capture = (
@@ -674,7 +682,7 @@ export default function App() {
             >
               <IconMenu />
             </button>
-            <div className="min-w-0 flex-1">
+            <div className={view === 'purchases' ? 'min-w-28 flex-1' : 'min-w-0 flex-1'}>
               <h1 ref={pageHeading} tabIndex={-1} className="workspace-title">{title}</h1>
             </div>
             {(showExport || view === 'purchases') && <div className="workspace-actions">
@@ -722,13 +730,16 @@ export default function App() {
                       className="section-option"
                     >
                       {label}{id === 'awaiting' && awaitingTotals.count > 0 && ` · ${awaitingTotals.count}`}
+                      {id === 'review' && reviewDocuments.length > 0 && ` · ${reviewDocuments.length}`}
                     </button>
                   ))}
                 </div>
               </div>
               <div id="purchase-panel" role="tabpanel" aria-labelledby={`purchase-tab-${purchasesTab}`} className="flex min-w-0 flex-col gap-4">
-                {purchasesTab !== 'awaiting' && <FilterBar filter={filter} categories={categories} onChange={setFilter} />}
-                {purchasesTab === 'awaiting' ? (
+                {showRegistryFilters && <FilterBar filter={filter} categories={categories} onChange={setFilter} />}
+                {purchasesTab === 'review' ? (
+                  <DocumentReviewQueue items={reviewDocuments} loading={loading} today={today} onView={setViewingId} onEdit={openExpense} />
+                ) : purchasesTab === 'awaiting' ? (
                   <Purchases products={products} lines={lines} expenses={expenses} onReceived={(e) => toggleReceived(e.id, true)} />
                 ) : purchasesTab === 'products' ? (
                   <Products summaries={summaries} periodLabel={periodLabel(reportScope)} onOpen={setOpenProductId} />
@@ -736,13 +747,14 @@ export default function App() {
                   <>
                     <Duplicates
                       pairs={duplicatePairs}
+                      onView={setViewingId}
                       onDelete={canManage ? setToDelete : undefined}
                       onDismiss={(a, b) => {
                         if (store) run(() => store.dismissDuplicate(a.id, b.id), 'Пара отмечена: не дубль.');
                       }}
                     />
                     {futureExpenses.length > 0 && <p className="text-sm text-slate-600">Документы от будущих дат ({futureExpenses.length}) видны в реестре. Отчёт включает даты по {formatDate(today)} (МСК).</p>}
-                    <Registry {...registryProps} expenses={registryExpenses} />
+                    <Registry {...registryProps} expenses={registryExpenses} onView={setViewingId} />
                   </>
                 )}
               </div>
@@ -798,6 +810,20 @@ export default function App() {
                 {capture}
                 {!isEmpty && <FilterBar filter={filter} categories={categories} onChange={setFilter} overview />}
               </div>
+              {!loading && reviewDocuments.length > 0 && (
+                <a
+                  className="card flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 text-sm hover:bg-slate-50"
+                  href={navigationHref({ view: 'purchases', tab: 'review', prices: pricesView })}
+                  onClick={(event) => {
+                    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                    event.preventDefault();
+                    openPurchases('review');
+                  }}
+                >
+                  <span className="font-semibold text-warn">Требуют проверки · {reviewDocuments.length}</span>
+                  <span className="font-semibold text-accent">Открыть список</span>
+                </a>
+              )}
               {isEmpty ? (
                 <section className="card px-6 py-14 text-center">
                   <h2 className="text-lg font-bold">Загрузите первый чек</h2>
