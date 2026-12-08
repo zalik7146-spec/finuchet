@@ -205,7 +205,7 @@ export function Dashboard({
             <Empty />
           ) : (
             <>
-              <div className="mt-3 h-64">
+              <div className="mt-3 h-64 overflow-clip">
                 <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart data={chart} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
                     <CartesianGrid stroke="#E2E8F0" vertical={false} />
