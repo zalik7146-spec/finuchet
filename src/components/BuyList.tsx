@@ -5,7 +5,7 @@ import { groupPurchases, inPurchaseView, purchaseKey, purchaseLabels, PURCHASE_V
 import type { PlannerActions } from './Planner';
 import { PurchaseDetails } from './PurchaseDetails';
 
-export function BuyList({ items, store, run }: Pick<PlannerActions, 'run'> & { items: PlannedPurchase[]; store: DataStore }) {
+export function BuyList({ items, store, run }: PlannerActions & { items: PlannedPurchase[]; store: DataStore }) {
   const [title, setTitle] = useState('');
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('');

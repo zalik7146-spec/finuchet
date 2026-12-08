@@ -41,7 +41,7 @@ const VIEWS: { id: View; label: string; Icon: (p: SVGProps<SVGSVGElement>) => Re
   { id: 'dashboard', label: 'Обзор', Icon: IconOverview },
   { id: 'purchases', label: 'Документы и закупки', Icon: IconPurchases },
   { id: 'prices', label: 'Динамика цен', Icon: IconTrendUp },
-  { id: 'planner', label: 'Планирование', Icon: IconCalendar },
+  { id: 'planner', label: 'План покупок', Icon: IconCalendar },
   { id: 'categories', label: 'Направления', Icon: IconCategories },
   ...(cloudEnabled ? [{ id: 'members' as const, label: 'Участники', Icon: IconMembers }] : []),
   { id: 'archive', label: 'Архив', Icon: IconCategories },
@@ -795,7 +795,7 @@ export default function App() {
               )}
             </>
           ) : view === 'planner' ? (
-            store && <Planner key={user.uid} store={store} run={run} notify={notify} />
+            store && <Planner key={user.uid} store={store} run={run} />
           ) : view === 'archive' && canManage ? (
             store && <LedgerArchive store={store} cloud={cloudEnabled} />
           ) : view === 'members' ? (

@@ -39,3 +39,18 @@ test('архив не теряет документ и позиции, уста�
   await store.setExpenseArchived(original.id, false);
   expect(await store.listArchivedExpenses()).toEqual([]);
 });
+
+test('сохранение плана покупок сохраняет прежние записи поездок в демо', async () => {
+  installStorage();
+  const key = 'finuchet-demo-v1';
+  const trips = [{ id: 'legacy', title: 'На склад', date: null, stops: [], revision: 'v1' }];
+  localStorage.setItem(key, JSON.stringify({ seeded: true, trips }));
+  const store = createLocalStore();
+
+  await store.addPlannedPurchase({ title: 'Мука', group: 'Сырьё', tags: [], dueDate: null });
+
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+    trips,
+    plannedPurchases: [{ title: 'Мука', ordered: false }],
+  });
+});

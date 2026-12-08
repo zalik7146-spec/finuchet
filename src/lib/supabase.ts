@@ -1,8 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { AppUser, BaseUnit, Category, DataStore, Expense, ExpenseInput, ExpenseLine, ExpenseLineInput, LedgerAuditEntry, LedgerRole, PlannedPurchase, Product, PurchaseComment, Trip } from '../types';
+import type { AppUser, BaseUnit, Category, DataStore, Expense, ExpenseInput, ExpenseLine, ExpenseLineInput, LedgerAuditEntry, LedgerRole, PlannedPurchase, Product, PurchaseComment } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
 import { pairKey } from './duplicates';
-import { TRIP_CONFLICT } from './planner';
 import { reloadQueue } from './reloadQueue';
 
 /** Убирает пробелы, переносы строк и кавычки, которые легко захватить при вставке значения в панель хостинга. */
@@ -412,7 +411,6 @@ export function createCloudStore(uid: string, email: string): DataStore {
   const plannedPurchasesFeed = tableFeed<PlannedPurchaseRow, PlannedPurchase[]>('planned_purchases', ['created_at', 'id'], (rows) =>
     rows.reverse().map(toPlannedPurchase),
   );
-  const tripsFeed = tableFeed<Trip, Trip[]>('pickup_trips', ['created_at', 'id'], (rows) => rows.reverse());
   const loadCategories = categoriesFeed.reload;
   const loadExpenses = expensesFeed.reload;
 
@@ -453,7 +451,6 @@ export function createCloudStore(uid: string, email: string): DataStore {
     subscribeProducts: productsFeed.subscribe,
     subscribeLines: linesFeed.subscribe,
     subscribePlannedPurchases: plannedPurchasesFeed.subscribe,
-    subscribeTrips: tripsFeed.subscribe,
     async addPlannedPurchase(input) {
       check(await sb.from('planned_purchases').insert(toPlannedPurchaseRow(input)));
       await plannedPurchasesFeed.reload();
@@ -511,31 +508,6 @@ export function createCloudStore(uid: string, email: string): DataStore {
     async addPurchaseComment(purchaseId, body) {
       const { data } = check(await sb.from('planned_purchase_comments').insert({ purchase_id: purchaseId, body }).select('*').single());
       return toPurchaseComment(data as PurchaseCommentRow);
-    },
-    async saveTrip(input, existing) {
-      if (existing) {
-        const { data } = check(
-          await sb
-            .from('pickup_trips')
-            .update({ ...input, revision: crypto.randomUUID() })
-            .eq('id', existing.id)
-            .eq('revision', existing.revision)
-            .select('id')
-            .maybeSingle(),
-        );
-        if (!data) {
-          await tripsFeed.reload();
-          throw new Error(TRIP_CONFLICT);
-        }
-      } else {
-        check(await sb.from('pickup_trips').insert(input));
-      }
-      await tripsFeed.reload();
-    },
-    async deleteTrip(trip) {
-      const { data } = check(await sb.from('pickup_trips').delete().eq('id', trip.id).eq('revision', trip.revision).select('id').maybeSingle());
-      await tripsFeed.reload();
-      if (!data) throw new Error(TRIP_CONFLICT);
     },
     async addExpenses(items, newProducts = []) {
       check(await sb.rpc('save_invoice_batch', {

@@ -197,24 +197,6 @@ export interface PurchaseComment {
   createdAt: number;
 }
 
-export interface TripStop {
-  id: string;
-  place: string;
-  address: string;
-  details: string;
-}
-
-export interface TripInput {
-  title: string;
-  date: string | null;
-  stops: TripStop[];
-}
-
-export interface Trip extends TripInput {
-  id: string;
-  revision: string;
-}
-
 export interface SplitRequest {
   op: string;
   src: string;
@@ -232,14 +214,11 @@ export interface DataStore {
   undoSplit(op: string): Promise<void>;
   modelMoves(id: string): Promise<ModelMove[]>;
   subscribePlannedPurchases(cb: (items: PlannedPurchase[]) => void, onError: (e: unknown) => void): () => void;
-  subscribeTrips(cb: (items: Trip[]) => void, onError: (e: unknown) => void): () => void;
   addPlannedPurchase(input: PlannedPurchaseInput): Promise<void>;
   updatePlannedPurchase(id: string, patch: Partial<Omit<PlannedPurchase, 'id'>>): Promise<void>;
   deletePlannedPurchase(id: string): Promise<void>;
   subscribePurchaseComments(purchaseId: string, cb: (items: PurchaseComment[]) => void, onError: (error: unknown) => void): () => void;
   addPurchaseComment(purchaseId: string, body: string): Promise<PurchaseComment>;
-  saveTrip(input: TripInput, existing?: Pick<Trip, 'id' | 'revision'>): Promise<void>;
-  deleteTrip(trip: Pick<Trip, 'id' | 'revision'>): Promise<void>;
   /** Создаёт базовые направления при первом входе. */
   init(): Promise<LedgerRole>;
   subscribeCategories(cb: (items: Category[]) => void, onError: (e: unknown) => void): () => void;

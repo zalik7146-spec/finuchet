@@ -1,8 +1,7 @@
 import { lineSplitSuffix } from './splitExpense';
-import type { Category, DataStore, Expense, ExpenseLine, ExpenseLineInput, NewInvoiceProduct, PlannedPurchase, Product, PurchaseComment, Trip } from '../types';
+import type { Category, DataStore, Expense, ExpenseLine, ExpenseLineInput, NewInvoiceProduct, PlannedPurchase, Product, PurchaseComment } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
 import { pairKey } from './duplicates';
-import { TRIP_CONFLICT } from './planner';
 
 const KEY = 'finuchet-demo-v1';
 
@@ -26,7 +25,7 @@ interface State {
   lines: ExpenseLine[];
   plannedPurchases: PlannedPurchase[];
   purchaseComments: PurchaseComment[];
-  trips: Trip[];
+  trips?: unknown[]; // Сохраняет записи из старых версий демо при обновлении других полей.
   seeded: boolean;
 }
 
@@ -53,7 +52,7 @@ function normalize(raw: Partial<State>): State {
       dueDate: item.dueDate ?? null,
     })),
     purchaseComments: raw.purchaseComments ?? [],
-    trips: raw.trips ?? [],
+    trips: raw.trips,
     seeded: raw.seeded ?? false,
   };
 }
@@ -100,9 +99,8 @@ export function createLocalStore(): DataStore {
     return s.lines.filter((l) => active.has(l.expenseId));
   });
   const plannedPurchases = channel((s) => s.plannedPurchases);
-  const trips = channel((s) => s.trips);
   const purchaseComments = channel((s) => s.purchaseComments);
-  const all = [categories, expenses, dismissals, products, lines, plannedPurchases, trips, purchaseComments];
+  const all = [categories, expenses, dismissals, products, lines, plannedPurchases, purchaseComments];
 
   const toLines = (expenseId: string, input: ExpenseLineInput[]): ExpenseLine[] => input.map((l) => ({ ...l, id: l.id ?? uid(), expenseId }));
   const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -181,7 +179,6 @@ export function createLocalStore(): DataStore {
     subscribeProducts: (cb) => subscribe(products, cb),
     subscribeLines: (cb) => subscribe(lines, cb),
     subscribePlannedPurchases: (cb) => subscribe(plannedPurchases, cb),
-    subscribeTrips: (cb) => subscribe(trips, cb),
     async addPlannedPurchase(input) {
       commit({ ...state, plannedPurchases: [{ ...input, id: uid(), ordered: false }, ...state.plannedPurchases] });
     },
@@ -201,18 +198,6 @@ export function createLocalStore(): DataStore {
       const comment = { id: uid(), purchaseId, body, author: 'Вы', createdAt: Date.now() };
       commit({ ...state, purchaseComments: [...state.purchaseComments, comment] });
       return comment;
-    },
-    async saveTrip(input, existing) {
-      const trip = { ...input, id: existing?.id ?? uid(), revision: uid() };
-      if (existing && !state.trips.some((t) => t.id === existing.id && t.revision === existing.revision)) {
-        throw new Error(TRIP_CONFLICT);
-      }
-      const nextTrips = existing ? state.trips.map((t) => (t.id === trip.id ? trip : t)) : [trip, ...state.trips];
-      commit({ ...state, trips: nextTrips });
-    },
-    async deleteTrip(trip) {
-      if (!state.trips.some((t) => t.id === trip.id && t.revision === trip.revision)) throw new Error(TRIP_CONFLICT);
-      commit({ ...state, trips: state.trips.filter((t) => t.id !== trip.id) });
     },
     async addExpenses(items, newProducts = []) {
       const now = Date.now();
@@ -429,8 +414,6 @@ export function createLocalStore(): DataStore {
     updatePlannedPurchase: write(store.updatePlannedPurchase),
     deletePlannedPurchase: write(store.deletePlannedPurchase),
     addPurchaseComment: write(store.addPurchaseComment),
-    saveTrip: write(store.saveTrip),
-    deleteTrip: write(store.deleteTrip),
     addExpenses: write(store.addExpenses),
     updateExpense: write(store.updateExpense),
     setExpenseArchived: write(store.setExpenseArchived),

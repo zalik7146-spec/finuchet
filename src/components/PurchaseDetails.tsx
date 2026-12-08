@@ -11,7 +11,7 @@ const MAX_TAG_LENGTH = 32;
 const commentDate = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'short' });
 type Fields = { title: string; group: string; tags: string; dueDate: string };
 
-export function PurchaseDetails({ item, groups, tags, store, run, onBack }: Pick<PlannerActions, 'run'> & {
+export function PurchaseDetails({ item, groups, tags, store, run, onBack }: PlannerActions & {
   item: PlannedPurchase;
   groups: string[];
   tags: string[];
@@ -147,7 +147,7 @@ export function PurchaseDetails({ item, groups, tags, store, run, onBack }: Pick
   );
 }
 
-function PurchaseComments({ purchaseId, store, run }: Pick<PlannerActions, 'run'> & { purchaseId: string; store: DataStore }) {
+function PurchaseComments({ purchaseId, store, run }: PlannerActions & { purchaseId: string; store: DataStore }) {
   const [comments, setComments] = useState<PurchaseComment[] | null>(null);
   const [body, setBody] = useState('');
   const [error, setError] = useState('');
