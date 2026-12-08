@@ -47,24 +47,24 @@ export function PriceImpactReport({
   const unconfirmed = estimated ? estimates.filter((row) => row.termsUnconfirmed).length : 0;
 
   return (
-    <section className="card min-w-0 space-y-4 p-4" aria-label="Влияние цен за период">
-      <dl className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+    <section className="card min-w-0 space-y-4 p-3 sm:p-4" aria-label="Влияние цен за период">
+      <div className="section-switch" role="group" aria-label="Метод сравнения">
+        <button className="section-option" aria-pressed={estimated} onClick={() => { setMode('estimate'); setPage(0); }}>Оценка по накладным</button>
+        <button className="section-option" aria-pressed={!estimated} onClick={() => { setMode('confirmed'); setPage(0); }}>Подтверждённое сравнение</button>
+      </div>
+      <dl className="grid grid-cols-2 gap-2 text-sm lg:grid-cols-4">
         {([
           ['Всего строк', coverage.length],
           ['Допущено к оценке по накладным', estimateEligibleCount],
           ['Есть база по накладным', estimates.length],
           ['Подтверждённых сравнений', confirmed.length],
         ] as const).map(([label, count]) => (
-          <div className="rounded-md border border-line p-3" key={label}>
+          <div className="rounded-lg border border-line bg-slate-50/60 p-2.5 sm:p-3" key={label}>
             <dt className="text-slate-600">{label}</dt>
             <dd className="num text-lg font-bold">{count}</dd>
           </div>
         ))}
       </dl>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Метод сравнения">
-        <button className="btn" aria-pressed={estimated} onClick={() => { setMode('estimate'); setPage(0); }}>Оценка по накладным</button>
-        <button className="btn" aria-pressed={!estimated} onClick={() => { setMode('confirmed'); setPage(0); }}>Подтверждённое сравнение</button>
-      </div>
       <p className="text-sm text-slate-600">
         {estimated
           ? 'База — средняя цена за последний более ранний день у того же поставщика. Средняя взвешена по количеству.'
@@ -73,9 +73,9 @@ export function PriceImpactReport({
       </p>
       <dl className="grid gap-3 text-sm sm:grid-cols-3">
         {([['Итого', net], ['Подорожание', rise], ['Удешевление', fall]] as const).map(([label, amount]) => (
-          <div className="rounded-md border border-line p-3" key={label}>
+          <div className="rounded-lg border border-line p-3" key={label}>
             <dt className="text-slate-600">{label}</dt>
-            <dd className="num font-bold">{rows.length ? formatSignedRub(amount) : '—'}</dd>
+            <dd className="num mt-1 text-lg font-bold">{rows.length ? formatSignedRub(amount) : '—'}</dd>
           </div>
         ))}
       </dl>
@@ -86,10 +86,10 @@ export function PriceImpactReport({
       {estimated && <p className="text-sm text-slate-600">Оценка отражает разницу по документам. Для вывода об экономии нужны сопоставимые условия и подтверждённая закупка.</p>}
       {disputedCount > 0 && <p className="text-sm text-warn">Документов исключено из-за расхождения со строками: {disputedCount}.</p>}
       {visible.length > 0 ? (
-        <div className="overflow-x-auto">
+        <div className="table-scroll rounded-lg border border-line" role="region" tabIndex={0} aria-label="Таблица влияния цен">
           <table className="w-full min-w-[690px] text-left text-sm">
-            <thead className="border-b border-line text-xs text-slate-600">
-              <tr><th className="p-2">Позиция и текущий счёт</th><th className="p-2">База сравнения</th><th className="p-2 text-right">Влияние</th></tr>
+            <thead className="table-head border-b border-line text-xs">
+              <tr><th scope="col" className="px-3 py-2.5">Позиция и текущий счёт</th><th scope="col" className="px-3 py-2.5">База сравнения</th><th scope="col" className="px-3 py-2.5 text-right">Влияние, ₽</th></tr>
             </thead>
             <tbody>
               {visible.map((row) => {
@@ -99,8 +99,8 @@ export function PriceImpactReport({
                 const review = 'termsToReview' in row ? row.termsToReview : [];
                 const currentTerms = review.find(({ point }) => point.lineId === current.lineId);
                 return (
-                  <tr className="border-b border-line align-top" key={current.lineId ?? JSON.stringify([current.expenseId, current.productId])}>
-                    <td className="p-2">
+                  <tr className="border-b border-line align-top last:border-b-0" key={current.lineId ?? JSON.stringify([current.expenseId, current.productId])}>
+                    <td className="px-3 py-2.5">
                       <p className="font-semibold">{current.rawName || product.name}</p>
                       <DocumentLink point={current} open={onOpenDocument} />
                       <p className="num text-xs">{quantity.format(current.quantity)} {product.unit} · {unitPrice.format(current.unitPrice)} ₽/{product.unit}</p>
@@ -111,7 +111,7 @@ export function PriceImpactReport({
                         </div>
                       )}
                     </td>
-                    <td className="p-2">
+                    <td className="px-3 py-2.5">
                       <p className="num">{unitPrice.format(previous.unitPrice)} ₽/{product.unit}</p>
                       <ul className="text-xs">{documents.map((point) => <li key={point.expenseId}><DocumentLink point={point} open={onOpenDocument} /></li>)}</ul>
                       {review.some(({ point }) => point.lineId !== current.lineId) && (
@@ -128,7 +128,7 @@ export function PriceImpactReport({
                         </details>
                       )}
                     </td>
-                    <td className="num p-2 text-right whitespace-nowrap">{formatSignedRub(amount)}</td>
+                    <td className="num px-3 py-2.5 text-right whitespace-nowrap">{formatSignedRub(amount)}</td>
                   </tr>
                 );
               })}

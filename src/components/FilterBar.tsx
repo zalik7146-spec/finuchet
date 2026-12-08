@@ -52,7 +52,7 @@ export function FilterBar({
   const active = selected > 0 || filter.search.trim() !== '';
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="card flex flex-wrap items-center gap-2 p-2.5" role="group" aria-label="Фильтры отчёта">
       <div className="relative" ref={periodMenu}>
         <button className="btn gap-2" aria-expanded={periodOpen} aria-haspopup="true" onClick={() => setPeriodOpen((o) => !o)}>
           <IconCalendar className="text-slate-500" />
@@ -61,7 +61,7 @@ export function FilterBar({
           <IconChevronDown className="text-slate-400" />
         </button>
         {periodOpen && (
-          <div className="card absolute top-10 left-0 z-20 w-64 p-1.5" role="menu" aria-label="Период">
+          <div className="card absolute top-11 left-0 z-20 w-64 max-w-[calc(100vw-3rem)] p-1.5 shadow-sm" role="menu" aria-label="Период">
             {PRESETS.map((p) => (
               <button
                 key={p}
@@ -92,7 +92,7 @@ export function FilterBar({
           {selected ? `Направления: ${selected}` : 'Все направления'}
         </button>
         {open && (
-          <div className="card absolute top-10 left-0 z-20 max-h-72 w-64 overflow-y-auto p-1.5">
+          <div className="card absolute top-11 left-0 z-20 max-h-72 w-64 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5 shadow-sm">
             {categories.map((c) => (
               <label key={c.id} className="flex cursor-pointer items-center gap-2.5 rounded px-2 py-1.5 text-sm hover:bg-slate-50">
                 <input type="checkbox" className="accent-[#2563EB]" checked={filter.categoryIds.includes(c.id)} onChange={() => toggleCat(c.id)} />
@@ -106,7 +106,7 @@ export function FilterBar({
 
       <input
         type="search"
-        className="field !w-56"
+        className="field !w-auto min-w-0 flex-[1_1_13rem]"
         placeholder="Поиск по контрагенту"
         aria-label="Поиск по контрагенту"
         value={filter.search}
@@ -114,7 +114,7 @@ export function FilterBar({
       />
 
       {active && (
-        <button className="link" onClick={() => onChange({ ...filter, categoryIds: [], search: '' })}>
+        <button className="btn" onClick={() => onChange({ ...filter, categoryIds: [], search: '' })}>
           Сбросить
         </button>
       )}

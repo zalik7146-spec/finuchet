@@ -46,12 +46,12 @@ export function Products({
     <section className="card overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div>
-          <h2 className="text-sm font-bold">Товары</h2>
-          <p className="text-xs text-slate-500">Сопоставимые цены за единицу · куплено за период: {periodLabel}</p>
+          <h2 className="text-base font-bold">Товары</h2>
+          <p className="text-sm text-slate-600">Сопоставимые цены за единицу · куплено за период: {periodLabel}</p>
         </div>
         <input
           type="search"
-          className="field !w-56"
+          className="field max-w-64"
           placeholder="Поиск товара"
           aria-label="Поиск товара"
           value={query}
@@ -64,10 +64,10 @@ export function Products({
           Справочник пока пуст. Товары появятся, когда вы сохраните первый счёт с позициями.
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="table-scroll" role="region" tabIndex={0} aria-label="Таблица товаров">
           <table className="w-full min-w-[820px] text-sm">
             <thead>
-              <tr className="border-b border-line text-left text-xs text-slate-500">
+              <tr className="table-head border-b border-line text-left text-xs">
                 {th('Товар', 'name')}
                 <th className="px-4 py-2 text-right font-semibold">Последняя цена</th>
                 <th className="px-4 py-2 font-semibold">Поставщик · дата</th>

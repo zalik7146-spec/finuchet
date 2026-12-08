@@ -509,7 +509,7 @@ export default function App() {
     return (
       <main className="flex min-h-full items-center justify-center p-6">
         <div className="card w-full max-w-md p-8" role="alert">
-          <div className="text-lg font-bold">ФинУчет ИИ</div>
+          <div className="text-lg font-bold">Закупки</div>
           <h1 className="mt-6 text-xl font-bold">Ошибка в настройках подключения</h1>
           <p className="mt-3 text-sm text-slate-600">{configError}</p>
           <p className="mt-3 text-sm text-slate-500">Исправьте значение в переменных окружения и пересоберите приложение.</p>
@@ -541,7 +541,7 @@ export default function App() {
     return (
       <main className="flex min-h-full items-center justify-center p-6">
         <div className="card w-full max-w-sm p-8">
-          <div className="text-lg font-bold">ФинУчет ИИ</div>
+          <div className="text-lg font-bold">Закупки</div>
           <h1 className="mt-6 text-xl font-bold">Нет доступа к реестру</h1>
           <p className="mt-3 text-sm text-slate-500">
             Вы вошли как <span className="font-semibold text-ink">{user.email}</span>, но этой почты нет в списке участников. Попросите коллегу
@@ -593,9 +593,9 @@ export default function App() {
         id="site-menu"
         className={`fixed inset-y-0 left-0 z-30 w-[208px] flex-col border-r border-line bg-white ${navOpen ? 'flex' : 'hidden'} ${menuHidden ? 'lg:hidden' : 'lg:flex'}`}
       >
-        <div className="flex h-14 items-center gap-2.5 border-b border-line px-4">
+        <div className="flex h-16 items-center gap-2.5 border-b border-line px-4">
           <Logo />
-          <span className="text-[15px] font-bold tracking-tight">ФинУчет ИИ</span>
+          <span className="text-lg font-bold tracking-tight">Закупки</span>
         </div>
         <nav className="flex flex-1 flex-col gap-0.5 p-2.5" aria-label="Разделы">
           {VIEWS.filter(({ id }) => id !== 'archive' || canManage).map(({ id, label, Icon }) => {
@@ -610,7 +610,7 @@ export default function App() {
                   setNavOpen(false);
                   window.scrollTo(0, 0);
                 }}
-                className={`flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm leading-4 font-semibold ${active ? 'bg-slate-100 text-ink' : 'text-slate-600 hover:bg-slate-50 hover:text-ink'}`}
+                className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm leading-5 font-semibold focus-visible:outline-2 focus-visible:outline-accent ${active ? 'bg-blue-50 text-accent' : 'text-slate-600 hover:bg-slate-50 hover:text-ink'}`}
               >
                 <Icon className={active ? 'text-accent' : 'text-slate-400'} />
                 <span className="min-w-0 flex-1">{label}</span>
@@ -653,7 +653,7 @@ export default function App() {
       </aside>
 
       <div className={`flex min-w-0 flex-1 flex-col ${menuHidden ? '' : 'lg:pl-[208px]'}`}>
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-white px-4 sm:px-6">
+        <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-white px-4 py-2 sm:px-6">
           <button
             className="btn !px-2.5 lg:hidden"
             onClick={() => setNavOpen(true)}
@@ -676,16 +676,15 @@ export default function App() {
               <path d="M7 3v14" />
             </svg>
           </button>
-          <div className="min-w-0 flex-1 truncate text-sm">
-            <span className="hidden text-slate-400 sm:inline">ФинУчет ИИ / </span>
-            <span className="font-bold">{title}</span>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-base leading-tight font-bold tracking-tight break-words sm:text-xl">{view === 'prices' ? 'Анализ цен' : title}</h1>
             {(view === 'dashboard' || (view === 'purchases' && purchasesTab !== 'awaiting')) && (
-              <span className="num ml-2 hidden text-xs text-slate-500 md:inline">{periodLabel(filter)}</span>
+              <span className="num hidden text-xs text-slate-600 sm:inline">{periodLabel(filter)}</span>
             )}
           </div>
           {view !== 'planner' && (
             <button
-              className="btn btn-primary"
+              className="btn shrink-0 max-sm:min-h-9 max-sm:px-2 max-sm:text-xs"
               onClick={exportExcel}
               disabled={exporting || (historyExport ? !histories.length : !filteredExpenses.length)}
               title={historyExport ? 'Вся история цен по позициям' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт за ${periodLabel(reportScope)}`}
@@ -696,17 +695,12 @@ export default function App() {
         </header>
 
         <main className="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 p-4 sm:p-6">
-          {!cloudEnabled && (
-            <p className="text-[13px] text-slate-500">
-              <span className="font-semibold text-warn">Демо-режим.</span> Вход и облачная синхронизация включатся после добавления ключей Supabase в
-              файл .env.
-            </p>
-          )}
+          {!cloudEnabled && <p className="text-sm text-slate-600"><span className="font-semibold text-warn">Демо-режим.</span> Данные в этом браузере.</p>}
 
           {view === 'purchases' ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex flex-wrap rounded-md border border-line bg-white p-0.5" role="tablist" aria-label="Документы и закупки"
+                <div className="section-switch" role="tablist" aria-label="Документы и закупки"
                   onKeyDown={(event) => {
                     const index = PURCHASE_TABS.findIndex(([id]) => id === purchasesTab);
                     const last = PURCHASE_TABS.length - 1;
@@ -728,7 +722,7 @@ export default function App() {
                       aria-controls="purchase-panel"
                       tabIndex={purchasesTab === id ? 0 : -1}
                       onClick={() => setPurchasesTab(id)}
-                      className={`h-8 rounded px-3 text-[13px] font-semibold ${purchasesTab === id ? 'bg-ink text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                      className="section-option"
                     >
                       {label}{id === 'awaiting' && awaitingTotals.count > 0 && ` · ${awaitingTotals.count}`}
                     </button>
@@ -759,14 +753,13 @@ export default function App() {
             </>
           ) : view === 'prices' ? (
             <>
-              <h1 className="text-xl font-bold tracking-tight">Анализ цен</h1>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Раздел анализа цен">
-                <button className="btn" aria-pressed={pricesView === 'history'} onClick={() => setPricesView('history')}>История по позициям</button>
-                <button className="btn" aria-pressed={pricesView === 'impact'} onClick={() => setPricesView('impact')}>Влияние за период</button>
+              <div className="section-switch self-start" role="group" aria-label="Раздел анализа цен">
+                <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => setPricesView('history')}>История по позициям</button>
+                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => setPricesView('impact')}>Влияние за период</button>
               </div>
               {loading ? <div className="skeleton h-64" aria-busy="true" /> : pricesView === 'history' ? (
                 <>
-                  <p className="text-sm text-slate-600">Цена за единицу от заявки к заявке за всё время. Варианты с разной маркировкой и условиями учитываются отдельно.</p>
+                  <p className="text-sm text-slate-600">Цены за единицу за всё время. Маркировка и условия разделены.</p>
                   <Suspense fallback={<div className="skeleton h-64" aria-label="Загрузка истории цен" />}>
                     <PriceReport series={histories} onOpenDocument={setViewingId} />
                   </Suspense>

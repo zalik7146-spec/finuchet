@@ -33,8 +33,9 @@ function validate(d: Draft, categories: Category[]): Errors {
 
 export function ReviewSkeleton({ onClose, source }: { onClose: () => void; source: string }) {
   return (
-    <Modal title="Проверка распознанных расходов" subtitle={`ИИ читает: ${source}`} onClose={onClose}>
-      <div className="px-5 py-5" aria-busy="true" aria-label="Идёт распознавание">
+    <Modal title="Распознавание документа" subtitle={source} onClose={onClose}>
+      <div className="space-y-3 px-4 py-4 sm:px-5" aria-busy="true" aria-label="Идёт распознавание">
+        <p className="text-sm font-semibold text-slate-600">Читаем документ</p>
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-6">
           {['sm:col-span-3', 'sm:col-span-3', 'sm:col-span-2', 'sm:col-span-2', 'sm:col-span-2', 'col-span-2 sm:col-span-6'].map((span, i) => (
             <div key={i} className={span}>
@@ -125,13 +126,13 @@ export function ReviewDialog({
     }
   };
 
-  const title = mode === 'edit' ? 'Расход' : 'Проверка распознанных расходов';
+  const title = mode === 'edit' ? 'Расход' : 'Проверка перед сохранением';
   const subtitle =
     mode === 'edit'
-      ? 'Изменения сохраняются в базу после подтверждения'
+      ? 'Проверьте изменения перед сохранением'
       : attention > 0
-        ? `Проверьте поля перед сохранением · ${attention} ${attention === 1 ? 'позиция требует' : 'позиции требуют'} внимания`
-        : 'Проверьте поля перед сохранением — в базу попадёт только подтверждённое';
+        ? `Требуют внимания: ${attention}`
+        : 'Проверьте реквизиты, позиции и суммы';
 
   return (
     <Modal
@@ -141,7 +142,7 @@ export function ReviewDialog({
       width={sourceFile ? 'max-w-[1640px]' : 'max-w-[1280px]'}
       footer={
         <>
-          <span className="mr-auto text-sm text-slate-500">
+          <span className="mr-auto text-sm text-slate-600">
             Итого <span className="num font-semibold text-ink">{formatRub(total)}</span>
             {drafts.length > 1 && ` · ${drafts.length} поз.`}
           </span>
@@ -154,13 +155,13 @@ export function ReviewDialog({
         </>
       }
     >
-      <div className={sourceFile ? 'lg:grid lg:grid-cols-[minmax(270px,1fr)_minmax(0,2.5fr)]' : ''}>
+      <div className={sourceFile ? 'lg:grid lg:grid-cols-[minmax(260px,1fr)_minmax(0,2.15fr)]' : ''}>
         {sourceFile && <SourcePreview file={sourceFile} />}
         <div className="min-w-0">
           {drafts.length === 0 && (
             <div className="px-5 py-10 text-center">
               <p className="text-sm font-semibold">Расходы не найдены</p>
-              <p className="mt-1 text-sm text-slate-500">ИИ не нашёл в документе сумм к оплате. Добавьте позицию вручную.</p>
+              <p className="mt-1 text-sm text-slate-600">В документе не найдены суммы к оплате. Добавьте позицию вручную.</p>
             </div>
           )}
 
@@ -183,8 +184,8 @@ export function ReviewDialog({
               : -1;
             const state = (bad?: string, warnable = false) => (bad ? 'bad' : warnable && unsure ? 'warn' : undefined);
             return (
-              <section key={d.key} className="border-b border-line px-5 py-5 last:border-b-0">
-                <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] text-slate-500">
+              <section key={d.key} className="border-b border-line px-3 py-4 last:border-b-0 sm:px-5">
+                <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-lg bg-slate-50 p-2.5 text-sm text-slate-600">
                   {drafts.length > 1 && (
                     <span className="font-semibold text-ink">
                       Расход {i + 1} из {drafts.length}
@@ -195,7 +196,7 @@ export function ReviewDialog({
                     {displayFileName(d.sourceFileName) && ` · ${displayFileName(d.sourceFileName)}`}
                     {d.sourceType !== 'manual' && (
                       <>
-                        {' · уверенность ИИ: '}
+                        {' · уверенность распознавания: '}
                         <span
                           className={
                             d.aiConfidence === 'high'
@@ -297,7 +298,7 @@ export function ReviewDialog({
                     />
                     {err.date && <span className="mt-1 block text-xs text-bad">{err.date}</span>}
                   </Label>
-                  <Label text="№ документа" className="lg:col-span-1">
+                  <Label text="№ документа" className="lg:col-span-3">
                     <input
                       className="field num"
                       value={d.documentNumber}
@@ -305,7 +306,7 @@ export function ReviewDialog({
                       onChange={(e) => patch(d.key, { documentNumber: e.target.value })}
                     />
                   </Label>
-                  <Label text="Сумма, ₽" className="col-span-2 lg:col-span-2">
+                  <Label text="Сумма, ₽" className="col-span-2 lg:col-span-3">
                     <input
                       className="field num text-right font-semibold"
                       inputMode="decimal"
@@ -317,7 +318,7 @@ export function ReviewDialog({
                     />
                     {err.amount && <span className="mt-1 block text-xs text-bad">{err.amount}</span>}
                   </Label>
-                  <Label text="Назначение" className="col-span-2 lg:col-span-12">
+                  <Label text="Назначение" className="col-span-2 lg:col-span-6">
                     <input className="field" maxLength={500} value={d.description} onChange={(e) => patch(d.key, { description: e.target.value })} />
                   </Label>
                 </div>

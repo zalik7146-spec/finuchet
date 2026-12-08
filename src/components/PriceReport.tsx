@@ -10,14 +10,21 @@ const precision = (n: number, digits: number) =>
 const priceText = (n: number) => precision(n, 2);
 const signed = (n: number, digits: number) => (n > 0 ? '+' : '') + precision(n, digits);
 const direction = (delta: number | null) => delta === null ? 'first' : delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat';
-const tone = (delta: number | null) => delta === null || delta === 0 ? 'text-slate-600' : delta > 0 ? 'text-amber-800' : 'text-emerald-700';
-const tabs = { all: 'Все', up: 'Подорожали', down: 'Подешевели', flat: 'Без изменений', first: 'Первая цена' };
+const tabs = { all: 'Все', up: 'Подорожали', down: 'Подешевели', flat: 'Без изменений', first: 'Нет предыдущей цены' };
 const PAGE_SIZE = 5;
 
 function PriceChange({ point, unit }: { point: DocumentPrice; unit: string }) {
-  if (point.delta === null || point.percent === null) return <span>Первая цена</span>;
-  if (point.delta === 0) return <span>Без изменений</span>;
-  return <span className={tone(point.delta)}>{signed(point.delta, 2)} ₽/{unit} · {signed(point.percent, 1)}%</span>;
+  if (point.delta === null || point.percent === null) return <span className="price-status">Нет предыдущей цены</span>;
+  if (point.delta === 0) return <span className="price-status">Без изменений</span>;
+  const rising = point.delta > 0;
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1">
+      <span className="price-status" data-tone={rising ? 'up' : 'down'}>
+        {rising ? 'Подорожало' : 'Подешевело'}
+      </span>
+      <span className="num">{signed(point.delta, 2)} ₽/{unit} · {signed(point.percent, 1)}%</span>
+    </span>
+  );
 }
 
 function ChartSelection({ count, onSelect }: { count: number; onSelect: (index: number) => void }) {
@@ -81,11 +88,11 @@ function HistoryChart({ initial, siblings, onOpenDocument }: { initial: Position
   const labels = new Map(history.map(p => [p.doc.id, formatBucket(p.doc.date)]));
   const choose = (i: number) => setDocId(i === history.length - 1 ? '' : history[i].doc.id);
 
-  return <section id="position-chart" className="card scroll-mt-20 order-first min-w-0 p-4 sm:p-6 lg:order-last" aria-label="График выбранной позиции">
+  return <section id="position-chart" className="card scroll-mt-24 min-w-0 p-4 sm:p-5" aria-label="График выбранной позиции">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <h2 className="break-words text-xl font-bold">{series.name}</h2>
-        <p className="mt-1 text-xs text-slate-500">{[series.terms, 'Заявок: ' + history.length].filter(Boolean).join(' · ')}</p>
+        <p className="mt-1 text-sm text-slate-600">{[series.terms, 'Документов: ' + history.length].filter(Boolean).join(' · ')}</p>
       </div>
       <div>
         <div className="text-xs text-slate-600">Последняя цена · {formatDate(latest.doc.date)}</div>
@@ -125,12 +132,13 @@ function HistoryChart({ initial, siblings, onOpenDocument }: { initial: Position
     <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-slate-50 p-3">
       <div className="min-w-0">
         <button className="link text-left" onClick={() => onOpenDocument(point.doc.id)}>
-          {point.doc.documentNumber ? 'Заявка № ' + point.doc.documentNumber : 'Заявка'} · {formatDate(point.doc.date)}
+          {point.doc.documentNumber ? 'Документ № ' + point.doc.documentNumber : 'Документ'} · {formatDate(point.doc.date)}
         </button>
         <div className="break-words text-xs text-slate-600">{point.doc.vendor}</div>
         {point.rawNames.some(n => n !== series.name) && <div className="mt-1 break-words text-xs text-slate-600">В накладной · {point.rawNames.join(' / ')}</div>}
         <p className="mt-1 text-sm tabular-nums">{previous && priceText(previous.price) + ' → '}{priceText(point.price)} ₽/{unit}</p>
-        <div className="text-xs"><PriceChange point={point} unit={unit} /></div>
+        {previous && <button className="link mt-1 text-left" onClick={() => onOpenDocument(previous.doc.id)}>Предыдущий документ · {formatDate(previous.doc.date)}</button>}
+        <div className="mt-1 text-xs"><PriceChange point={point} unit={unit} /></div>
       </div>
       <div className="flex items-center gap-2">
         <button className="btn" aria-label="Предыдущая заявка" disabled={!index} onClick={() => choose(index - 1)}>←</button>
@@ -159,30 +167,32 @@ export function PriceReport({ series, onOpenDocument }: { series: PositionHistor
   const slice = visible.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const active = slice.find(s => s.id === selection) ?? slice[0];
   return <>
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Последнее изменение цены по позициям">
+    <div className="section-switch self-start" role="group" aria-label="Последнее изменение цены по позициям">
       {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => <button key={key} aria-pressed={filter === key}
-        className={'rounded-md border px-3 py-2 text-sm font-semibold ' + (filter === key ? 'border-slate-900 bg-slate-900 text-white' : 'border-line bg-white text-slate-700')}
+        className="section-option"
         onClick={() => { setFilter(key); setPage(0); setSelection(''); }}>
         {tabs[key]} <span className="ml-1 tabular-nums">{cardsFor(key).length}</span>
       </button>)}
     </div>
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(285px,1fr)_minmax(0,1.55fr)]">
       <section className="card min-w-0 p-4">
-        <h2 className="text-base font-bold">Позиции</h2>
+        <h2 className="text-base font-bold">Изменения по позициям</h2>
         <input className="field my-3" type="search" aria-label="Поиск позиции" placeholder="Найти товар или услугу"
           value={query} onChange={e => { setQuery(e.target.value); setPage(0); setSelection(''); }} />
         <div className="space-y-1">{slice.map(s => {
           const p = last(s);
+          const previous = s.history.at(-2);
           return <button key={s.id} aria-pressed={active?.id === s.id} onClick={() => {
             setSelection(s.id);
             if (window.matchMedia('(max-width: 1023px)').matches) {
               requestAnimationFrame(() => document.getElementById('position-chart')?.scrollIntoView({ block: 'start' }));
             }
           }}
-            className={'block w-full rounded-md border px-3 py-2 text-left ' + (s.id === active?.id ? 'border-blue-200 bg-blue-50' : 'border-transparent hover:bg-slate-50')}>
+            className={'block w-full rounded-lg border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-accent ' + (s.id === active?.id ? 'border-blue-200 bg-blue-50' : 'border-line hover:bg-slate-50')}>
             <span className="block break-words text-sm font-semibold">{s.name}</span>
-            <span className="block text-xs text-slate-600">{formatDate(p.doc.date)} · {priceText(p.price)} ₽/{s.unit}{s.terms && ' · ' + s.terms}</span>
-            <span className="block text-xs font-semibold"><PriceChange point={p} unit={s.unit} /></span>
+            <span className="mt-1 block text-sm tabular-nums">{previous && `${priceText(previous.price)} → `}<strong>{priceText(p.price)}</strong> ₽/{s.unit}</span>
+            <span className="mt-1 block text-xs font-semibold"><PriceChange point={p} unit={s.unit} /></span>
+            <span className="mt-1 block break-words text-xs text-slate-600">{formatDate(p.doc.date)} · {p.doc.vendor}{s.terms && ' · ' + s.terms}</span>
           </button>;
         })}</div>
         {pages > 1 && <div className="mt-3 flex items-center justify-between border-t border-line pt-3">

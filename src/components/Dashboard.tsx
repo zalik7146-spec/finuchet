@@ -40,7 +40,7 @@ function Kpi({
   const body = (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-slate-500">
+        <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-slate-600">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 group-hover:bg-blue-50 group-hover:text-accent">
             {icon}
           </span>
@@ -48,10 +48,10 @@ function Kpi({
         </span>
         {badge}
       </div>
-      <div className={`mt-2.5 truncate text-[22px] leading-8 font-semibold tracking-tight ${mono ? 'num' : ''}`} title={value}>
+      <div className={`mt-2.5 break-words text-xl leading-7 font-bold tracking-tight sm:text-[22px] ${mono ? 'num' : ''}`}>
         {value}
       </div>
-      {hint && <div className="text-[13px] text-slate-500">{hint}</div>}
+      {hint && <div className="mt-1 text-[13px] leading-5 text-slate-600">{hint}</div>}
     </>
   );
   const cls = 'card flex flex-col overflow-hidden px-4 py-3.5 text-left';
@@ -66,9 +66,9 @@ function Kpi({
 
 function Panel({ title, subtitle, children, className = '' }: { title: string; subtitle?: string; children: ReactNode; className?: string }) {
   return (
-    <section className={`card p-4 ${className}`}>
-      <h2 className="text-sm font-bold">{title}</h2>
-      {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+    <section className={`card min-w-0 p-4 ${className}`}>
+      <h2 className="text-base font-bold">{title}</h2>
+      {subtitle && <p className="mt-0.5 text-sm text-slate-600">{subtitle}</p>}
       {children}
     </section>
   );
@@ -139,7 +139,7 @@ export function Dashboard({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" role="group" aria-label="Итоги обзора">
         <Kpi
           icon={<IconWallet />}
           label="Зарегистрировано по документам"
@@ -195,7 +195,7 @@ export function Dashboard({
         </details>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
         <Panel
           title="Суммы документов по времени"
           subtitle={`${periodLabel(filter)} · ${granularity === 'day' ? 'по дням' : 'по месяцам'}, ₽`}
@@ -206,7 +206,7 @@ export function Dashboard({
           ) : (
             <>
               <div className="mt-3 h-64">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart data={chart} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
                     <CartesianGrid stroke="#E2E8F0" vertical={false} />
                     <XAxis
@@ -287,7 +287,7 @@ export function Dashboard({
           ) : (
             <div className="mt-3 flex flex-col items-center gap-4 sm:flex-row sm:items-start xl:flex-col xl:items-center 2xl:flex-row 2xl:items-start">
               <div className="relative h-44 w-44 shrink-0">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <PieChart>
                     <Pie
                       data={byCat}
