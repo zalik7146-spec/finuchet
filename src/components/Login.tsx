@@ -33,9 +33,9 @@ export function Login() {
     <main className="flex min-h-full items-center justify-center p-6">
       <div className="card w-full max-w-sm p-8">
         <div className="text-lg font-bold">Закупки</div>
-        <h1 className="mt-6 text-2xl leading-tight font-bold">Учёт бизнес-расходов без ручного ввода</h1>
+        <h1 className="mt-6 text-2xl leading-tight font-bold">Вход в приложение</h1>
         <p className="mt-3 text-sm text-slate-500">
-          Загрузите счёт, чек или заметку — ИИ заполнит карточку расхода, вы проверите и получите Excel-отчёт.
+          Загружайте документы, проверяйте распознанные строки и следите за закупочными ценами.
         </p>
 
         {sentTo ? (

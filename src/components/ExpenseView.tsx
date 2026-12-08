@@ -73,7 +73,7 @@ export function ExpenseView({
         <Row label="Источник">
           {SOURCE_LABEL[e.sourceType]}
           {displayFileName(e.sourceFileName) && ` · ${displayFileName(e.sourceFileName)}`}
-          {e.sourceType !== 'manual' && ` · уверенность ИИ: ${CONFIDENCE_LABEL[e.aiConfidence]}`}
+          {e.sourceType !== 'manual' && ` · уверенность распознавания: ${CONFIDENCE_LABEL[e.aiConfidence]}`}
         </Row>
       </dl>
       <div className="px-5 py-3 text-sm">
