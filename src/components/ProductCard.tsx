@@ -152,7 +152,7 @@ export function ProductCard({
     <Modal title={product.name} subtitle={`Документов: ${documentCount} · сопоставимых цен за ${product.unit}: ${history.length}`} onClose={onClose}>
       <div className="px-5 py-4">
         {history.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-400">{documentCount ? 'Пока нет сопоставимых цен по зарегистрированным документам.' : 'Закупок этого товара пока нет.'}</p>
+          <p className="py-6 text-center text-sm text-slate-600">{documentCount ? 'Пока нет сопоставимых цен по зарегистрированным документам.' : 'Закупок этого товара пока нет.'}</p>
         ) : (
           <>
             <div className="h-56">
@@ -219,7 +219,7 @@ export function ProductCard({
 
             <table className="mt-4 w-full text-sm">
               <thead>
-                <tr className="border-b border-line text-left text-xs text-slate-500">
+                <tr className="table-head border-b border-line text-left text-xs">
                   <th className="py-1.5 font-semibold">Дата</th>
                   <th className="py-1.5 font-semibold">Поставщик · документ</th>
                   <th className="py-1.5 text-right font-semibold">Цена/{product.unit}</th>
@@ -248,7 +248,7 @@ export function ProductCard({
         )}
       </div>
 
-      <div className="border-t p-5 text-sm">
+      <div className="border-t border-line p-4 text-sm sm:p-5">
         <h3 className="font-bold">Сравнение закупок</h3>
         {unresolved.length > 0 && (
           <details className="my-3" open={history.length === 0}>
@@ -393,7 +393,7 @@ export function ProductCard({
               ))}
             </select>
           </Label>
-          <Label text="Другие названия (по одному в строке) — помогают ИИ узнавать товар" className="sm:col-span-2">
+          <Label text="Другие названия для распознавания, по одному в строке" className="sm:col-span-2">
             <textarea className="field" rows={3} value={aliases} onChange={(e) => setAliases(e.target.value)} />
           </Label>
         </div>

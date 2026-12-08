@@ -11,13 +11,13 @@ export function SourcePreview({ file }: { file: File }) {
   }, [file]);
   const sheet = isXlsx(file);
   return (
-    <aside className="min-w-0 self-start border-b border-line bg-slate-50 p-4 lg:sticky lg:top-0 lg:border-r lg:border-b-0" aria-label="Оригинал документа">
+    <aside className="min-w-0 self-start border-b border-line bg-canvas p-3 sm:p-4 lg:sticky lg:top-0 lg:border-r lg:border-b-0" aria-label="Оригинал документа">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-bold">Оригинал документа</h3>
+        <h3 className="text-base font-bold">Оригинал документа</h3>
         {url && (sheet ? <a className="link" href={url} download={file.name}>Скачать Excel</a>
           : <a className="link" href={url} target="_blank" rel="noopener noreferrer">Открыть отдельно</a>)}
       </div>
-      <p className="mt-1 truncate text-xs text-slate-500" title={file.name}>{file.name}</p>
+      <p className="mt-1 break-all text-sm text-slate-600" title={file.name}>{file.name}</p>
       {!sheet && url && <>
         <button className="link mt-2 lg:hidden" aria-expanded={mobileOpen} onClick={() => setMobileOpen(!mobileOpen)}>
           {mobileOpen ? 'Скрыть оригинал' : 'Показать оригинал'}

@@ -25,9 +25,9 @@ export function Registry({
 
   return (
     <section className="card overflow-hidden">
-      <header className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 className="text-sm font-bold">{limit ? 'Последние операции' : 'Все документы'}</h2>
-        <span className="num text-xs text-slate-500">
+      <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
+        <h2 className="text-base font-bold">{limit ? 'Последние операции' : 'Все документы'}</h2>
+        <span className="num text-xs text-slate-600">
           {expenses.length} шт. · {formatRub(sumAmounts(expenses))}
         </span>
       </header>
@@ -39,31 +39,31 @@ export function Registry({
           ))}
         </div>
       ) : rows.length === 0 ? (
-        <div className="px-4 py-10 text-center text-sm text-slate-400">Нет операций, подходящих под фильтр</div>
+        <div className="px-4 py-10 text-center text-sm text-slate-600">Нет операций, подходящих под фильтр</div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[880px] text-sm">
+        <div className="table-scroll" role="region" tabIndex={0} aria-label="Реестр документов">
+          <table className="registry-table w-full min-w-[840px] text-sm" role="table">
             <thead>
-              <tr className="border-b border-line text-left text-xs font-semibold text-slate-500">
-                <th className="w-28 px-4 py-2 font-semibold">Дата</th>
-                <th className="px-4 py-2 font-semibold">Контрагент · назначение</th>
-                <th className="w-56 px-4 py-2 font-semibold">Направление</th>
-                <th className="w-40 px-4 py-2 text-right font-semibold">Сумма</th>
-                <th className="w-36 px-4 py-2 font-semibold">Статус</th>
-                <th className="w-36 px-4 py-2" />
+              <tr className="table-head border-b border-line text-left text-xs font-semibold" role="row">
+                <th scope="col" className="w-28 px-4 py-2.5 font-semibold">Дата</th>
+                <th scope="col" className="px-4 py-2.5 font-semibold">Контрагент · назначение</th>
+                <th scope="col" className="w-56 px-4 py-2.5 font-semibold">Направление</th>
+                <th scope="col" className="w-40 px-4 py-2.5 text-right font-semibold">Сумма</th>
+                <th scope="col" className="w-36 px-4 py-2.5 font-semibold">Статус</th>
+                <th scope="col" className="w-36 px-4 py-2.5"><span className="sr-only">Действия</span></th>
               </tr>
             </thead>
             <tbody>
               {rows.map((e) => (
-                <tr key={e.id} className="border-b border-line last:border-b-0 hover:bg-slate-50/60">
-                  <td className="num px-4 py-2.5 align-top text-[13px] text-slate-600">{formatDate(e.date)}</td>
-                  <td className="max-w-0 px-4 py-2.5 align-top">
-                    <div className="truncate font-medium">{e.vendor}</div>
-                    <div className="truncate text-[13px] text-slate-500">
+                <tr key={e.id} className="border-b border-line last:border-b-0 hover:bg-slate-50/60" role="row">
+                  <td className="registry-date num px-4 py-2.5 align-top text-[13px] text-slate-600" role="cell">{formatDate(e.date)}</td>
+                  <td className="registry-partner max-w-0 px-4 py-2.5 align-top" role="cell">
+                    <div className="truncate font-semibold">{e.vendor}</div>
+                    <div className="truncate text-[13px] text-slate-600">
                       {[e.description, e.documentNumber && `№ ${e.documentNumber}`, SOURCE_LABEL[e.sourceType]].filter(Boolean).join(' · ')}
                     </div>
                   </td>
-                  <td className="px-4 py-2 align-top">
+                  <td className="registry-category px-4 py-2 align-top" role="cell">
                     <select
                       aria-label={`Направление: ${e.vendor}`}
                       className="h-8 w-full cursor-pointer rounded border border-transparent bg-transparent px-1 text-sm hover:border-line focus:border-accent focus:outline-none"
@@ -78,19 +78,19 @@ export function Registry({
                       ))}
                     </select>
                   </td>
-                  <td className="num px-4 py-2.5 text-right align-top font-medium whitespace-nowrap">{formatRub(e.amount)}</td>
-                  <td className="px-4 py-2.5 align-top text-[13px] whitespace-nowrap">
+                  <td className="registry-amount num px-4 py-2.5 text-right align-top font-semibold whitespace-nowrap" role="cell">{formatRub(e.amount)}</td>
+                  <td className="registry-status px-4 py-2.5 align-top text-[13px] whitespace-nowrap" role="cell">
                     {!e.isPurchase ? (
                       <span className="text-slate-400">—</span>
                     ) : e.receivedAt ? (
                       <span title={e.receivedByEmail}>
-                        <span className="text-ok">Получено</span> <span className="num text-slate-500">{new Date(e.receivedAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}</span>
+                        <span className="price-status" data-tone="down">Получено</span> <span className="num text-slate-600">{new Date(e.receivedAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}</span>
                       </span>
                     ) : (
-                      <span className="text-warn">Ожидает</span>
+                      <span className="price-status" data-tone="up">Ожидает</span>
                     )}
                   </td>
-                  <td className="px-4 py-2.5 text-right align-top whitespace-nowrap">
+                  <td className="registry-actions px-4 py-2.5 text-right align-top whitespace-nowrap" role="cell">
                     <button className="link mr-3" onClick={() => onOpen(e)}>
                       Детали
                     </button>

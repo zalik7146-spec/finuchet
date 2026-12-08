@@ -33,14 +33,14 @@ export function Purchases({
   return (
     <section className="card overflow-hidden">
       <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 className="text-sm font-bold">Ожидают получения</h2>
-        <span className="num text-xs text-slate-500">
+        <h2 className="text-base font-bold">Ожидают получения</h2>
+        <span className="num text-xs text-slate-600">
           {waiting.length} {plural(waiting.length, 'покупка', 'покупки', 'покупок')} · {formatRub(total)}
         </span>
       </header>
 
       {waiting.length === 0 ? (
-        <div className="px-4 py-10 text-center text-sm text-slate-400">
+        <div className="px-4 py-10 text-center text-sm text-slate-600">
           Всё получено. Чтобы отслеживать поставку, отметьте у расхода «Покупка товара».
         </div>
       ) : (
@@ -58,7 +58,7 @@ export function Purchases({
               >
                 ждём {waitingDays} {plural(waitingDays, 'день', 'дня', 'дней')}
               </span>
-              <button className="btn !h-8 shrink-0" onClick={() => onReceived(e)}>
+              <button className="btn shrink-0" onClick={() => onReceived(e)}>
                 Получено
               </button>
             </li>
