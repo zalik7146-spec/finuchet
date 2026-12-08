@@ -10,7 +10,7 @@ export function Duplicates({
   onDismiss,
 }: {
   pairs: Array<[Expense, Expense]>;
-  onDelete: (e: Expense) => void;
+  onDelete?: (e: Expense) => void;
   onDismiss: (a: Expense, b: Expense) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -31,9 +31,7 @@ export function Duplicates({
         <button className="link" onClick={() => setViewing(e)}>
           Открыть
         </button>
-        <button className="link link-danger" onClick={() => onDelete(e)}>
-          Удалить
-        </button>
+        {onDelete && <button className="link" onClick={() => onDelete(e)}>В архив</button>}
       </span>
     </div>
   );

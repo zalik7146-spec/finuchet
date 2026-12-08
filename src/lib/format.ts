@@ -1,4 +1,5 @@
 import type { Confidence, SourceType } from '../types';
+import { toCents, validAmount } from './money';
 
 const money = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const moneyShort = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
@@ -16,6 +17,8 @@ export const formatDate = (iso: string) => {
 const pad = (n: number) => String(n).padStart(2, '0');
 export const toIso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const todayIso = () => toIso(new Date());
+const moscowDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' });
+export const documentDay = (now = new Date()) => moscowDate.format(now);
 
 export const isValidIsoDate = (s: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -28,7 +31,8 @@ export const isValidIsoDate = (s: string) => {
 export const parseAmount = (s: string) => {
   const cleaned = s.replace(/[\s ₽]/g, '').replace(',', '.');
   if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return NaN;
-  return Math.round(Number(cleaned) * 100) / 100;
+  const amount = Number(cleaned);
+  return validAmount(amount) ? toCents(amount) / 100 : NaN;
 };
 
 export const amountToInput = (n: number) => n.toFixed(2).replace('.', ',');

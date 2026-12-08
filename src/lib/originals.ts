@@ -27,11 +27,13 @@ async function localFile(key: string, file?: File): Promise<Blob> {
     };
   });
 }
-export async function saveOriginal(key: string, file: File) {
-  if (!originalBucket) {
-    await localFile(key, file);
-    return;
-  }
+export async function stageOriginal(key: string, file: File) {
+  await localFile(key, file);
+}
+
+export async function syncOriginal(key: string, source?: Blob) {
+  if (!originalBucket) return;
+  const file = source ?? await localFile(key);
   const { error } = await originalBucket.upload(key, file, { upsert: false });
   if (error && String((error as { statusCode?: string }).statusCode) !== '409' && error.message !== 'The resource already exists') throw error;
 }
@@ -39,8 +41,14 @@ export async function downloadOriginal(key: string, name: string) {
   let blob: Blob;
   if (originalBucket) {
     const { error, data } = await originalBucket.download(key);
-    if (error) throw error;
-    blob = data!;
+    if (error) {
+      try {
+        blob = await localFile(key);
+      } catch {
+        throw new Error('Оригинал недоступен. Если файл есть, прикрепите его заново.');
+      }
+      await syncOriginal(key, blob).catch(() => undefined);
+    } else blob = data!;
   } else blob = await localFile(key);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -48,4 +56,10 @@ export async function downloadOriginal(key: string, name: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+export async function reattachOriginal(key: string, file: File) {
+  if (await fileDigest(file) !== key) throw new Error('Этот файл отличается от исходного документа.');
+  await stageOriginal(key, file);
+  await syncOriginal(key);
 }

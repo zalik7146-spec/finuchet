@@ -1,5 +1,5 @@
-import type { BaseUnit, Category, Confidence, Draft, DraftLine, Product, SourceType } from '../types';
-import { amountToInput, todayIso } from './format';
+import type { BaseUnit, Category, Confidence, Draft, DraftLine, Product, RecognizedPriceTerms, SourceType } from '../types';
+import { amountToInput, documentDay } from './format';
 import { quantityToInput } from './draftLines';
 
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
@@ -25,7 +25,7 @@ export const newKey = () => crypto.randomUUID();
 export function emptyDraft(categoryId: string, sourceType: SourceType = 'manual', sourceFileName = ''): Draft {
   return {
     key: newKey(),
-    date: todayIso(),
+    date: documentDay(),
     amount: '',
     vendor: '',
     description: '',
@@ -54,13 +54,21 @@ interface ExtractedLine {
   notGoods: boolean;
   suggestedName: string;
   suggestedUnit: BaseUnit | '';
+  priceTerms?: RecognizedPriceTerms;
 }
 
 function toDraftLine(l: ExtractedLine): DraftLine {
   return {
     key: newKey(),
     meta: {
-      recognized: { rawName: l.rawName, docQuantity: l.docQuantity, docUnit: l.docUnit, baseQuantity: l.baseQuantity, lineTotal: l.lineTotal },
+      recognized: {
+        rawName: l.rawName,
+        docQuantity: l.docQuantity,
+        docUnit: l.docUnit,
+        baseQuantity: l.baseQuantity,
+        lineTotal: l.lineTotal,
+        ...(l.priceTerms && { priceTerms: l.priceTerms }),
+      },
     },
     rawName: l.rawName,
     productId: l.productId,

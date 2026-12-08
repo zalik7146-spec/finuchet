@@ -1,8 +1,9 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { AppUser, BaseUnit, Category, DataStore, Expense, ExpenseInput, ExpenseLine, ExpenseLineInput, PlannedPurchase, Product, PurchaseComment, Trip } from '../types';
+import type { AppUser, BaseUnit, Category, DataStore, Expense, ExpenseInput, ExpenseLine, ExpenseLineInput, LedgerAuditEntry, LedgerRole, PlannedPurchase, Product, PurchaseComment, Trip } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
 import { pairKey } from './duplicates';
 import { TRIP_CONFLICT } from './planner';
+import { reloadQueue } from './reloadQueue';
 
 /** Убирает пробелы, переносы строк и кавычки, которые легко захватить при вставке значения в панель хостинга. */
 const clean = (v: unknown) =>
@@ -19,6 +20,7 @@ const key = clean(import.meta.env.VITE_SUPABASE_KEY).replace(/\s+/g, '');
 
 /** Понятное описание ошибки в настройках; null, если всё в порядке. */
 export const configError: string | null = (() => {
+  if (Boolean(url) !== Boolean(key)) return 'Укажите и VITE_SUPABASE_URL, и VITE_SUPABASE_KEY для подключения к облаку.';
   if (!url || !key) return null;
   if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) {
     return 'VITE_SUPABASE_URL должен выглядеть как https://xxxx.supabase.co — без пробелов и лишнего текста.';
@@ -89,13 +91,14 @@ export class NoAccessError extends Error {
 export interface Member {
   email: string;
   addedAt: number;
+  role: LedgerRole;
 }
 
 export async function listMembers(): Promise<Member[]> {
   if (!client) return [];
-  const { data, error } = await client.from('members').select('email, added_at').order('added_at');
+  const { data, error } = await client.from('members').select('email, added_at, role').order('added_at');
   if (error) throw error;
-  return data.map((r) => ({ email: r.email as string, addedAt: Date.parse(r.added_at as string) }));
+  return data.map((r) => ({ email: r.email as string, addedAt: Date.parse(r.added_at as string), role: r.role as LedgerRole }));
 }
 
 export async function addMember(email: string): Promise<void> {
@@ -106,8 +109,9 @@ export async function addMember(email: string): Promise<void> {
 
 export async function removeMember(email: string): Promise<void> {
   if (!client) return;
-  const { error } = await client.from('members').delete().eq('email', email);
+  const { error, data } = await client.from('members').delete().eq('email', email).select('email').maybeSingle();
   if (error) throw error;
+  if (!data) throw new Error('Проверьте роль и доступ этого участника.');
 }
 
 export async function signOut(): Promise<void> {
@@ -146,6 +150,7 @@ interface CategoryRow {
 }
 
 interface ExpenseRow {
+  archived_at?: string | null;
   source_hash?: string;
   import_key?: string;
   vendor_inn?: string;
@@ -254,6 +259,8 @@ const toExpense = (r: ExpenseRow): Expense => ({
   receivedByEmail: r.received_by_email,
   createdAt: Date.parse(r.created_at),
   updatedAt: Date.parse(r.updated_at),
+  version: r.updated_at,
+  archivedAt: r.archived_at ? Date.parse(r.archived_at) : undefined,
 });
 
 const EXPENSE_COLUMNS: Record<Exclude<keyof ExpenseInput, 'lines'>, string> = {
@@ -322,10 +329,11 @@ const PAGE = 1000;
 interface Feed<T> {
   subscribe(cb: (items: T) => void, onError: (e: unknown) => void): () => void;
   reload(): Promise<void>;
+  schedule(): void;
 }
 
 /** Хранилище Supabase: один общий реестр, доступ — участникам из таблицы members (политики RLS в supabase/schema.sql). */
-export function createCloudStore(uid: string): DataStore {
+export function createCloudStore(uid: string, email: string): DataStore {
   if (!client) throw new Error('Облако не настроено.');
   const sb = client;
   let channel: ReturnType<SupabaseClient['channel']> | null = null;
@@ -334,32 +342,39 @@ export function createCloudStore(uid: string): DataStore {
   /** Загружает таблицу целиком (постранично) и раздаёт результат подписчикам; изменения с других устройств — через realtime. */
   function tableFeed<R, T>(table: string, order: string[], map: (rows: R[]) => T): Feed<T> {
     const subs = new Set<{ cb: (v: T) => void; onError: (e: unknown) => void }>();
-    let latestRequest = 0;
-    const reload = async () => {
+    const queue = reloadQueue(async (signal) => {
       if (!subs.size) return;
-      const request = ++latestRequest;
-      const rows: R[] = [];
-      for (let from = 0; ; from += PAGE) {
-        let q = sb.from(table).select('*');
-        for (const col of order) q = q.order(col);
-        const { data, error } = await q.range(from, from + PAGE - 1);
-        if (request !== latestRequest) return;
-        if (error) return subs.forEach((s) => s.onError(error));
-        rows.push(...(data as R[]));
-        if (data.length < PAGE) break;
+      try {
+        const rows: R[] = [];
+        for (let from = 0; ; from += PAGE) {
+          let q = table === 'expense_items'
+            ? sb.from(table).select('*, expenses!inner(archived_at)').is('expenses.archived_at', null)
+            : sb.from(table).select('*');
+          if (table === 'expenses') q = q.is('archived_at', null);
+          for (const col of order) q = q.order(col);
+          const { data, error } = await q.range(from, from + PAGE - 1).abortSignal(AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+          if (signal.aborted) return;
+          if (error) throw error;
+          rows.push(...(data as R[]));
+          if (data.length < PAGE) break;
+        }
+        const value = map(rows);
+        subs.forEach((s) => s.cb(value));
+      } catch (error) {
+        if (!signal.aborted) subs.forEach((s) => s.onError(error));
       }
-      const value = map(rows);
-      subs.forEach((s) => s.cb(value));
-    };
+    });
     const feed: Feed<T> = {
-      reload,
+      reload: queue.reload,
+      schedule: queue.schedule,
       subscribe(cb, onError) {
         const sub = { cb, onError };
         subs.add(sub);
         ensureChannel();
-        void reload();
+        void queue.reload();
         return () => {
           subs.delete(sub);
+          if (!subs.size) queue.cancel();
           releaseChannel();
         };
       },
@@ -372,9 +387,11 @@ export function createCloudStore(uid: string): DataStore {
     if (channel) return;
     let ch = sb.channel(`ledger-${uid}`);
     for (const f of feeds) {
-      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: f.table }, () => void f.feed.reload());
+      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: f.table }, f.feed.schedule);
     }
-    channel = ch.subscribe();
+    channel = ch.subscribe((status) => {
+      if (status === 'SUBSCRIBED') for (const f of feeds) if (f.size()) f.feed.schedule();
+    });
   };
   const releaseChannel = () => {
     if (channel && feeds.every((f) => f.size() === 0)) {
@@ -407,13 +424,15 @@ export function createCloudStore(uid: string): DataStore {
   return {
     async init() {
       // Не участник видит пустой список members — политики RLS не отдают ему ни одной строки
-      const membership = await sb.from('members').select('email').limit(1);
+      const membership = await sb.from('members').select('role').eq('email', email.toLowerCase())
+        .abortSignal(AbortSignal.timeout(12_000)).maybeSingle();
       if (membership.error) throw membership.error;
-      if (!membership.data.length) throw new NoAccessError();
+      if (!membership.data) throw new NoAccessError();
+      const role: LedgerRole = membership.data.role === 'owner' ? 'owner' : 'member';
       // Фиксированные id + ignoreDuplicates: повторный вход и вход с двух устройств не создают дубликаты
-      const { count, error } = await sb.from('categories').select('id', { count: 'exact', head: true });
+      const { count, error } = await sb.from('categories').select('id', { count: 'exact', head: true }).abortSignal(AbortSignal.timeout(12_000));
       if (error) throw error;
-      if (count) return;
+      if (count) return role;
       check(
         await sb.from('categories').upsert(
           DEFAULT_CATEGORIES.map((c, i) => ({
@@ -424,8 +443,9 @@ export function createCloudStore(uid: string): DataStore {
             created_at: new Date(Date.now() + i).toISOString(),
           })),
           { onConflict: 'id', ignoreDuplicates: true },
-        ),
+        ).abortSignal(AbortSignal.timeout(12_000)),
       );
+      return role;
     },
     subscribeCategories: categoriesFeed.subscribe,
     subscribeExpenses: expensesFeed.subscribe,
@@ -517,30 +537,50 @@ export function createCloudStore(uid: string): DataStore {
       await tripsFeed.reload();
       if (!data) throw new Error(TRIP_CONFLICT);
     },
-    async addExpenses(items) {
-      check(await sb.rpc('insert_invoice_batch', { items: items.map((it) => ({ ...toExpenseRow(it), lines: it.lines?.map(toLineRow) ?? [] })) }));
-      await linesFeed.reload();
-      await loadExpenses();
+    async addExpenses(items, newProducts = []) {
+      check(await sb.rpc('save_invoice_batch', {
+        items: items.map((it) => ({ ...toExpenseRow(it), lines: it.lines?.map(toLineRow) ?? [] })),
+        new_products: newProducts,
+      }));
+      await Promise.all([linesFeed.reload(), loadExpenses(), productsFeed.reload()]);
     },
-    async updateExpense(id, patch, expected) {
+    async updateExpense(id, patch, edit) {
       if (patch.lines !== undefined) {
         check(
-          await sb.rpc('edit_invoice', {
+          await sb.rpc('save_invoice_edit', {
             doc: id,
             header: toExpenseRow(patch),
             items: patch.lines.map(toLineRow),
-            expected: (expected ?? []).map((l) => ({ ...toLineRow(l, l.position), meta: l.meta ?? {} })),
+            expected: (edit?.expectedLines ?? []).map((l) => ({ ...toLineRow(l, l.position), meta: l.meta ?? {} })),
+            expected_updated_at: edit?.expectedVersion ?? null,
+            new_products: edit?.newProducts ?? [],
           }),
         );
-        await linesFeed.reload();
+        await Promise.all([linesFeed.reload(), productsFeed.reload()]);
       } else {
-        check(await sb.from('expenses').update(toExpenseRow(patch)).eq('id', id));
+        let query = sb.from('expenses').update(toExpenseRow(patch)).eq('id', id).is('archived_at', null);
+        if (edit?.expectedVersion) query = query.eq('updated_at', edit.expectedVersion);
+        const { data } = check(await query.select('id').maybeSingle());
+        if (!data) throw new Error('Документ изменён другим участником. Откройте его заново.');
       }
       await loadExpenses();
     },
-    async deleteExpense(id) {
-      check(await sb.from('expenses').delete().eq('id', id));
-      await loadExpenses();
+    async setExpenseArchived(id, archived) {
+      check(await sb.rpc('set_invoice_archived', { doc: id, archived }));
+      await Promise.all([loadExpenses(), linesFeed.reload()]);
+    },
+    async listArchivedExpenses(page = 0) {
+      const { data } = check(await sb.from('expenses').select('*').not('archived_at', 'is', null)
+        .order('archived_at', { ascending: false }).order('id').range(page * 25, page * 25 + 24));
+      return ((data ?? []) as ExpenseRow[]).map(toExpense);
+    },
+    async listLedgerAudit() {
+      const { data } = check(await sb.from('ledger_audit').select('*').order('id', { ascending: false }).limit(30));
+      return (data ?? []) as LedgerAuditEntry[];
+    },
+    async hasOriginalReference(hash) {
+      const { data } = check(await sb.from('expenses').select('id').eq('source_hash', hash).limit(1));
+      return !!data?.length;
     },
     async addCategory(data) {
       check(
@@ -559,11 +599,7 @@ export function createCloudStore(uid: string): DataStore {
       if (patch.color !== undefined) row.color = patch.color;
       if (patch.monthlyBudget !== undefined) row.monthly_budget = patch.monthlyBudget;
       check(await sb.from('categories').update(row).eq('id', id));
-      if (patch.name !== undefined) {
-        check(await sb.from('expenses').update({ category_name: patch.name }).eq('category_id', id));
-        await loadExpenses();
-      }
-      await loadCategories();
+      await Promise.all([loadCategories(), ...(patch.name === undefined ? [] : [loadExpenses()])]);
     },
     async deleteCategory(id) {
       check(await sb.from('categories').delete().eq('id', id));

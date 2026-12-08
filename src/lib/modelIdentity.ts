@@ -1,4 +1,5 @@
 import { parseQuantity } from './draftLines';
+import { priceTermsIssues } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
 import type { DraftLine, Expense, ExpenseLine, Product } from '../types';
 
@@ -58,6 +59,14 @@ export function unitName(name: string) {
     )[u] ?? u
   );
 }
+
+export function nameForPrice(line: Pick<ExpenseLine, 'rawName' | 'productId' | 'meta'>) {
+  const corrected = line.meta?.priceName?.trim();
+  return corrected && line.productId && line.meta?.confirmed && !conflictingModels([line.rawName, corrected])
+    ? corrected
+    : line.rawName;
+}
+
 export function matchModelAndQuantity(
   line: DraftLine,
   vendor: string,
@@ -65,7 +74,7 @@ export function matchModelAndQuantity(
   products: Product[],
   history: ExpenseLine[],
   expenses: Expense[],
-): { product: Product; quantity: number; factor?: number } | null {
+): { product: Product; quantity: number; factor?: number; priceName?: string } | null {
   const name = technicalName(line.rawName);
   const supplierKey = supplierKeyResolver([...expenses, { vendor, vendorInn: inn }]);
   const source = supplierKey({ vendor, vendorInn: inn });
@@ -79,16 +88,21 @@ export function matchModelAndQuantity(
         (!!line.meta?.sku && l.meta.sku === line.meta.sku && !conflictingModels([line.rawName, l.rawName]))),
   );
   const ids = new Set(exact.map((l) => l.productId));
-  const candidates = products.filter((p) => ids.has(p.id) || technicalName(p.name) === name);
+  const hasAlias = (product: Product) => product.aliases.some((alias) => technicalName(alias) === name);
+  const candidates = products.filter((p) => ids.has(p.id) || technicalName(p.name) === name || hasAlias(p));
   if (candidates.length !== 1) return null;
   const p = candidates[0];
   const names = [line.rawName, p.name, ...p.aliases, ...history.filter((l) => l.productId === p.id).map((l) => l.rawName)];
-  if (conflictingModels(names) || (!exact.length && !characteristics(name).some(Boolean))) return null;
+  if (conflictingModels(names) || (!exact.length && !hasAlias(p) && !characteristics(name).some(Boolean))) return null;
   const qty = parseQuantity(line.docQuantity),
     base = parseQuantity(line.baseQuantity);
   const unit = unitName(line.docUnit);
   if (!qty || !unit) return null;
-  if (unit === p.unit && (qty === base || !line.baseQuantity.trim())) return { product: p, quantity: qty };
+  const approvedNames = new Map(exact
+    .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit && technicalName(l.rawName) === name && l.meta?.priceName)
+    .map((l) => [technicalName(nameForPrice(l)), nameForPrice(l)]));
+  const priceName = approvedNames.size === 1 ? [...approvedNames.values()][0] : undefined;
+  if (unit === p.unit && (qty === base || !line.baseQuantity.trim())) return { product: p, quantity: qty, ...(priceName && { priceName }) };
   const factors = new Set(
     exact
       .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit)
@@ -100,7 +114,7 @@ export function matchModelAndQuantity(
   const quantityMillis = Math.round(qty * factor * 1000);
   if (!Number.isSafeInteger(quantityMillis) || quantityMillis <= 0) return null;
   if (line.baseQuantity.trim() && (base === null || Math.abs(qty * factor - base) >= 0.00051)) return null;
-  return { product: p, quantity: base ?? quantityMillis / 1000, factor };
+  return { product: p, quantity: base ?? quantityMillis / 1000, factor, ...(priceName && { priceName }) };
 }
 
 export function matchingModel(...args: Parameters<typeof matchModelAndQuantity>) {
@@ -109,13 +123,13 @@ export function matchingModel(...args: Parameters<typeof matchModelAndQuantity>)
 
 export function conflictingProductIds(lines: ExpenseLine[], products: Product[]) {
   const names = new Map(products.map((p) => [p.id, [p.name, ...p.aliases]]));
-  for (const l of lines) if (l.productId) names.get(l.productId)?.push(l.rawName);
+  for (const l of lines) if (l.productId) names.get(l.productId)?.push(l.rawName, nameForPrice(l));
   return new Set([...names].filter(([, variants]) => conflictingModels(variants)).map(([id]) => id));
 }
 
 export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?: Set<string>): string | null {
   if (line.meta?.service) return 'Услуга';
-  if (product && (conflicts?.has(product.id) || conflictingModels([line.rawName, product.name, ...product.aliases])))
+  if (product && (conflicts?.has(product.id) || conflictingModels([line.rawName, nameForPrice(line), product.name, ...product.aliases])))
     return 'Конфликт характеристик — разделите товар';
   if (!product || !line.meta?.confirmed) return 'Уточнить товар';
   if (!line.baseQuantity || line.baseQuantity < 0 || !Number.isFinite(line.baseQuantity)
@@ -126,6 +140,7 @@ export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?
     if (!factor || factor < 0 || !Number.isFinite(factor) || !unit || Math.abs(line.docQuantity * factor - line.baseQuantity) >= 0.00051)
       return 'Подтвердить коэффициент пересчёта';
   }
-  if (!line.meta.vat || !line.meta.freight || !line.meta.finalTotal) return 'Уточнить НДС, доставку и итог после скидки';
+  const terms = priceTermsIssues(line.meta);
+  if (terms.length) return 'Проверьте ' + terms.join(', ');
   return null;
 }

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { displayFileName } from './format';
+import { displayFileName, documentDay, isValidIsoDate, parseAmount } from './format';
 
 test('служебное имя файла (uuid) скрывается', () => {
   expect(displayFileName('9c09d0e9-200d-4c44-a2ff-ac5cde0b0d60.jpg')).toBe('');
@@ -10,4 +10,15 @@ test('человеческое имя файла остаётся', () => {
   expect(displayFileName('schet-512.xlsx')).toBe('schet-512.xlsx');
   expect(displayFileName('Счёт Мельница ноябрь.pdf')).toBe('Счёт Мельница ноябрь.pdf');
   expect(displayFileName('')).toBe('');
+});
+
+test('проверяет календарную дату и дату документа по МСК', () => {
+  expect(isValidIsoDate('2026-02-31')).toBe(false);
+  expect(isValidIsoDate('2028-02-29')).toBe(true);
+  expect(documentDay(new Date('2026-11-30T21:15:00Z'))).toBe('2026-12-01');
+});
+
+test('граница денежного поля совпадает с numeric(14,2)', () => {
+  expect(parseAmount('999 999 999 999,99')).toBe(999_999_999_999.99);
+  expect(parseAmount('1 000 000 000 000,00')).toBeNaN();
 });

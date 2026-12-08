@@ -9,6 +9,7 @@ export function Members({ currentEmail, onNotify }: { currentEmail: string; onNo
   const [busy, setBusy] = useState(false);
   const [toRemove, setToRemove] = useState<Member | null>(null);
   const me = currentEmail.toLowerCase();
+  const canManage = members?.some((member) => member.email === me && member.role === 'owner') ?? false;
 
   const reload = useCallback(async () => {
     try {
@@ -55,7 +56,7 @@ export function Members({ currentEmail, onNotify }: { currentEmail: string; onNo
     <section className="card overflow-hidden">
       <header className="border-b border-line px-4 py-3">
         <h2 className="text-sm font-bold">Участники</h2>
-        <p className="text-xs text-slate-500">Все участники видят и редактируют один общий реестр расходов</p>
+        <p className="text-xs text-slate-500">Участники работают с активным реестром. Владелец управляет доступом и архивом.</p>
       </header>
 
       {members === null ? (
@@ -69,9 +70,10 @@ export function Members({ currentEmail, onNotify }: { currentEmail: string; onNo
             <li key={m.email} className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-sm">
               <span className="min-w-0 truncate">
                 <span className="font-medium">{m.email}</span>
+                <span className="text-slate-600"> · {m.role === 'owner' ? 'владелец' : 'участник'}</span>
                 {m.email === me && <span className="text-slate-400"> · это вы</span>}
               </span>
-              {m.email !== me && (
+              {canManage && m.role !== 'owner' && m.email !== me && (
                 <button className="link link-danger shrink-0" onClick={() => setToRemove(m)}>
                   Закрыть доступ
                 </button>
@@ -81,7 +83,7 @@ export function Members({ currentEmail, onNotify }: { currentEmail: string; onNo
         </ul>
       )}
 
-      <form onSubmit={add} className="flex flex-wrap items-end gap-2 px-4 py-4" noValidate>
+      {canManage && <form onSubmit={add} className="flex flex-wrap items-end gap-2 px-4 py-4" noValidate>
         <label className="min-w-0 flex-1 basis-64">
           <span className="mb-1 block text-xs font-semibold text-slate-500">Почта нового участника</span>
           <input type="email" className="field" placeholder="name@company.ru" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -89,7 +91,7 @@ export function Members({ currentEmail, onNotify }: { currentEmail: string; onNo
         <button type="submit" className="btn" disabled={busy || !email.trim()}>
           {busy ? 'Добавляем…' : 'Открыть доступ'}
         </button>
-      </form>
+      </form>}
 
       {toRemove && (
         <Confirm

@@ -5,7 +5,7 @@ import type { invoicePriceReport } from '../lib/invoicePrices';
 import { summarizePriceImpacts } from '../lib/prices';
 import { IconPie, IconTrendUp, IconTruck, IconWallet } from './icons';
 import type { Category, Expense, ExpenseLine, Filter } from '../types';
-import { sumAmounts, timelineByCategory, totalsByCategory, totalsByVendor } from '../lib/filters';
+import { periodLabel, sumAmounts, timelineByCategory, totalsByCategory, totalsByVendor } from '../lib/filters';
 import { formatBucket, formatDate, formatRub, formatRubShort, formatSignedRub } from '../lib/format';
 
 
@@ -44,14 +44,14 @@ function Kpi({
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 group-hover:bg-blue-50 group-hover:text-accent">
             {icon}
           </span>
-          <span className="truncate">{label}</span>
+          <span>{label}</span>
         </span>
         {badge}
       </div>
       <div className={`mt-2.5 truncate text-[22px] leading-8 font-semibold tracking-tight ${mono ? 'num' : ''}`} title={value}>
         {value}
       </div>
-      {hint && <div className="truncate text-[13px] text-slate-500">{hint}</div>}
+      {hint && <div className="text-[13px] text-slate-500">{hint}</div>}
     </>
   );
   const cls = 'card flex flex-col overflow-hidden px-4 py-3.5 text-left';
@@ -82,7 +82,8 @@ function Empty({ text = 'Нет расходов за выбранный пер�
 export function Dashboard({
   expenses,
   allExpenses,
-  previousTotal,
+  previous,
+  futureExpenses,
   categories,
   filter,
   awaiting,
@@ -99,8 +100,8 @@ export function Dashboard({
   /** Отфильтрованная выборка. */
   expenses: Expense[];
   allExpenses: Expense[];
-  /** Сумма за предыдущий такой же период; null — сравнивать не с чем. */
-  previousTotal: number | null;
+  previous: { total: number; label: string } | null;
+  futureExpenses: Expense[];
   categories: Category[];
   filter: Filter;
   awaiting: { count: number; total: number };
@@ -133,7 +134,7 @@ export function Dashboard({
   const stackIds = byCat.map((c) => c.id);
   const count = expenses.length;
   const top = byCat[0];
-  const delta = previousTotal ? ((total - previousTotal) / previousTotal) * 100 : null;
+  const delta = previous?.total ? ((total - previous.total) / previous.total) * 100 : null;
   const vendorMax = byVendor[0]?.total ?? 0;
 
   return (
@@ -143,7 +144,7 @@ export function Dashboard({
           icon={<IconWallet />}
           label="Зарегистрировано по документам"
           value={formatRub(total)}
-          badge={delta !== null ? <DeltaBadge pct={delta} title="К тому же сроку прошлого периода" /> : undefined}
+          badge={delta !== null && previous ? <DeltaBadge pct={delta} title={`Сравнение с периодом ${previous.label}`} /> : undefined}
           hint={
             <>
               {count}{' '}
@@ -152,7 +153,8 @@ export function Dashboard({
                 : [2, 3, 4].includes(count % 10) && ![12, 13, 14].includes(count % 100)
                   ? 'заявки'
                   : 'заявок'}
-              {delta !== null && ' · к прошлому периоду'}
+              {' · '}{periodLabel(filter)}
+              {delta !== null && previous && <span className="block">База: {previous.label}</span>}
             </>
           }
         />
@@ -165,7 +167,7 @@ export function Dashboard({
         />
         <Kpi
           icon={<IconTrendUp />}
-          label="Влияние цен"
+          label="Оценка влияния цен"
           value={impacts.length ? formatSignedRub(totalImpact) : '—'}
           hint={`По накладным · с базой ${impacts.length} из ${invoicePrices.currentEligibleCount} строк`}
           onClick={onOpenPrices}
@@ -179,10 +181,24 @@ export function Dashboard({
         />
       </div>
 
+      {futureExpenses.length > 0 && (
+        <details className="card px-4 py-3 text-sm">
+          <summary className="cursor-pointer font-semibold">Документы от будущих дат · {futureExpenses.length}</summary>
+          <p className="mt-2 text-slate-600">Сумма {formatRub(sumAmounts(futureExpenses))}. Эти документы доступны в реестре и исключены из итогов до наступления даты.</p>
+          <ul className="mt-2 space-y-2">
+            {futureExpenses.map((expense) => <li key={expense.id}>
+              <button className="link text-left" onClick={() => onOpenDocument(expense.id)}>
+                {formatDate(expense.date)} · {expense.documentNumber ? `№ ${expense.documentNumber} · ` : ''}{expense.vendor} · {formatRub(expense.amount)}
+              </button>
+            </li>)}
+          </ul>
+        </details>
+      )}
+
       <div className="grid gap-4 xl:grid-cols-5">
         <Panel
           title="Суммы документов по времени"
-          subtitle={`${granularity === 'day' ? 'По дням' : 'По месяцам'}, ₽ · цвет — направление`}
+          subtitle={`${periodLabel(filter)} · ${granularity === 'day' ? 'по дням' : 'по месяцам'}, ₽`}
           className="xl:col-span-3"
         >
           {count === 0 ? (

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { Category, Expense } from '../types';
 import { PALETTE } from '../lib/defaults';
-import { amountToInput, formatRub, parseAmount, todayIso } from '../lib/format';
+import { amountToInput, documentDay, formatRub, parseAmount } from '../lib/format';
+import { addAmounts } from '../lib/money';
 import { Label, Modal } from './ui';
 
 interface FormState {
@@ -25,19 +26,20 @@ export function Categories({
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const today = documentDay();
 
   /** Расход за текущий месяц и число заявок за всё время по каждому направлению. */
   const stats = useMemo(() => {
-    const month = todayIso().slice(0, 7);
+    const month = today.slice(0, 7);
     const m = new Map<string, { spent: number; count: number }>();
     for (const e of expenses) {
       const s = m.get(e.categoryId) ?? { spent: 0, count: 0 };
       s.count += 1;
-      if (e.date.startsWith(month)) s.spent += e.amount;
+      if (e.date.startsWith(month) && e.date <= today) s.spent = addAmounts(s.spent, e.amount);
       m.set(e.categoryId, s);
     }
     return m;
-  }, [expenses]);
+  }, [expenses, today]);
 
   const submit = async () => {
     if (!form) return;

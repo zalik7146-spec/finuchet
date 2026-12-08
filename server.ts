@@ -6,8 +6,12 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { finalConfidence, type Confidence } from './server/confidence';
 import { xlsxToText } from './server/xlsx';
 import { linesMismatch, sanitizeLines } from './server/lines';
+import { documentDay, isValidIsoDate } from './src/lib/format';
+import { validAmount } from './src/lib/money';
 import { shortenVendor } from './server/vendor';
 import { RecognitionError, recognizeWithFallback } from './server/recognition';
+import { HttpError, recognitionBudget, recognitionMember } from './server/extractAccess';
+import { shortlistProducts } from './server/catalog';
 
 try {
   process.loadEnvFile();
@@ -16,7 +20,8 @@ try {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const isProd = process.argv.includes('--prod');
+const isProd = process.argv.includes('--prod') || process.env.NODE_ENV === 'production';
+const localOnly = !isProd && process.env.FINUCHET_LOCAL_OCR === 'true';
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
@@ -42,18 +47,23 @@ interface CategoryRef {
   name: string;
 }
 
-class HttpError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 const app = express();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_BYTES, files: 1 } });
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (isProd) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ status: 'ok', release: process.env.RENDER_GIT_COMMIT ?? null });
+});
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_FILE_BYTES, files: 1, fields: 3, parts: 5, fieldSize: 1024 * 1024 },
+}).single('file');
 
 function parseCategories(raw: unknown): CategoryRef[] {
   let list: unknown;
@@ -96,11 +106,6 @@ function parseProducts(raw: unknown): ProductRef[] {
     }));
 }
 
-function todayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 type Source = 'file' | 'xlsx' | 'text';
 
 function buildPrompt(categories: CategoryRef[], products: ProductRef[], text: string, source: Source): string {
@@ -115,7 +120,7 @@ function buildPrompt(categories: CategoryRef[], products: ProductRef[], text: st
     'Правила:',
     '- Каждый отдельный документ, чек или платёж — отдельный элемент items. Один счёт с несколькими позициями — это один расход с итоговой суммой к оплате (с НДС), кратко перечисли позиции в description.',
     '- amount — итоговая сумма в российских рублях, число больше нуля, с копейками.',
-    `- date — дата документа в формате YYYY-MM-DD. Сегодня ${todayIso()}; если год не указан, выбери ближайшую прошедшую дату. Если даты нет вовсе — сегодняшняя.`,
+    `- date — дата документа в формате YYYY-MM-DD. Сегодня ${documentDay()} (МСК); если год не указан, выбери ближайшую прошедшую дату. Если даты нет вовсе — сегодняшняя.`,
     '- vendor — контрагент (поставщик, продавец). Если неизвестен — пустая строка.',
     '- documentNumber — номер счёта, чека или накладной; если нет — пустая строка.',
     '- description — краткое назначение платежа на русском, до 200 символов.',
@@ -127,6 +132,8 @@ function buildPrompt(categories: CategoryRef[], products: ProductRef[], text: st
     '- rawName — название строки как в документе.',
     '- docQuantity и docUnit — количество и единица как в документе (например 10 и «меш»); если не указаны — 0 и пустая строка.',
     '- lineTotal — сумма строки С НДС. Если в документе цены без НДС, а НДС указан итогом, добавь НДС к строке по её ставке (если ставка указана у строки), иначе пропорционально сумме строки; тогда confidence не выше medium.',
+    '- Для товарных строк vatBasis характеризует именно lineTotal: gross — включает НДС, net — до начисления НДС, none — явно указано «без НДС». При распределении итогового НДС пропорцией пропусти vatBasis и vatRate. Для gross vatRate указывай числом только при явной ставке конкретной строки, включая 0.',
+    '- freightBasis: included — доставка явно входит в сумму строки, excluded — явно оплачивается отдельно, none — явно указано отсутствие расходов на доставку. discountBasis: applied — lineTotal явно после скидки, none — явно указано отсутствие скидки. Пропускай поля условий, если в источнике они отсутствуют или неоднозначны.',
     '- Сумма lineTotal по всем строкам должна совпадать с amount.',
     '- notGoods — true для услуг, доставки, работ, аренды, возвратной тары: такие строки не привязываются к товарам.',
     '- productId — id товара из справочника ниже, если это тот же товар (с учётом сокращений, сорта, фасовки и других названий); иначе пустая строка.',
@@ -152,7 +159,7 @@ function sanitizeItems(raw: unknown, categories: CategoryRef[], productIds: Set<
       const o = (it ?? {}) as Record<string, unknown>;
       const amount = Math.round(Number(o.amount) * 100) / 100;
       const date = str(o.date, 10);
-      const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date));
+      const dateValid = isValidIsoDate(date);
       const vendor = str(o.vendor, 120);
       const raw = str(o.confidence, 10);
       const modelConfidence: Confidence = raw === 'high' || raw === 'medium' ? raw : 'low';
@@ -160,7 +167,7 @@ function sanitizeItems(raw: unknown, categories: CategoryRef[], productIds: Set<
       return {
         lines,
         vendor: shortenVendor(vendor),
-        date: dateValid ? date : todayIso(),
+        date: dateValid ? date : documentDay(),
         amount,
         description: str(o.description, 500),
         documentNumber: str(o.documentNumber, 60),
@@ -173,48 +180,37 @@ function sanitizeItems(raw: unknown, categories: CategoryRef[], productIds: Set<
         }),
       };
     })
-    .filter((it) => Number.isFinite(it.amount) && it.amount > 0)
+    .filter((it) => validAmount(it.amount, 1))
     .slice(0, 50);
 }
 
 // --- Проверка входа: распознаванием пользуются только участники реестра ---
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
-const SUPABASE_KEY = process.env.VITE_SUPABASE_KEY;
-const AUTH_CACHE_MS = 5 * 60_000;
-const authCache = new Map<string, number>();
+const access = {
+  url: process.env.VITE_SUPABASE_URL?.trim(),
+  key: process.env.VITE_SUPABASE_KEY?.trim(),
+  localOnly,
+};
+const budget = recognitionBudget();
 
-async function requireMember(req: Request, _res: Response, next: NextFunction) {
-  // Демо-режим (облако не настроено): приложение локальное, входа нет
-  if (!SUPABASE_URL || !SUPABASE_KEY) return next();
+app.post('/api/expenses/extract', async (req: Request, res: Response, next: NextFunction) => {
+  const disconnected = new AbortController();
+  const cancel = () => disconnected.abort();
+  res.once('close', cancel);
+  let release: (() => void) | undefined;
   try {
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
-    if (!token) throw new HttpError(401, 'unauthorized', 'Войдите в аккаунт, чтобы распознавать документы.');
-    const now = Date.now();
-    if ((authCache.get(token) ?? 0) > now) return next();
-    // Запрос идёт от имени пользователя: политики RLS отдают строки members только участникам,
-    // а недействительный токен база отклоняет сама
-    const r = await fetch(`${SUPABASE_URL}/rest/v1/members?select=email&limit=1`, {
-      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(10_000),
+    release = budget.enter();
+    const actor = await recognitionMember(access, req.headers.authorization, disconnected.signal);
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new HttpError(503, 'no_key', 'Распознавание не настроено. Расход можно добавить вручную.');
+    budget.charge(actor);
+    disconnected.signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      upload(req, res, (error?: unknown) => error ? reject(error) : resolve());
     });
-    if (r.status === 401 || r.status === 403) throw new HttpError(401, 'unauthorized', 'Сессия истекла. Войдите заново.');
-    if (!r.ok) throw new HttpError(502, 'auth_unavailable', 'Не удалось проверить вход. Попробуйте ещё раз.');
-    const rows = (await r.json()) as unknown[];
-    if (!rows.length) throw new HttpError(403, 'forbidden', 'У этой почты нет доступа к реестру.');
-    if (authCache.size > 500) authCache.clear();
-    authCache.set(token, now + AUTH_CACHE_MS);
-    next();
-  } catch (err) {
-    next(err instanceof HttpError ? err : new HttpError(502, 'auth_unavailable', 'Не удалось проверить вход. Попробуйте ещё раз.'));
-  }
-}
-
-app.post('/api/expenses/extract', requireMember, upload.single('file'), async (req: Request, res: Response, next: NextFunction) => {
-  try {
+    disconnected.signal.throwIfAborted();
     const file = req.file;
     let text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 20_000) : '';
     const categories = parseCategories(req.body?.categories);
-    const products = parseProducts(req.body?.products);
 
     if (!file && !text) throw new HttpError(400, 'empty', 'Загрузите файл или введите текст расхода.');
     const kind = file ? fileKind(file) : null;
@@ -225,8 +221,7 @@ app.post('/api/expenses/extract', requireMember, upload.single('file'), async (r
         text = await xlsxToText(file.buffer);
       } catch (err) {
         const reason = (err as Error).message;
-        // В журнал — только тип ошибки, начало сигнатуры и размер, без содержимого файла
-        console.error('[xlsx] не удалось разобрать:', reason, '· сигнатура', file.buffer.subarray(0, 4).toString('hex'), '·', file.size, 'байт');
+        if (reason === 'xlsx_limit') throw new HttpError(413, 'excel_limit', 'Книга Excel превышает лимит обработки. Сохраните нужные листы в отдельном файле.');
         if (reason === 'empty') throw new HttpError(400, 'empty_excel', 'В таблице нет данных.');
         if (reason === 'protected_or_xls') {
           throw new HttpError(
@@ -242,15 +237,7 @@ app.post('/api/expenses/extract', requireMember, upload.single('file'), async (r
       }
     }
     if (!categories.length) throw new HttpError(400, 'no_categories', 'Не передан список направлений расходов.');
-
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      throw new HttpError(
-        503,
-        'no_key',
-        'Распознавание не настроено: на сервере не задан GEMINI_API_KEY. Расход можно добавить вручную.',
-      );
-    }
+    const products = shortlistProducts(parseProducts(req.body?.products), text || file?.originalname || '');
 
     const ai = new GoogleGenAI({ apiKey });
     const parts: Array<Record<string, unknown>> = [];
@@ -289,6 +276,10 @@ app.post('/api/expenses/extract', requireMember, upload.single('file'), async (r
                     baseQuantity: { type: Type.NUMBER },
                     suggestedName: { type: Type.STRING },
                     suggestedUnit: { type: Type.STRING },
+                    vatBasis: { type: Type.STRING, enum: ['gross', 'net', 'none'] },
+                    vatRate: { type: Type.NUMBER },
+                    freightBasis: { type: Type.STRING, enum: ['included', 'excluded', 'none'] },
+                    discountBasis: { type: Type.STRING, enum: ['applied', 'none'] },
                   },
                 },
               },
@@ -306,6 +297,7 @@ app.post('/api/expenses/extract', requireMember, upload.single('file'), async (r
         config: { abortSignal: signal, temperature: 0, responseMimeType: 'application/json', responseSchema },
       }),
       (model, result, duration, providerStatus) => console.info('[extract]', { model, result, duration, providerStatus }),
+      disconnected.signal,
     );
 
     const items = sanitizeItems(parsed, categories, new Set(products.map((p) => p.id)));
@@ -314,7 +306,10 @@ app.post('/api/expenses/extract', requireMember, upload.single('file'), async (r
     }
     res.json({ items });
   } catch (err) {
-    next(err);
+    if (!disconnected.signal.aborted) next(err);
+  } finally {
+    res.off('close', cancel);
+    release?.();
   }
 });
 
@@ -327,6 +322,7 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
     return;
   }
   if (err instanceof HttpError || err instanceof RecognitionError) {
+    if (err instanceof HttpError && err.retryAfter) res.setHeader('Retry-After', err.retryAfter);
     res.status(err.status).json({ code: err.code, message: err.message });
     return;
   }
@@ -344,7 +340,9 @@ if (isProd) {
   app.use(vite.middlewares);
 }
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, localOnly ? '127.0.0.1' : '0.0.0.0', () => {
   console.log(`ФинУчет ИИ: http://localhost:${PORT} (${isProd ? 'production' : 'dev'}, модели: ${MODELS.join(' → ')})`);
   if (!process.env.GEMINI_API_KEY) console.log('GEMINI_API_KEY не задан — распознавание отключено, доступен ручной ввод.');
 });
+server.requestTimeout = 30_000;
+server.headersTimeout = 15_000;

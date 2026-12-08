@@ -416,7 +416,7 @@ export function ProductCard({
                         .map((a) => a.trim())
                         .filter(Boolean),
                     ),
-                  ].slice(0, 50),
+                  ],
                 }),
               )
             }

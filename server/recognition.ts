@@ -45,10 +45,12 @@ export async function recognizeWithFallback(
   models: string[],
   generate: (model: string, signal: AbortSignal) => Promise<{ text?: string }>,
   log: (model: string, result: Failure | 'ok', ms: number, providerStatus?: number) => void,
+  caller?: AbortSignal,
 ) {
   const deadline = Date.now() + 82_000;
   const failures = new Set<Failure>();
   for (const [index, model] of models.entries()) {
+    caller?.throwIfAborted();
     const remaining = deadline - Date.now();
     if (remaining < 8_000) break;
     const abort = new AbortController();
@@ -57,7 +59,8 @@ export async function recognizeWithFallback(
     let failure: Failure;
     let providerStatus: number | undefined;
     try {
-      const response = await generate(model, abort.signal);
+      const signal = caller ? AbortSignal.any([caller, abort.signal]) : abort.signal;
+      const response = await generate(model, signal);
       const parsed = parseResponse(response.text);
       if (parsed) {
         log(model, 'ok', Date.now() - started);
@@ -65,6 +68,7 @@ export async function recognizeWithFallback(
       }
       failure = 'bad_response';
     } catch (error) {
+      caller?.throwIfAborted();
       failure = classifyError(error, abort.signal.aborted);
       const rawStatus = (error as { status?: unknown } | null)?.status;
       if (typeof rawStatus === 'number' && Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599) providerStatus = rawStatus;

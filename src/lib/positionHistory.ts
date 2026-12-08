@@ -1,7 +1,8 @@
 import type { Expense, ExpenseLine, Product } from '../types';
-import { comparisonIssue, conflictingProductIds, technicalName, unitName } from './modelIdentity';
+import { comparisonIssue, conflictingProductIds, nameForPrice, technicalName, unitName } from './modelIdentity';
 import { priceQuantity, priceTotal } from './prices';
 import { poultryPriceGroup } from './poultryPrices';
+import { freightLabel, priceBasis, vatLabel } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
 
 export interface DocumentPrice {
@@ -48,7 +49,8 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
   const groups = new Map<string, { name: string; unit: string; terms: string; family?: string; marking?: string; batches: Map<string, Batch> }>();
   for (const line of lines) {
     const doc = documents.get(line.expenseId);
-    const raw = technicalName(line.rawName);
+    const comparedName = nameForPrice(line);
+    const raw = technicalName(comparedName);
     if (!doc || doc.currency !== 'RUB' || !raw) continue;
     const rawUnit = unitName(line.docUnit);
     const serviceUnit = Object.hasOwn(serviceUnits, rawUnit) ? serviceUnits[rawUnit] : undefined;
@@ -64,17 +66,16 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     const linked = product && !conflicts.has(product.id) && (verified || (unit === product.unit && namedId === product.id && !sku));
     const poultry = !service ? poultryPriceGroup(raw, doc.vendor) : undefined;
     const identity = poultry ? ['poultry', poultry.name, poultry.condition, poultry.marking, sku || '', sku ? supplierKey(doc) ?? doc.id : ''] : linked ? ['product', product.id] : ['raw', raw, sku || '', sku ? supplierKey(doc) ?? doc.id : ''];
-    const vat = line.meta?.vat;
-    const freight = line.meta?.freight;
-    const id = JSON.stringify([service, identity, unit, vat, freight]);
-    const family = poultry?.marking ? JSON.stringify([poultry.name, poultry.condition, unit, vat, freight, sku || '', sku ? supplierKey(doc) ?? doc.id : '']) : undefined;
+    const basis = priceBasis(line.meta);
+    const id = JSON.stringify([service, identity, unit, basis]);
+    const family = poultry?.marking ? JSON.stringify([poultry.name, poultry.condition, unit, basis, sku || '', sku ? supplierKey(doc) ?? doc.id : '']) : undefined;
     const terms = [
       poultry?.condition, poultry?.marking, poultry?.review ? 'Требует уточнения' : '',
       service ? 'Услуга' : '', sku && (!linked || poultry) ? sku + ' · ' + doc.vendor : '',
-      vat === 'gross' ? 'с НДС' : vat === 'net' ? 'без НДС' : '',
-      freight === 'included' ? 'с доставкой' : freight === 'excluded' ? 'доставка отдельно' : '',
+      line.meta?.vat ? vatLabel(line.meta) : '',
+      line.meta?.freight ? freightLabel(line.meta) : '',
     ].filter(Boolean).join(' · ');
-    const group = groups.get(id) ?? { name: poultry?.name ?? (linked ? product.name : line.rawName.trim()), unit, terms, family, marking: poultry?.marking, batches: new Map<string, Batch>() };
+    const group = groups.get(id) ?? { name: poultry?.name ?? (linked ? product.name : comparedName.trim()), unit, terms, family, marking: poultry?.marking, batches: new Map<string, Batch>() };
     const batch = group.batches.get(doc.id) ?? { doc, cents: 0, millis: 0, complete: true, rawNames: new Set<string>() };
     const quantity = verified ? line.baseQuantity : line.docQuantity;
     if (priceQuantity(quantity) && priceTotal(line.lineTotal) && Math.round(line.lineTotal * 100) > 0) {

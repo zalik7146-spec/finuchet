@@ -1,6 +1,7 @@
 import type { PriceImpact } from '../lib/prices';
 import type { InvoicePriceImpact } from '../lib/invoicePrices';
 import { formatDate, formatRub } from '../lib/format';
+import { priceBasisLabel } from '../lib/priceTerms';
 import { Modal } from './ui';
 
 export function PriceComparison({ change, onClose, onOpenDocument }: {
@@ -11,7 +12,7 @@ export function PriceComparison({ change, onClose, onOpenDocument }: {
   const { product, current, previous, amount, percent } = change;
   const baseline = 'baselineRows' in change ? change.baselineRows : null;
   return (
-    <Modal title={product.name} subtitle="Сравнение строк документов" top onClose={onClose}>
+    <Modal title={product.name} subtitle="Сравнение строк документов" onClose={onClose}>
       <div className="grid gap-4 p-5 sm:grid-cols-2">
         {[previous, current].map((p, i) => (
           <section className="min-w-0" key={p.expenseId}>
@@ -27,8 +28,7 @@ export function PriceComparison({ change, onClose, onOpenDocument }: {
               {baseline ? 'Цена' : 'Цена в базовой единице'} · {p.unitPrice.toLocaleString('ru-RU', { maximumFractionDigits: 6 })} ₽/{product.unit}
             </p>
             <p>
-              {p.basis?.startsWith('gross/') ? 'С НДС' : p.basis?.startsWith('net/') ? 'Без НДС' : 'НДС не указан'} ·{' '}
-              {p.basis?.endsWith('/included') ? 'доставка включена' : p.basis?.endsWith('/excluded') ? 'доставка отдельно' : 'доставка не указана'}
+              {priceBasisLabel(p.basis)}
               {!baseline && ' · после скидок'}
             </p>
             {onOpenDocument && (baseline && i === 0 ? baseline : [p]).map((source) => (

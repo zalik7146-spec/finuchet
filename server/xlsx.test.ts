@@ -94,9 +94,14 @@ test('картинка в нестандартном формате (выгру�
   zip.file('xl/drawings/_rels/drawing1.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>');
   zip.file('xl/media/image1.png', Buffer.from('89504e47', 'hex'));
   // Лист ссылается на рисунок, как в настоящем счёте
-  const sheet = (await zip.file('xl/worksheets/sheet1.xml')!.async('string')).replace('</worksheet>', '<drawing r:id="rIdPic"/></worksheet>');
+  const sheet = (await zip.file('xl/worksheets/sheet1.xml')!.async('string')).replace('</worksheet>', '<drawing r:id="rIdPic"></drawing></worksheet>');
   zip.file('xl/worksheets/sheet1.xml', sheet);
   zip.file('xl/worksheets/_rels/sheet1.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdPic" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>');
   const buf = await zip.generateAsync({ type: 'nodebuffer' });
   expect(await xlsxToText(buf)).toContain('Мука\t10');
+});
+
+test('лимит объёма срабатывает на обычной книге до импорта строк', async () => {
+  const buf = await book((wb) => wb.addWorksheet('Счёт').addRow(['Мука', 10]));
+  await expect(xlsxToText(buf, { maxRows: 10, maxChars: 1000, maxUnpackedBytes: 1200 })).rejects.toThrow('xlsx_limit');
 });

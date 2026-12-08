@@ -53,6 +53,15 @@ test('мусор вместо массива — пустой список', () 
   expect(sanitizeLines('нет', ids)).toEqual([]);
 });
 
+test('распознанные условия сохраняются как подсказки, включая ставку 0', () => {
+  const [recognized, unknown] = sanitizeLines([
+    line({ vatBasis: 'gross', vatRate: 0, freightBasis: 'none', discountBasis: 'applied', finalTotal: true }),
+    line({ vatBasis: 'unknown', vatRate: '0', freightBasis: 'unknown', discountBasis: 'unknown' }),
+  ], ids);
+  expect(recognized.priceTerms).toEqual({ vat: 'gross', vatRate: 0, freight: 'none', discount: 'applied' });
+  expect(unknown.priceTerms).toBeUndefined();
+});
+
 test('linesMismatch: расхождение 1,50 ₽ — да, 0,40 ₽ — нет', () => {
   const ls = sanitizeLines([line({ lineTotal: 13750 }), line({ rawName: 'Доставка', lineTotal: 1200, notGoods: true })], ids);
   expect(linesMismatch(ls, 14951.5)).toBe(true);

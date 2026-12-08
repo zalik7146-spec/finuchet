@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
-import { downloadOriginal } from '../lib/originals';
+import { downloadOriginal, reattachOriginal } from '../lib/originals';
 import { comparisonIssue, conflictingProductIds } from '../lib/modelIdentity';
 import type { Expense, ExpenseLine, Product } from '../types';
 import { CONFIDENCE_LABEL, SOURCE_LABEL, displayFileName, formatDate, formatRub } from '../lib/format';
 import { Modal } from './ui';
 import { documentReconciliation, unreconciledPriceReason } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
+import { freightLabel, vatLabel } from '../lib/priceTerms';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -35,13 +36,29 @@ export function ExpenseView({
   const documentLines = lines.filter((line) => line.expenseId === e.id);
   const reconciliation = documentReconciliation(e.amount, documentLines.map((line) => line.lineTotal));
   return (
-    <Modal title={e.vendor || 'Расход'} subtitle={`Добавлен ${new Date(e.createdAt).toLocaleString('ru-RU')}`} onClose={onClose} width="max-w-lg" top>
+    <Modal title={e.vendor || 'Расход'} subtitle={`Добавлен ${new Date(e.createdAt).toLocaleString('ru-RU')}`} onClose={onClose} width="max-w-lg">
       {e.sourceHash && (
         <button className="link px-5 py-2" onClick={() => downloadOriginal(e.sourceHash!, e.sourceFileName).catch((err) => setError(String(err)))}>
           Скачать оригинал
         </button>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <div className="space-y-2 px-5 pb-3 text-sm">
+        <p role="alert">{error}</p>
+        {e.sourceHash && <label className="block">
+          Прикрепить исходный файл заново
+          <input type="file" className="block max-w-full" onChange={async (event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (!file) return;
+            try {
+              await reattachOriginal(e.sourceHash!, file);
+              setError('');
+            } catch (cause) {
+              setError(cause instanceof Error ? cause.message : 'Не удалось сохранить исходный файл.');
+            }
+          }} />
+        </label>}
+      </div>}
       <dl>
         <Row label="ИНН поставщика">{e.vendorInn || 'Требует сверки'}</Row>
         <Row label="Сумма">
@@ -73,12 +90,13 @@ export function ExpenseView({
                   </small>
                 )}
                 {l.rawName} · {l.docQuantity} {l.docUnit} · {formatRub(l.lineTotal)}
+                {l.meta?.priceName && <small className="block">Для истории: {l.meta.priceName}</small>}
                 <br />
                 {l.meta?.category || 'Без категории'} · {p?.name || 'Уточнить товар'} · {l.baseQuantity} {p?.unit}
                 {p && l.baseQuantity ? ' · ' + formatRub(l.lineTotal / l.baseQuantity) + '/' + p.unit : ''} ·{' '}
                 {reconciliation.status !== 'exact' ? unreconciledPriceReason : (comparisonIssue(l, p, conflicts) || 'Сопоставима')} ·{' '}
-                {l.meta?.vat === 'gross' ? 'С НДС' : l.meta?.vat === 'net' ? 'Без НДС' : 'НДС неизвестен'} ·{' '}
-                {l.meta?.freight === 'included' ? 'доставка включена' : l.meta?.freight === 'excluded' ? 'доставка отдельно' : 'доставка неизвестна'}
+                {vatLabel(l.meta)} · {freightLabel(l.meta)} ·{' '}
+                {l.meta?.finalTotal ? 'итог после скидок проверен' : 'проверьте итог после скидок'}
               </p>
             );
           })}

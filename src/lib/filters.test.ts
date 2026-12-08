@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Filter } from '../types';
-import { applyFilter, awaitingReceipt, previousPeriod, recentFirst, timeline, timelineByCategory, totalsByVendor } from './filters';
+import { applyFilter, awaitingReceipt, previousPeriod, recentFirst, reportFilter, sumAmounts, timeline, timelineByCategory, totalsByVendor } from './filters';
 import { exp } from './test-helpers';
 
 test('recentFirst сортирует по времени добавления, а не по дате документа', () => {
@@ -33,6 +33,30 @@ test('awaitingReceipt: документ с датой в будущем искл
 });
 
 const f = (preset: Filter['preset'], from = '', to = ''): Filter => ({ preset, from, to, categoryIds: [], search: '' });
+
+test('отчёт до 6 декабря: будущий документ остаётся в реестре, итог и график его исключают', () => {
+  const now = new Date('2026-12-05T21:40:00Z');
+  const docs = [
+    exp({ id: 'nov', date: '2026-11-06', amount: 17_669_065.28 }),
+    exp({ id: 'dec', date: '2026-12-06', amount: 9_319_017.41 }),
+    exp({ id: 'future', date: '2026-12-31', amount: 14_486 }),
+  ];
+  const selected = f('thisMonth');
+  const actual = reportFilter(selected, now);
+  const report = applyFilter(docs, actual, now);
+  expect(applyFilter(docs, selected, now).map(({ id }) => id)).toEqual(['future', 'dec']);
+  expect(sumAmounts(report)).toBe(9_319_017.41);
+  expect(timeline(report, actual, now).buckets.at(-1)?.key).toBe('2026-12-06');
+  expect(previousPeriod(selected, now)).toEqual({ from: '2026-11-01', to: '2026-11-06' });
+});
+
+test('произвольный текущий диапазон сравнивается по прошедшим дням, будущий пока не имеет базы', () => {
+  const now = new Date('2026-12-06T09:00:00Z');
+  const custom = f('custom', '2026-12-04', '2026-12-10');
+  expect(reportFilter(custom, now).to).toBe('2026-12-06');
+  expect(previousPeriod(custom, now)).toEqual({ from: '2026-12-01', to: '2026-12-03' });
+  expect(previousPeriod(f('custom', '2026-12-07', '2026-12-08'), now)).toBeNull();
+});
 
 test('previousPeriod: текущий месяц 17 ноября → 1–17 октября (столько же дней)', () => {
   expect(previousPeriod(f('thisMonth'), new Date(2026, 10, 17))).toEqual({ from: '2026-10-01', to: '2026-10-17' });

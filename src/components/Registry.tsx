@@ -18,7 +18,7 @@ export function Registry({
   loading?: boolean;
   onChangeCategory: (e: Expense, categoryId: string) => void;
   onOpen: (e: Expense) => void;
-  onDelete: (e: Expense) => void;
+  onDelete?: (e: Expense) => void;
   onShowAll?: () => void;
 }) {
   const rows = limit ? expenses.slice(0, limit) : expenses;
@@ -94,9 +94,7 @@ export function Registry({
                     <button className="link mr-3" onClick={() => onOpen(e)}>
                       Детали
                     </button>
-                    <button className="link link-danger" onClick={() => onDelete(e)}>
-                      Удалить
-                    </button>
+                    {onDelete && <button className="link" onClick={() => onDelete(e)}>В архив</button>}
                   </td>
                 </tr>
               ))}

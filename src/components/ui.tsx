@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 
 export function Modal({
   title,
@@ -7,7 +7,6 @@ export function Modal({
   children,
   footer,
   width = 'max-w-3xl',
-  top = false,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -15,27 +14,52 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
-  /** Окно поверх другого окна (например, карточка расхода поверх черновика). */
-  top?: boolean;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      // Escape закрывает только самое верхнее окно
-      const dialogs = document.querySelectorAll('[role="dialog"]');
-      if (dialogs[dialogs.length - 1]?.contains(ref.current)) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const ref = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    const target = dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]');
+    if (target) target.focus();
+    else heading.current?.focus({ preventScroll: true });
+    return () => dialog.close();
+  }, []);
 
   return (
-    <div ref={ref} className={`fixed inset-0 ${top ? 'z-[45]' : 'z-40'} flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-6`} role="dialog" aria-modal="true" aria-label={title}>
+    <dialog
+      ref={ref}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none items-end justify-center overflow-hidden bg-transparent open:flex backdrop:bg-slate-900/40 sm:items-center sm:p-6"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab' || (event.target as HTMLElement).closest('dialog') !== event.currentTarget) return;
+        const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          'button, a[href], input, select, textarea, summary, [tabindex], [contenteditable="true"]',
+        )).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+        const first = stops[0];
+        const last = stops.at(-1);
+        const active = document.activeElement;
+        if (first && last && event.shiftKey && (active === first || active === heading.current)) {
+          event.preventDefault();
+          last.focus();
+        } else if (first && !event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }}
+    >
       <div className={`flex max-h-[92vh] w-full ${width} flex-col rounded-t-xl border border-line bg-white sm:rounded-xl`}>
         <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
           <div className="min-w-0">
-            <h2 className="text-base font-bold">{title}</h2>
+            <h2 ref={heading} id={titleId} tabIndex={-1} className="text-base font-bold">{title}</h2>
             {subtitle && <p className="mt-0.5 text-[13px] text-slate-500">{subtitle}</p>}
           </div>
           <button className="link shrink-0 text-slate-500" onClick={onClose}>
@@ -45,7 +69,7 @@ export function Modal({
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
         {footer && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -69,10 +93,10 @@ export function Confirm({
       width="max-w-md"
       footer={
         <>
-          <button className="btn" onClick={onCancel}>
+          <button className="btn" onClick={onCancel} data-dialog-initial-focus>
             Отмена
           </button>
-          <button className="btn btn-danger" onClick={onConfirm} autoFocus>
+          <button className="btn btn-danger" onClick={onConfirm}>
             {confirmLabel}
           </button>
         </>

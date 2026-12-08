@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine } from '../types';
 import { invoicePriceHistory, invoicePriceReport, priceImpactTimeline } from './invoicePrices';
+import { priceCoverage } from './priceCoverage';
 import { summarizePriceImpacts } from './prices';
 import { exp } from './test-helpers';
 
@@ -34,7 +35,7 @@ test('старые строки без метаданных и справочн�
 });
 
 test('допущенная строка без базы и сравнение с нулевым влиянием различаются', () => {
-  const terms = { vat: 'gross', freight: 'included', finalTotal: true } as const;
+  const terms = { vat: 'gross', vatRate: 20, freight: 'included', finalTotal: true } as const;
   const rows = [row('old', 1, 25, { meta: terms }), row('next', 2, 50, { meta: terms }),
     row('next', 1, 20, { id: 'first', rawName: 'Сахар', meta: terms })];
   const result = invoicePriceReport(rows, [old, latest], current);
@@ -42,6 +43,37 @@ test('допущенная строка без базы и сравнение с
   expect(result.impacts).toHaveLength(1);
   expect(result.impacts[0]).toMatchObject({ amount: 0, termsUnconfirmed: false, baselineRows: [expect.objectContaining({ expenseId: 'old' })] });
   expect(summarizePriceImpacts(result.impacts)).toEqual({ rise: 0, fall: 0, net: 0, unchanged: 1 });
+});
+
+test('причина проверки относится к тому документу, где условия не подтверждены', () => {
+  const basis = { vat: 'none', freight: 'none' } as const;
+  const rows = [
+    row('old', 1, 25, { meta: basis }),
+    row('next', 2, 50, { meta: { ...basis, finalTotal: true } }),
+  ];
+  const report = invoicePriceReport(rows, [old, latest], current);
+  expect(report.impacts[0]).toMatchObject({
+    termsUnconfirmed: true,
+    termsToReview: [{ point: { expenseId: 'old' }, issues: ['итог после скидок'] }],
+  });
+  expect(invoicePriceReport([rows[0], row('next', 2, 50, { meta: { vat: 'gross', vatRate: 0, freight: 'none' } })], [old, latest], current).impacts).toHaveLength(0);
+});
+
+test('охват показывает несверенный счёт, услугу и допущенную строку без базы', () => {
+  const docs = [exp({ id: 'mismatch', amount: 90 }), exp({ id: 'mixed', amount: 100 })];
+  const lines = [
+    row('mismatch', 1, 10),
+    row('mixed', 1, 80),
+    row('mixed', 1, 20, { id: 'service', meta: { service: true } }),
+  ];
+  const result = invoicePriceReport(lines.slice(1), docs, new Set(docs.map(({ id }) => id)));
+  expect(priceCoverage(docs, lines, [], result, []).map(({ estimateIssue, estimateCompared, confirmedIssue }) =>
+    [estimateIssue, estimateCompared, confirmedIssue],
+  )).toEqual([
+    ['Сверьте сумму строк с итогом документа', false, 'Сверьте сумму строк с итогом документа'],
+    [null, false, 'Уточнить товар'],
+    ['Услуга', false, 'Услуга'],
+  ]);
 });
 
 test('связь со справочником не смешивает разные размеры, поставщиков и условия', () => {
@@ -65,4 +97,15 @@ test('неизвестная фасовка, услуги, бесплатные 
     row('old', 1, Infinity, { id: 'broken' }),
   ];
   expect(invoicePriceReport(rows, [old], new Set([old.id])).eligibleIds.size).toBe(0);
+});
+
+test('подтверждённое исправление OCR соединяет историю муки и сохраняет исходную строку', () => {
+  const correct = 'Мука пшеничная хлебопекарная «KOLOS» высший сорт';
+  const scanned = 'Мука пшенич«Kная хлебопекарная OLOS» высший сорт';
+  const base = row('old', 10, 260, { rawName: correct });
+  const updated = row('next', 10, 265, { rawName: scanned, productId: 'flour', meta: { confirmed: true, priceName: correct } });
+  const report = invoicePriceReport([base, updated], [old, latest], current);
+  expect(report.impacts[0]).toMatchObject({ amount: 5, current: { rawName: scanned } });
+  const incompatible = { ...updated, rawName: 'Мука пшеничная первый сорт' };
+  expect(invoicePriceReport([base, incompatible], [old, latest], current).impacts).toHaveLength(0);
 });

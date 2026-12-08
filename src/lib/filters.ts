@@ -1,6 +1,7 @@
 import type { Category, Expense, Filter, PeriodPreset } from '../types';
-import { formatDate, toIso } from './format';
+import { documentDay, formatDate, toIso } from './format';
 import { supplierDisplayName, supplierKeyResolver, supplierName } from './suppliers';
+import { addAmounts, toCents } from './money';
 
 export const PRESET_LABEL: Record<PeriodPreset, string> = {
   thisMonth: 'Текущий месяц',
@@ -13,8 +14,8 @@ export const PRESET_LABEL: Record<PeriodPreset, string> = {
 
 /** Границы периода включительно; пустая строка — без ограничения. */
 export function periodRange(f: Pick<Filter, 'preset' | 'from' | 'to'>, now = new Date()): { from: string; to: string } {
-  const y = now.getFullYear();
-  const m = now.getMonth();
+  const [y, month] = documentDay(now).split('-').map(Number);
+  const m = month - 1;
   switch (f.preset) {
     case 'thisMonth':
       return { from: toIso(new Date(y, m, 1)), to: toIso(new Date(y, m + 1, 0)) };
@@ -35,13 +36,21 @@ export function periodRange(f: Pick<Filter, 'preset' | 'from' | 'to'>, now = new
 
 export function periodLabel(f: Filter): string {
   const { from, to } = periodRange(f);
+  if (from && to && from > to) return 'Период ещё не наступил';
   if (!from && !to) return 'Всё время';
   if (from && to) return `${formatDate(from)} — ${formatDate(to)}`;
   return from ? `с ${formatDate(from)}` : `по ${formatDate(to)}`;
 }
 
-export function applyFilter(expenses: Expense[], f: Filter): Expense[] {
-  const { from, to } = periodRange(f);
+/** Фактический отчёт заканчивается текущим днём по Москве, включая этот день. */
+export function reportFilter(f: Filter, now = new Date()): Filter {
+  const { from, to } = periodRange(f, now);
+  const today = documentDay(now);
+  return { ...f, preset: 'custom', from, to: !to || to > today ? today : to };
+}
+
+export function applyFilter(expenses: Expense[], f: Filter, now = new Date()): Expense[] {
+  const { from, to } = periodRange(f, now);
   const q = f.search.trim().toLowerCase();
   const vendorQuery = supplierName(q);
   const cats = new Set(f.categoryIds);
@@ -58,7 +67,7 @@ export function applyFilter(expenses: Expense[], f: Filter): Expense[] {
 }
 
 /** Покупки, которые ещё не получены; сверху — те, что ждём дольше всего (от даты документа). */
-export function awaitingReceipt(expenses: Expense[], today = toIso(new Date())): Array<{ expense: Expense; waitingDays: number }> {
+export function awaitingReceipt(expenses: Expense[], today = documentDay()): Array<{ expense: Expense; waitingDays: number }> {
   const t = parse(today).getTime();
   return expenses
     .filter((e) => e.isPurchase && e.receivedAt === null && e.date <= today)
@@ -85,7 +94,7 @@ export function totalsByCategory(expenses: Expense[], categories: Category[]): C
   const acc = new Map<string, CategoryTotal>();
   let sum = 0;
   for (const e of expenses) {
-    sum += e.amount;
+    sum = addAmounts(sum, e.amount);
     const cat = byId.get(e.categoryId);
     const row = acc.get(e.categoryId) ?? {
       id: e.categoryId,
@@ -95,7 +104,7 @@ export function totalsByCategory(expenses: Expense[], categories: Category[]): C
       count: 0,
       share: 0,
     };
-    row.total += e.amount;
+    row.total = addAmounts(row.total, e.amount);
     row.count += 1;
     acc.set(e.categoryId, row);
   }
@@ -122,7 +131,7 @@ export function timeline(expenses: Expense[], f: Filter, now = new Date()): { gr
   const last = dates[dates.length - 1];
   const from = range.from || dates[0];
   // Будущие дни текущего периода пустые — график заканчивается сегодня (или последним документом, если он позже)
-  const today = toIso(now);
+  const today = documentDay(now);
   const to = !range.to ? last : range.to > today ? (last > today ? last : today) : range.to;
   const start = parse(from);
   const end = parse(to);
@@ -144,7 +153,7 @@ export function timeline(expenses: Expense[], f: Filter, now = new Date()): { gr
     const key = granularity === 'day' ? e.date : e.date.slice(0, 7);
     const b = map.get(key);
     if (b) {
-      b.total = round2(b.total + e.amount);
+      b.total = addAmounts(b.total, e.amount);
       b.count += 1;
     }
   }
@@ -152,7 +161,7 @@ export function timeline(expenses: Expense[], f: Filter, now = new Date()): { gr
 }
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
-export const sumAmounts = (expenses: Expense[]) => round2(expenses.reduce((s, e) => s + e.amount, 0));
+export const sumAmounts = (expenses: Expense[]) => Number(expenses.reduce((cents, e) => cents + BigInt(toCents(e.amount)), 0n)) / 100;
 
 const MONTHS_SHIFT: Partial<Record<PeriodPreset, number>> = { thisMonth: 1, lastMonth: 1, quarter: 3, year: 12 };
 
@@ -160,14 +169,15 @@ const MONTHS_SHIFT: Partial<Record<PeriodPreset, number>> = { thisMonth: 1, last
 export function previousPeriod(f: Filter, now = new Date()): { from: string; to: string } | null {
   const { from, to } = periodRange(f, now);
   if (!from || !to) return null;
+  const today = documentDay(now);
+  if (today < from || from > to) return null;
   const shift = MONTHS_SHIFT[f.preset];
   if (shift) {
     const [y, m] = from.split('-').map(Number);
     const prevFrom = new Date(y, m - 1 - shift, 1);
     const prevEnd = new Date(y, m - 1, 0);
     // Период ещё идёт (текущий месяц, квартал, год) — сравниваем с тем же числом дней от начала прошлого
-    const today = toIso(now);
-    if (today >= from && today <= to) {
+    if (today < to) {
       const elapsed = Math.round((parse(today).getTime() - parse(from).getTime()) / DAY);
       const cut = new Date(prevFrom.getFullYear(), prevFrom.getMonth(), prevFrom.getDate() + elapsed);
       return { from: toIso(prevFrom), to: toIso(cut < prevEnd ? cut : prevEnd) };
@@ -175,7 +185,8 @@ export function previousPeriod(f: Filter, now = new Date()): { from: string; to:
     return { from: toIso(prevFrom), to: toIso(prevEnd) };
   }
   const start = parse(from);
-  const days = Math.round((parse(to).getTime() - start.getTime()) / DAY) + 1;
+  const actualTo = today < to ? today : to;
+  const days = Math.round((parse(actualTo).getTime() - start.getTime()) / DAY) + 1;
   const prevTo = new Date(start.getFullYear(), start.getMonth(), start.getDate() - 1);
   const prevFrom = new Date(prevTo.getFullYear(), prevTo.getMonth(), prevTo.getDate() - (days - 1));
   return { from: toIso(prevFrom), to: toIso(prevTo) };
@@ -183,7 +194,7 @@ export function previousPeriod(f: Filter, now = new Date()): { from: string; to:
 
 /** Сумма расходов в границах дат включительно. */
 export function sumInRange(expenses: Expense[], range: { from: string; to: string }): number {
-  return round2(expenses.reduce((s, e) => (e.date >= range.from && e.date <= range.to ? s + e.amount : s), 0));
+  return sumAmounts(expenses.filter((e) => e.date >= range.from && e.date <= range.to));
 }
 
 /** Топ поставщиков по ИНН или названию без организационно-правовой формы. */
@@ -197,7 +208,7 @@ export function totalsByVendor(
   for (const e of expenses) {
     const k = supplierKey(e) ?? 'unconfirmed:' + supplierName(e.vendor);
     const row = acc.get(k) ?? { vendor: supplierDisplayName(e.vendor), total: 0, count: 0, key: k, documents: [] };
-    row.total = round2(row.total + e.amount);
+    row.total = addAmounts(row.total, e.amount);
     row.count += 1;
     row.documents.push(e);
     acc.set(k, row);
@@ -213,7 +224,7 @@ export function timelineByCategory(expenses: Expense[], f: Filter): { granularit
   const map = new Map<string, CategoryBucket>(buckets.map((b) => [b.key, { key: b.key, total: b.total }]));
   for (const e of expenses) {
     const b = map.get(granularity === 'day' ? e.date : e.date.slice(0, 7));
-    if (b) b[e.categoryId] = round2(((b[e.categoryId] as number | undefined) ?? 0) + e.amount);
+    if (b) b[e.categoryId] = addAmounts((b[e.categoryId] as number | undefined) ?? 0, e.amount);
   }
   return { granularity, buckets: [...map.values()] };
 }

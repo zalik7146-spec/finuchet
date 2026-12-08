@@ -1,10 +1,11 @@
 import { Fragment, useId, type ReactNode } from 'react';
-import { BASE_UNITS, type BaseUnit, type DraftLine, type Product } from '../types';
+import { BASE_UNITS, type BaseUnit, type DraftLine, type PriceTerms, type Product } from '../types';
 import { emptyLine } from '../lib/extract';
 import { lineUnitPrice, lineWarning, packingWarning, validateLine } from '../lib/draftLines';
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount } from '../lib/format';
+import { FREIGHT_LABEL, freightLabel, priceTermsIssues, VAT_LABEL, vatLabel } from '../lib/priceTerms';
 
 const key = (s: string) => s.trim().toLowerCase();
 
@@ -19,6 +20,7 @@ const plural = (n: number, one: string, few: string, many: string) => {
 /** Таблица позиций документа на экране проверки: привязка к справочнику, количество, сумма, цена за единицу. */
 export function LinesEditor({
   lines,
+  focusLineId,
   products,
   amount,
   suggest,
@@ -28,6 +30,7 @@ export function LinesEditor({
   countPriceRises,
 }: {
   lines: DraftLine[];
+  focusLineId?: string;
   products: Product[];
   /** Итог документа — для проверки, что позиции сходятся. */
   amount: number;
@@ -43,7 +46,14 @@ export function LinesEditor({
   const byId = new Map(products.map((p) => [p.id, p]));
   const byName = new Map(products.map((p) => [key(p.name), p]));
 
-  const patch = (k: string, p: Partial<DraftLine>) => onChange(lines.map((l) => (l.key === k ? { ...l, ...p } : l)));
+  const patch = (k: string, p: Partial<DraftLine>) => onChange(lines.map((l) => {
+    if (l.key !== k) return l;
+    const updated = { ...l, ...p };
+    if (updated.productId !== l.productId || updated.rawName !== l.rawName) {
+      updated.meta = { ...updated.meta, priceName: undefined };
+    }
+    return updated;
+  }));
   const remove = (k: string) => onChange(lines.filter((l) => l.key !== k));
 
   /** Ввод в поле «Товар»: точное совпадение — товар из справочника, иначе новый товар с этим названием. */
@@ -144,6 +154,8 @@ export function LinesEditor({
               const candidate = !l.productId && !l.notGoods ? suggest(l) : undefined;
               const product = l.productId ? (byId.get(l.productId) ?? null) : null;
               const unit: BaseUnit | null = product?.unit ?? l.newProduct?.unit ?? null;
+              const missingTerms = priceTermsIssues(l.meta);
+              const focusTerms = !!focusLineId && l.savedId === focusLineId;
               const price = l.notGoods ? null : lineUnitPrice(l);
               const error = showErrors ? validateLine(l) : null;
               const warning = lineWarning(l);
@@ -210,7 +222,10 @@ export function LinesEditor({
                         id={`${l.key}-lineTotal`}
                         aria-label="Сумма позиции по документу"
                         value={l.lineTotal}
-                        onChange={(e) => patch(l.key, { lineTotal: e.target.value })}
+                        onChange={(e) => patch(l.key, {
+                          lineTotal: e.target.value,
+                          meta: parseAmount(e.target.value) === parseAmount(l.lineTotal) ? l.meta : { ...l.meta, finalTotal: undefined },
+                        })}
                       />
                     </td>
                     <td className="num px-3 pt-2 text-right text-[13px] whitespace-nowrap">
@@ -280,11 +295,23 @@ export function LinesEditor({
                   {!l.notGoods && (
                     <tr>
                       <td colSpan={6} className="px-3 pb-2 text-xs">
-                        <details>
-                          <summary className="cursor-pointer font-medium">
-                            Данные для сравнения цен ·{' '}
-                            {l.meta?.category || 'Без товарной категории'}
+                        <details open={focusTerms || undefined}>
+                          <summary className="cursor-pointer font-medium" data-dialog-initial-focus={focusTerms ? '' : undefined}>
+                            Условия цены ·{' '}
+                            {missingTerms.length
+                              ? <span className="text-warn">уточнить {missingTerms.join(', ')}</span>
+                              : 'подтверждены'}
                           </summary>
+                          {l.meta?.recognized?.priceTerms && (
+                            <p className="mt-2 text-slate-600">
+                              Из распознавания, проверьте по источнику. {[
+                                l.meta.recognized.priceTerms.vat && vatLabel(l.meta.recognized.priceTerms),
+                                l.meta.recognized.priceTerms.freight && freightLabel(l.meta.recognized.priceTerms),
+                                l.meta.recognized.priceTerms.discount === 'applied' && 'указана скидка',
+                                l.meta.recognized.priceTerms.discount === 'none' && 'указано отсутствие скидки',
+                              ].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
                           <div className="my-2 flex flex-wrap gap-3">
                             <label>
                               Количество в накладной
@@ -302,6 +329,15 @@ export function LinesEditor({
                                   onChange={(e) => patch(l.key, { meta: { ...l.meta, confirmed: e.target.checked } })}
                                 />{' '}
                                 Модель проверена
+                              </label>
+                            )}
+                            {product && l.meta?.confirmed && (
+                              <label>
+                                Название для истории цен
+                                <input className="field" placeholder="Из проверенного оригинала" maxLength={300}
+                                  value={l.meta.priceName ?? ''}
+                                  onChange={(e) => patch(l.key, { meta: { ...l.meta, priceName: e.target.value || undefined } })}
+                                />
                               </label>
                             )}
                             {(['sku', 'category'] as const).map((k) => (
@@ -326,27 +362,36 @@ export function LinesEditor({
                               />
                             </label>
                             <label>
-                              НДС
+                              НДС в сумме строки
                               <select
                                 className="field"
                                 value={l.meta?.vat ?? ''}
-                                onChange={(e) => patch(l.key, { meta: { ...l.meta, vat: e.target.value as 'gross' | 'net' } })}
+                                onChange={(e) => patch(l.key, { meta: {
+                                  ...l.meta,
+                                  vat: (e.target.value || undefined) as PriceTerms['vat'],
+                                  vatRate: e.target.value === 'gross' ? l.meta?.vatRate : undefined,
+                                } })}
                               >
                                 <option value="">Уточнить</option>
-                                <option value="gross">С НДС</option>
-                                <option value="net">Без НДС</option>
+                                {Object.entries(VAT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
                               </select>
                             </label>
+                            {l.meta?.vat === 'gross' && <label>
+                              Ставка НДС, %
+                              <input className="field max-w-32" type="number" min={0} max={100} step="any"
+                                value={l.meta.vatRate ?? ''} placeholder="Уточнить"
+                                onChange={(e) => patch(l.key, { meta: { ...l.meta, vatRate: e.target.value === '' ? undefined : e.target.valueAsNumber } })}
+                              />
+                            </label>}
                             <label>
                               Доставка
                               <select
                                 className="field"
                                 value={l.meta?.freight ?? ''}
-                                onChange={(e) => patch(l.key, { meta: { ...l.meta, freight: e.target.value as 'included' | 'excluded' } })}
+                                onChange={(e) => patch(l.key, { meta: { ...l.meta, freight: (e.target.value || undefined) as PriceTerms['freight'] } })}
                               >
                                 <option value="">Уточнить</option>
-                                <option value="included">Включена</option>
-                                <option value="excluded">Отдельно</option>
+                                {Object.entries(FREIGHT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
                               </select>
                             </label>
                             <label>
@@ -355,7 +400,7 @@ export function LinesEditor({
                                 checked={!!l.meta?.finalTotal}
                                 onChange={(e) => patch(l.key, { meta: { ...l.meta, finalTotal: e.target.checked } })}
                               />{' '}
-                              Сумма строки после скидок проверена
+                              Итог строки проверен с учётом скидок
                             </label>
                           </div>
                         </details>

@@ -13,7 +13,7 @@ export function parseQuantity(s: string): number | null {
 
 export const quantityToInput = (n: number | null) => (n === null ? '' : String(n).replace('.', ','));
 
-/** Цена за единицу товара с НДС; null, если количество не задано. */
+/** Цена за единицу по сумме строки; null, если количество не задано. */
 export function lineUnitPrice(l: DraftLine): number | null {
   const qty = parseQuantity(l.baseQuantity);
   const total = parseAmount(l.lineTotal);

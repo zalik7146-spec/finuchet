@@ -1,8 +1,9 @@
-import { comparisonIssue, conflictingProductIds } from './modelIdentity';
 import type { PositionHistory } from './positionHistory';
-import type { invoicePriceReport } from './invoicePrices';
+import { invoicePriceReport } from './invoicePrices';
+import { coverageStatus, priceCoverage } from './priceCoverage';
+import { freightLabel, vatLabel } from './priceTerms';
 import { summarizePriceImpacts, type PriceImpact } from './prices';
-import { reconcileDocuments, reconciliationLabel, unreconciledPriceReason } from './reconciliation';
+import { reconcileDocuments, reconciliationLabel } from './reconciliation';
 import { allocateDocuments } from './allocation';
 import type { Worksheet } from 'exceljs';
 import type { Category, Expense, ExpenseLine, Filter, Product } from '../types';
@@ -85,7 +86,7 @@ export async function downloadExcel(
   lines: ExpenseLine[] = [],
   products: Product[] = [],
   impacts: PriceImpact[] = [],
-  invoicePrices: Pick<ReturnType<typeof invoicePriceReport>, 'impacts' | 'currentEligibleCount'> = { impacts: [], currentEligibleCount: 0 },
+  estimate?: ReturnType<typeof invoicePriceReport>,
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
@@ -96,6 +97,13 @@ export async function downloadExcel(
   const firstRow = 2;
   const lastRow = n + 1;
   const total = sumAmounts(expenses);
+  const reconciliations = reconcileDocuments(expenses, lines);
+  const invoicePrices = estimate ?? invoicePriceReport(
+    lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact'),
+    expenses,
+    new Set(expenses.map(({ id }) => id)),
+  );
+  const covered = priceCoverage(expenses, lines, products, invoicePrices, impacts, reconciliations);
 
   // Листы создаются в порядке вкладок: сводка, реестр, динамика
   const summary = wb.addWorksheet('Сводка по направлениям');
@@ -236,13 +244,16 @@ export async function downloadExcel(
   styleHeader(effect);
   autoWidth(effect, [15]);
   const invoiceEffect = wb.addWorksheet('Оценка цен по накладным');
-  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽', 'Условия цены']);
-  for (const { product, current, previous, baselineRows, percent, amount, termsUnconfirmed } of invoicePrices.impacts) {
+  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽', 'Условия цены', 'Проверить в текущей строке', 'Проверить в базе']);
+  for (const { product, current, previous, baselineRows, percent, amount, termsUnconfirmed, termsToReview } of invoicePrices.impacts) {
     invoiceEffect.addRow([
       current.rawName, current.vendor, current.date, current.documentNumber, product.unit,
       current.quantity, current.totalCents / 100, current.unitPrice, previous.date,
       [...new Set(baselineRows.map((row) => row.documentNumber || row.expenseId))].join(', '), previous.unitPrice, percent, amount,
       termsUnconfirmed ? 'Уточнить НДС, доставку или скидку' : 'Условия указаны',
+      termsToReview.find(({ point }) => point.lineId === current.lineId)?.issues.join(', '),
+      termsToReview.filter(({ point }) => point.lineId !== current.lineId)
+        .map(({ point, issues }) => `${point.documentNumber || point.date}: ${issues.join(', ')}`).join(' / '),
     ]);
   }
   styleHeader(invoiceEffect);
@@ -260,43 +271,34 @@ export async function downloadExcel(
     'Сумма после скидок',
     'База НДС',
     'Доставка',
+    'Оценка по накладным',
   ]);
-  const scoped = new Map(expenses.map((e) => [e.id, e]));
-  const compared = new Set(impacts.map((x) => x.current.lineId));
-  const reconciliations = reconcileDocuments(expenses, lines);
-  const catalog = new Map(products.map((p) => [p.id, p]));
-  const conflicts = conflictingProductIds(lines, products);
-  let confirmedEligibleCount = 0;
-  for (const l of lines) {
-    const doc = scoped.get(l.expenseId);
-    if (!doc) continue;
-    const p = catalog.get(l.productId ?? '');
-    const issue = reconciliations.get(doc.id)?.status !== 'exact' ? unreconciledPriceReason : comparisonIssue(l, p, conflicts);
-    if (!issue) confirmedEligibleCount++;
+  for (const { document: doc, line: l, product, confirmedIssue, estimateIssue, confirmedCompared, estimateCompared } of covered) {
     coverage.addRow([
       doc.documentNumber,
       l.rawName,
       doc.vendor,
-      p?.name,
-      issue || (compared.has(l.id) ? 'Сопоставлено' : 'Нет более ранней сопоставимой цены'),
+      product?.name,
+      coverageStatus(confirmedIssue, confirmedCompared),
       l.lineTotal,
       l.docUnit,
       l.docQuantity,
       l.meta?.finalTotal ? 'да' : 'уточнить',
-      l.meta?.vat,
-      l.meta?.freight,
+      vatLabel(l.meta),
+      freightLabel(l.meta),
+      coverageStatus(estimateIssue, estimateCompared),
     ]);
   }
   styleHeader(coverage);
   autoWidth(coverage, [6]);
   const priceSummary = wb.addWorksheet('Итоги анализа цен');
-  priceSummary.addRow(['Метод', 'Допущено строк', 'Строк с базой', 'Нулевой эффект', 'Подорожание', 'Удешевление', 'Итого']);
+  priceSummary.addRow(['Метод', 'Допущено строк', 'Строк с базой', 'Нулевой эффект', 'Подорожание', 'Удешевление', 'Итого', 'Всего строк']);
   for (const [label, rows, eligibleCount] of [
     ['Оценка по накладным', invoicePrices.impacts, invoicePrices.currentEligibleCount],
-    ['Подтверждённое сравнение', impacts, confirmedEligibleCount],
+    ['Подтверждённое сравнение', impacts, covered.filter((row) => !row.confirmedIssue).length],
   ] as const) {
     const { rise, fall, net, unchanged } = summarizePriceImpacts(rows);
-    priceSummary.addRow([label, eligibleCount, rows.length, unchanged, rows.length ? rise : null, rows.length ? fall : null, rows.length ? net : null]);
+    priceSummary.addRow([label, eligibleCount, rows.length, unchanged, rows.length ? rise : null, rows.length ? fall : null, rows.length ? net : null, covered.length]);
   }
   for (const column of [5, 6, 7]) priceSummary.getColumn(column).numFmt = RUB;
   styleHeader(priceSummary);

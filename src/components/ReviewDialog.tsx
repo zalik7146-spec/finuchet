@@ -53,6 +53,7 @@ export function ReviewDialog({
   mode,
   initial,
   sourceFile,
+  focusLineId,
   categories,
   products,
   renderLineHint,
@@ -66,6 +67,7 @@ export function ReviewDialog({
   mode: 'new' | 'edit';
   initial: Draft[];
   sourceFile?: File;
+  focusLineId?: string;
   categories: Category[];
   products: Product[];
   /** Подсказка под позицией (сравнение цен). */
@@ -321,6 +323,7 @@ export function ReviewDialog({
                 </div>
 
                 <LinesEditor
+                  focusLineId={focusLineId}
                   suggest={(line) => matchingModel(line, d.vendor, d.vendorInn, products, savedLines, expenses)?.name || line.candidate}
                   lines={d.lines}
                   products={products}

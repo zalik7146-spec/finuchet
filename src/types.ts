@@ -13,17 +13,36 @@ export interface Product {
   createdAt: number;
 }
 
-/** Строка документа. productId === null — «не товар» (услуга, доставка). */
-export interface LineMeta {
-  recognized?: { rawName: string; docQuantity: number | null; docUnit: string; baseQuantity: number | null; lineTotal: number };
+export interface PriceTerms {
+  /** База суммы строки. «none» — в документе явно указано «без НДС». */
+  vat?: 'gross' | 'net' | 'none';
+  vatRate?: number;
+  freight?: 'included' | 'excluded' | 'none';
+  finalTotal?: boolean;
+}
+
+/** Условия из OCR требуют отдельной проверки человеком. */
+export interface RecognizedPriceTerms extends Omit<PriceTerms, 'finalTotal'> {
+  discount?: 'applied' | 'none';
+}
+
+/** Строка документа. Услуги помечаются явно, у товара может не быть привязки. */
+export interface LineMeta extends PriceTerms {
+  recognized?: {
+    rawName: string;
+    docQuantity: number | null;
+    docUnit: string;
+    baseQuantity: number | null;
+    lineTotal: number;
+    priceTerms?: RecognizedPriceTerms;
+  };
   confirmed?: boolean;
   service?: boolean;
   sku?: string;
   category?: string;
   factor?: number;
-  vat?: 'gross' | 'net';
-  freight?: 'included' | 'excluded';
-  finalTotal?: boolean;
+  /** Явно проверенное название для истории цены. Исходная строка остаётся в rawName. */
+  priceName?: string;
 }
 export interface ExpenseLine {
   meta?: LineMeta;
@@ -76,6 +95,27 @@ export interface Expense extends ExpenseInput {
   id: string;
   createdAt: number;
   updatedAt: number;
+  version?: string;
+  archivedAt?: number;
+}
+
+export type LedgerRole = 'owner' | 'member';
+export type NewInvoiceProduct = Pick<Product, 'id' | 'name' | 'unit'>;
+export interface InvoiceEdit {
+  expectedLines?: ExpenseLine[];
+  expectedVersion?: string;
+  newProducts?: NewInvoiceProduct[];
+}
+
+export interface LedgerAuditEntry {
+  id: number;
+  at: string;
+  actor_email: string | null;
+  entity: string;
+  row_key: string;
+  operation: string;
+  before_data: Record<string, unknown> | null;
+  after_data: Record<string, unknown> | null;
 }
 
 /** Редактируемая строка документа на экране проверки. Числа — строками, как их вводит пользователь. */
@@ -98,6 +138,7 @@ export interface DraftLine {
 /** Редактируемый черновик на экране проверки. */
 export interface Draft {
   key: string;
+  expectedVersion?: string;
   id?: string; // задан при редактировании существующей записи
   date: string;
   amount: string;
@@ -200,12 +241,15 @@ export interface DataStore {
   saveTrip(input: TripInput, existing?: Pick<Trip, 'id' | 'revision'>): Promise<void>;
   deleteTrip(trip: Pick<Trip, 'id' | 'revision'>): Promise<void>;
   /** Создаёт базовые направления при первом входе. */
-  init(): Promise<void>;
+  init(): Promise<LedgerRole>;
   subscribeCategories(cb: (items: Category[]) => void, onError: (e: unknown) => void): () => void;
   subscribeExpenses(cb: (items: Expense[]) => void, onError: (e: unknown) => void): () => void;
-  addExpenses(items: ExpenseInput[]): Promise<void>;
-  updateExpense(id: string, patch: Partial<ExpenseInput>, expected?: ExpenseLine[]): Promise<void>;
-  deleteExpense(id: string): Promise<void>;
+  addExpenses(items: ExpenseInput[], newProducts?: NewInvoiceProduct[]): Promise<void>;
+  updateExpense(id: string, patch: Partial<ExpenseInput>, edit?: InvoiceEdit): Promise<void>;
+  setExpenseArchived(id: string, archived: boolean): Promise<void>;
+  listArchivedExpenses(page?: number): Promise<Expense[]>;
+  listLedgerAudit(): Promise<LedgerAuditEntry[]>;
+  hasOriginalReference(hash: string): Promise<boolean>;
   addCategory(data: { name: string; color: string; monthlyBudget: number | null }): Promise<void>;
   /** При переименовании обновляет и денормализованное название в расходах. */
   updateCategory(id: string, patch: { name?: string; color?: string; monthlyBudget?: number | null }): Promise<void>;

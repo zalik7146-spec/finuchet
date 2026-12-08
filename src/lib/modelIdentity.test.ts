@@ -10,7 +10,7 @@ const name = 'Мука пшеничная хлебопекарная «KOLOS» �
 const historical: ExpenseLine = {
   id: 'old', expenseId: 'old', position: 0, rawName: name, productId: flour.id,
   docQuantity: 21080, docUnit: 'кг', baseQuantity: 21080, lineTotal: 578000,
-  meta: { confirmed: true, vat: 'gross', freight: 'included', finalTotal: true },
+  meta: { confirmed: true, vat: 'gross', vatRate: 20, freight: 'included', finalTotal: true },
 };
 const draft = { ...emptyLine(), rawName: name, docQuantity: '21080', docUnit: 'кг', baseQuantity: '21080' };
 const documents = [exp({ id: 'old', vendor }), exp({ id: 'another', vendor: 'Другая мельница' })];

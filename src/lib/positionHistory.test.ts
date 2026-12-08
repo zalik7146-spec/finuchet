@@ -46,9 +46,9 @@ test('unknown packs, incompatible units and commercial terms do not create a cha
 
 test('confirmed packages converted into base units compare with the same catalogue position in kilograms', () => {
   const p: Product = { id: 'p', name: 'Огурцы', aliases: [], unit: 'кг', createdAt: 0 };
-  const meta = { confirmed: true, vat: 'gross', freight: 'included', finalTotal: true } as const;
+  const meta = { confirmed: true, vat: 'gross', vatRate: 20, freight: 'included', finalTotal: true } as const;
   const series = positionHistories([line('a', 2, 300, { productId: 'p', baseQuantity: 10, docUnit: 'кор', meta: { ...meta, factor: 5 } }),
-    line('b', 5, 120, { meta: { vat: 'gross', freight: 'included' } })], docs, [p]);
+    line('b', 5, 120, { meta: { vat: 'gross', vatRate: 20, freight: 'included' } })], docs, [p]);
   expect(series).toHaveLength(1);
   expect(series[0].history[1]).toMatchObject({ price: 24, delta: -6, percent: -20 });
 });

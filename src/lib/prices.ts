@@ -1,4 +1,5 @@
 import { conflictingProductIds, unitName } from './modelIdentity';
+import { priceBasis } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
 import type { Expense, ExpenseLine, Product } from '../types';
 
@@ -14,7 +15,7 @@ export interface PricePoint {
   vendor: string;
   date: string;
   documentNumber: string;
-  /** Цена за базовую единицу товара с НДС. */
+  /** Цена за базовую единицу на указанной основе расчёта. */
   unitPrice: number;
 }
 
@@ -57,7 +58,7 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
         docUnit: line.docUnit,
         docQuantity: line.docQuantity,
         vendorId: supplierKey(e) ?? 'expense:' + e.id,
-        basis: [line.meta.vat, line.meta.freight].join('/'),
+        basis: priceBasis(line.meta),
         date: e.date,
         expenseId: e.id,
         vendor: e.vendor,
