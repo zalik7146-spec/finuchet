@@ -1,4 +1,4 @@
-import type { SVGProps } from 'react';
+import { useId, type SVGProps } from 'react';
 
 /** Линейные иконки 24×24 в одном стиле (толщина 1.75, скруглённые концы). Цвет — currentColor. */
 function Svg({ children, ...props }: SVGProps<SVGSVGElement>) {
@@ -107,17 +107,40 @@ export const IconLogout = (p: P) => (
   </Svg>
 );
 
+export const IconSidebar = (p: P) => (
+  <Svg {...p}>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="M9 5v14" />
+  </Svg>
+);
+
+export const IconMenu = (p: P) => <Svg {...p}><path d="M4 6h16M4 12h16M4 18h16" /></Svg>;
+
+export const IconMore = (p: P) => (
+  <Svg {...p}>
+    <circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" />
+  </Svg>
+);
+
+export const IconArchive = (p: P) => (
+  <Svg {...p}>
+    <rect x="3" y="4" width="18" height="4" rx="1" />
+    <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" />
+  </Svg>
+);
+
 /** Логотип: чек с галочкой на синем квадрате — «проверенный документ». */
 export function Logo({ size = 30 }: { size?: number }) {
+  const gradient = useId();
   return (
     <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden="true">
       <defs>
-        <linearGradient id="finuchet-logo" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#3B82F6" />
           <stop offset="100%" stopColor="#1D4ED8" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="8" fill="url(#finuchet-logo)" />
+      <rect width="32" height="32" rx="8" fill={`url(#${gradient})`} />
       <path
         d="M10 7.5h12a1 1 0 0 1 1 1v15.2l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3V8.5a1 1 0 0 1 1-1z"
         fill="#fff"

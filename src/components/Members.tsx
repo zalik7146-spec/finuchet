@@ -55,8 +55,8 @@ export function Members({ currentEmail, onNotify }: { currentEmail: string; onNo
   return (
     <section className="card overflow-hidden">
       <header className="border-b border-line px-4 py-3">
-        <h2 className="text-sm font-bold">Участники</h2>
-        <p className="text-xs text-slate-500">Участники работают с активным реестром. Владелец управляет доступом и архивом.</p>
+        <h2 className="text-base font-bold">Доступ к приложению</h2>
+        <p className="mt-0.5 text-sm text-slate-600">Владелец управляет доступом и архивом.</p>
       </header>
 
       {members === null ? (
@@ -68,9 +68,9 @@ export function Members({ currentEmail, onNotify }: { currentEmail: string; onNo
         <ul>
           {members.map((m) => (
             <li key={m.email} className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-sm">
-              <span className="min-w-0 truncate">
-                <span className="font-medium">{m.email}</span>
-                <span className="text-slate-600"> · {m.role === 'owner' ? 'владелец' : 'участник'}</span>
+              <span className="min-w-0">
+                <span className="block wrap-anywhere font-semibold">{m.email}</span>
+                <span className="text-slate-600">{m.role === 'owner' ? 'Владелец' : 'Участник'}</span>
                 {m.email === me && <span className="text-slate-400"> · это вы</span>}
               </span>
               {canManage && m.role !== 'owner' && m.email !== me && (
@@ -88,7 +88,7 @@ export function Members({ currentEmail, onNotify }: { currentEmail: string; onNo
           <span className="mb-1 block text-xs font-semibold text-slate-500">Почта нового участника</span>
           <input type="email" className="field" placeholder="name@company.ru" value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
-        <button type="submit" className="btn" disabled={busy || !email.trim()}>
+        <button type="submit" className="btn btn-primary" disabled={busy || !email.trim()}>
           {busy ? 'Добавляем…' : 'Открыть доступ'}
         </button>
       </form>}

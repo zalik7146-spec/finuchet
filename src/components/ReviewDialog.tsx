@@ -127,12 +127,7 @@ export function ReviewDialog({
   };
 
   const title = mode === 'edit' ? 'Расход' : 'Проверка перед сохранением';
-  const subtitle =
-    mode === 'edit'
-      ? 'Проверьте изменения перед сохранением'
-      : attention > 0
-        ? `Требуют внимания: ${attention}`
-        : 'Проверьте реквизиты, позиции и суммы';
+  const subtitle = mode === 'new' && attention > 0 ? `Требуют внимания: ${attention}` : undefined;
 
   return (
     <Modal

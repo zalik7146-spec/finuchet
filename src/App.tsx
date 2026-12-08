@@ -8,7 +8,8 @@ import { amountToInput, documentDay, formatDate, isValidIsoDate, parseAmount } f
 import { Capture } from './components/Capture';
 import { Categories } from './components/Categories';
 import { PriceImpactReport } from './components/PriceImpactReport';
-import { IconCalendar, IconCategories, IconLogout, IconMembers, IconOverview, IconPurchases, IconTrendUp, Logo } from './components/icons';
+import { IconArchive, IconCalendar, IconCategories, IconMembers, IconMenu, IconOverview, IconRegistry, IconTrendUp } from './components/icons';
+import { SideMenu } from './components/SideMenu';
 import { Duplicates } from './components/Duplicates';
 import { findDuplicatePairs } from './lib/duplicates';
 import { parseQuantity, quantityToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
@@ -31,7 +32,7 @@ import { Purchases } from './components/Purchases';
 import { Planner } from './components/Planner';
 import { Registry } from './components/Registry';
 import { ReviewDialog, ReviewSkeleton } from './components/ReviewDialog';
-import { Confirm, Toasts, type Toast } from './components/ui';
+import { Confirm, Modal, Toasts, type Toast } from './components/ui';
 
 type View = 'dashboard' | 'prices' | 'purchases' | 'planner' | 'categories' | 'members' | 'archive';
 const Dashboard = lazy(() => import('./components/Dashboard').then(({ Dashboard }) => ({ default: Dashboard })));
@@ -39,27 +40,40 @@ const PriceReport = lazy(() => import('./components/PriceReport').then(({ PriceR
 const ProductCard = lazy(() => import('./components/ProductCard').then(({ ProductCard }) => ({ default: ProductCard })));
 const VIEWS: { id: View; label: string; Icon: (p: SVGProps<SVGSVGElement>) => ReactElement }[] = [
   { id: 'dashboard', label: 'Обзор', Icon: IconOverview },
-  { id: 'purchases', label: 'Документы и закупки', Icon: IconPurchases },
-  { id: 'prices', label: 'Динамика цен', Icon: IconTrendUp },
+  { id: 'prices', label: 'Цены', Icon: IconTrendUp },
+  { id: 'purchases', label: 'Документы', Icon: IconRegistry },
   { id: 'planner', label: 'План покупок', Icon: IconCalendar },
   { id: 'categories', label: 'Направления', Icon: IconCategories },
   ...(cloudEnabled ? [{ id: 'members' as const, label: 'Участники', Icon: IconMembers }] : []),
-  { id: 'archive', label: 'Архив', Icon: IconCategories },
+  { id: 'archive', label: 'Архив', Icon: IconArchive },
 ];
 
 const PURCHASE_TABS = [
-  ['registry', 'Все документы'],
-  ['awaiting', 'Ожидают получения'],
+  ['registry', 'Реестр'],
+  ['awaiting', 'К получению'],
   ['products', 'Товары'],
 ] as const;
 type PurchaseTab = (typeof PURCHASE_TABS)[number][0];
 
-function navigationFromUrl() {
-  const query = new URLSearchParams(window.location.search);
+function navigationFromUrl(href = window.location.href) {
+  const query = new URL(href).searchParams;
   const view = VIEWS.find(({ id }) => id === query.get('view'))?.id ?? 'dashboard';
   const tab = PURCHASE_TABS.find(([id]) => id === query.get('tab'))?.[0] ?? 'registry';
   const prices = query.get('priceView') === 'impact' ? 'impact' : 'history';
   return { view, tab, prices } as const;
+}
+
+type Navigation = ReturnType<typeof navigationFromUrl>;
+
+function navigationHref({ view, tab, prices }: Navigation) {
+  const url = new URL(window.location.href);
+  if (view === 'dashboard') url.searchParams.delete('view');
+  else url.searchParams.set('view', view);
+  if (view === 'purchases') url.searchParams.set('tab', tab);
+  else url.searchParams.delete('tab');
+  if (view === 'prices') url.searchParams.set('priceView', prices);
+  else url.searchParams.delete('priceView');
+  return url.href;
 }
 
 const DEMO_USER: AppUser = { uid: 'demo', name: 'Демо-режим', email: 'данные хранятся в этом браузере' };
@@ -82,18 +96,10 @@ export default function App() {
   const [view, setView] = useState<View>(() => navigationFromUrl().view);
   const [pricesView, setPricesView] = useState<'impact' | 'history'>(() => navigationFromUrl().prices);
   const [purchasesTab, setPurchasesTab] = useState<PurchaseTab>(() => navigationFromUrl().tab);
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    if (view === 'dashboard') url.searchParams.delete('view');
-    else url.searchParams.set('view', view);
-    if (view === 'purchases') url.searchParams.set('tab', purchasesTab);
-    else url.searchParams.delete('tab');
-    if (view === 'prices') url.searchParams.set('priceView', pricesView);
-    else url.searchParams.delete('priceView');
-    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
-  }, [view, purchasesTab, pricesView]);
   const [navOpen, setNavOpen] = useState(false);
-  const [menuHidden, setMenuHidden] = useState(() => {
+  const [intakeOpen, setIntakeOpen] = useState(false);
+  const pageHeading = useRef<HTMLHeadingElement>(null);
+  const [menuCompact, setMenuCompact] = useState(() => {
     try {
       return localStorage.getItem('finuchet-menu-hidden') === 'true';
     } catch {
@@ -101,13 +107,35 @@ export default function App() {
     }
   });
   const toggleDesktopMenu = () => {
-    setMenuHidden(!menuHidden);
+    setMenuCompact(!menuCompact);
     try {
-      localStorage.setItem('finuchet-menu-hidden', String(!menuHidden));
+      localStorage.setItem('finuchet-menu-hidden', String(!menuCompact));
     } catch {
       /* настройка действует в этой вкладке */
     }
   };
+  useEffect(() => {
+    const restore = () => {
+      const current = navigationFromUrl();
+      setView(current.view);
+      if (current.view === 'purchases') setPurchasesTab(current.tab);
+      if (current.view === 'prices') setPricesView(current.prices);
+      setNavOpen(false);
+      setIntakeOpen(false);
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
+  useEffect(() => {
+    const wide = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = (event: MediaQueryListEvent) => { if (event.matches) setNavOpen(false); };
+    wide.addEventListener('change', closeOnDesktop);
+    return () => wide.removeEventListener('change', closeOnDesktop);
+  }, []);
+  useEffect(() => {
+    const section = VIEWS.find((entry) => entry.id === view);
+    document.title = view === 'dashboard' ? 'Закупки' : `Закупки · ${section?.label ?? 'Обзор'}`;
+  }, [view]);
   const [filter, setFilter] = useState<Filter>({ preset: 'thisMonth', from: '', to: '', categoryIds: [], search: '' });
   const [today, setToday] = useState(documentDay);
   const now = useMemo(() => new Date(`${today}T12:00:00+03:00`), [today]);
@@ -555,26 +583,40 @@ export default function App() {
     );
   }
 
-  const openPurchases = (tab: PurchaseTab) => {
-    setPurchasesTab(tab);
-    setView('purchases');
-    window.scrollTo(0, 0);
+  const navigate = (next: Partial<Navigation>, focusPage = true) => {
+    const state = { view, tab: purchasesTab, prices: pricesView, ...next };
+    const href = navigationHref(state);
+    if (href !== window.location.href) window.history.pushState(null, '', href);
+    setView(state.view);
+    setPurchasesTab(state.tab);
+    setPricesView(state.prices);
+    if (focusPage) {
+      setNavOpen(false);
+      setIntakeOpen(false);
+      window.scrollTo(0, 0);
+      requestAnimationFrame(() => pageHeading.current?.focus({ preventScroll: true }));
+    }
   };
-  const openPrices = () => {
-    setPricesView('impact');
-    setView('prices');
-    window.scrollTo(0, 0);
-  };
-  const title = VIEWS.find((v) => v.id === view)!.label;
+  const openPurchases = (tab: PurchaseTab) => navigate({ view: 'purchases', tab });
+  const openPrices = (prices: Navigation['prices']) => navigate({ view: 'prices', prices });
+  const title = view === 'dashboard' ? 'Изменения цен' : VIEWS.find((v) => v.id === view)!.label;
   const historyExport = view === 'prices' && pricesView === 'history';
+  const showExport = view === 'dashboard' || view === 'prices' || (view === 'purchases' && purchasesTab !== 'awaiting');
   const isEmpty = !loading && expenses.length === 0;
   const busy = review?.state === 'loading';
   const capture = (
     <Capture
       busy={busy || !categories.length}
-      onFile={(file) => recognize({ file })}
-      onText={(text) => recognize({ text })}
-      onManual={() => setReview({ state: 'ready', mode: 'new', drafts: [emptyDraft(categories[0]?.id ?? '')] })}
+      onFile={async (file) => { if (await recognize({ file })) setIntakeOpen(false); }}
+      onText={async (text) => {
+        const ok = await recognize({ text });
+        if (ok) setIntakeOpen(false);
+        return ok;
+      }}
+      onManual={() => {
+        setIntakeOpen(false);
+        setReview({ state: 'ready', mode: 'new', drafts: [emptyDraft(categories[0]?.id ?? '')] });
+      }}
       onInvalid={(m) => notify('error', m)}
     />
   );
@@ -585,117 +627,72 @@ export default function App() {
     onOpen: openExpense,
     onDelete: canManage ? setToDelete : undefined,
   };
+  const menuEntries = VIEWS.filter(({ id }) => id !== 'archive' || canManage).map(({ id, label, Icon }) => ({
+    label,
+    Icon,
+    href: navigationHref({ view: id, tab: purchasesTab, prices: pricesView }),
+    active: id === view,
+    count: id === 'purchases' ? awaitingTotals.count : undefined,
+  }));
+  const menuProps = {
+    primary: menuEntries.slice(0, 3),
+    secondary: menuEntries.slice(3),
+    account: cloudEnabled ? user.email : user.name,
+    onSignOut: cloudEnabled ? () => { void signOut().catch(fail); } : undefined,
+    onSelect: (href: string) => {
+      const { view: section, tab, prices } = navigationFromUrl(href);
+      if (section === 'purchases') openPurchases(tab);
+      else if (section === 'prices') openPrices(prices);
+      else navigate({ view: section });
+    },
+  };
 
   return (
-    <div className="flex min-h-full">
-      {navOpen && <div className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden" onClick={() => setNavOpen(false)} />}
-      <aside
-        id="site-menu"
-        className={`fixed inset-y-0 left-0 z-30 w-[208px] flex-col border-r border-line bg-white ${navOpen ? 'flex' : 'hidden'} ${menuHidden ? 'lg:hidden' : 'lg:flex'}`}
-      >
-        <div className="flex h-16 items-center gap-2.5 border-b border-line px-4">
-          <Logo />
-          <span className="text-lg font-bold tracking-tight">Закупки</span>
-        </div>
-        <nav className="flex flex-1 flex-col gap-0.5 p-2.5" aria-label="Разделы">
-          {VIEWS.filter(({ id }) => id !== 'archive' || canManage).map(({ id, label, Icon }) => {
-            const active = view === id;
-            const badge = id === 'purchases' ? awaitingTotals.count : 0;
-            return (
-              <button
-                key={id}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => {
-                  setView(id);
-                  setNavOpen(false);
-                  window.scrollTo(0, 0);
-                }}
-                className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm leading-5 font-semibold focus-visible:outline-2 focus-visible:outline-accent ${active ? 'bg-blue-50 text-accent' : 'text-slate-600 hover:bg-slate-50 hover:text-ink'}`}
-              >
-                <Icon className={active ? 'text-accent' : 'text-slate-400'} />
-                <span className="min-w-0 flex-1">{label}</span>
-                {badge > 0 && (
-                  <span
-                    className="num min-w-5 rounded-full bg-blue-50 px-1.5 text-center text-[11px] leading-5 font-semibold text-accent"
-                    title="Ожидают получения"
-                  >
-                    {badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="flex items-center gap-2.5 border-t border-line p-3">
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[13px] font-bold text-slate-600 uppercase"
-            aria-hidden="true"
-          >
-            {(cloudEnabled ? user.email : user.name).slice(0, 1)}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold" title={cloudEnabled ? user.email : user.name}>
-              {cloudEnabled ? user.email : user.name}
-            </div>
-            {!cloudEnabled && <div className="truncate text-xs text-slate-500">данные в этом браузере</div>}
-          </div>
-          {cloudEnabled && (
-            <button
-              className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-ink"
-              title="Выйти"
-              aria-label="Выйти"
-              onClick={() => signOut().catch(fail)}
-            >
-              <IconLogout />
-            </button>
-          )}
-        </div>
+    <div className="app-shell" data-menu-compact={menuCompact || undefined}>
+      <a href="#main-content" className="skip-navigation">К содержанию</a>
+      <aside className="desktop-sidebar">
+        <SideMenu {...menuProps} compact={menuCompact} onToggle={toggleDesktopMenu} />
       </aside>
 
-      <div className={`flex min-w-0 flex-1 flex-col ${menuHidden ? '' : 'lg:pl-[208px]'}`}>
-        <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-white px-4 py-2 sm:px-6">
-          <button
-            className="btn !px-2.5 lg:hidden"
-            onClick={() => setNavOpen(true)}
-            aria-label="Открыть меню"
-            aria-controls="site-menu"
-            aria-expanded={navOpen}
-          >
-            ☰
-          </button>
-          <button
-            className="btn !hidden !px-2.5 lg:!inline-flex"
-            onClick={toggleDesktopMenu}
-            aria-controls="site-menu"
-            aria-expanded={!menuHidden}
-            aria-label={menuHidden ? 'Показать боковое меню' : 'Скрыть боковое меню'}
-            title={menuHidden ? 'Показать боковое меню' : 'Скрыть боковое меню'}
-          >
-            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-              <rect x="2" y="3" width="16" height="14" rx="2" />
-              <path d="M7 3v14" />
-            </svg>
-          </button>
-          <div className="min-w-0 flex-1">
-            <h1 className="text-base leading-tight font-bold tracking-tight break-words sm:text-xl">{view === 'prices' ? 'Анализ цен' : title}</h1>
-            {(view === 'dashboard' || (view === 'purchases' && purchasesTab !== 'awaiting')) && (
-              <span className="num hidden text-xs text-slate-600 sm:inline">{periodLabel(filter)}</span>
-            )}
-          </div>
-          {view !== 'planner' && (
+      {navOpen && (
+        <Modal id="mobile-navigation" title="Закупки" onClose={() => setNavOpen(false)} width="max-w-[min(82vw,320px)]" drawer="left">
+          <SideMenu {...menuProps} mobile />
+        </Modal>
+      )}
+
+      <div className="app-workspace">
+        <header className="workspace-header">
+          <div className="workspace-header-inner">
             <button
-              className="btn shrink-0 max-sm:min-h-9 max-sm:px-2 max-sm:text-xs"
-              onClick={exportExcel}
-              disabled={exporting || (historyExport ? !histories.length : !filteredExpenses.length)}
-              title={historyExport ? 'Вся история цен по позициям' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт за ${periodLabel(reportScope)}`}
+              type="button"
+              className="btn mobile-menu-trigger"
+              onClick={() => setNavOpen(true)}
+              aria-label="Открыть меню"
+              aria-haspopup="dialog"
+              aria-controls={navOpen ? 'mobile-navigation' : undefined}
+              aria-expanded={navOpen}
             >
-              {exporting ? 'Формируем…' : historyExport ? 'Скачать всю историю' : 'Скачать Excel'}
+              <IconMenu />
             </button>
-          )}
+            <div className="min-w-0 flex-1">
+              <h1 ref={pageHeading} tabIndex={-1} className="workspace-title">{title}</h1>
+            </div>
+            {(showExport || view === 'purchases') && <div className="workspace-actions">
+              {showExport && (
+                <button className="btn" onClick={exportExcel}
+                  disabled={exporting || (historyExport ? !histories.length : !filteredExpenses.length)}
+                  title={historyExport ? 'Вся история цен по позициям' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт за ${periodLabel(reportScope)}`}>
+                  {exporting ? 'Формируем…' : historyExport ? 'Скачать всю историю' : 'Скачать Excel'}
+                </button>
+              )}
+              {view === 'purchases' && <button className="btn btn-primary" onClick={() => setIntakeOpen(true)}
+                disabled={!categories.length}>Добавить документ</button>}
+            </div>}
+          </div>
         </header>
 
-        <main className="mx-auto flex w-full max-w-[1320px] flex-1 flex-col gap-4 p-4 sm:p-6">
-          {!cloudEnabled && <p className="text-sm text-slate-600"><span className="font-semibold text-warn">Демо-режим.</span> Данные в этом браузере.</p>}
+        <main id="main-content" tabIndex={-1} className="workspace-content">
+          {!cloudEnabled && <p className="text-sm text-slate-600 lg:hidden"><span className="font-semibold text-warn">Демо-режим.</span> Данные в этом браузере.</p>}
 
           {view === 'purchases' ? (
             <>
@@ -709,7 +706,7 @@ export default function App() {
                       : event.key === 'ArrowRight' ? (index + 1) % PURCHASE_TABS.length : null;
                     if (next === null) return;
                     event.preventDefault();
-                    setPurchasesTab(PURCHASE_TABS[next][0]);
+                    navigate({ tab: PURCHASE_TABS[next][0] }, false);
                     event.currentTarget.querySelectorAll('button')[next]?.focus();
                   }}
                 >
@@ -721,7 +718,7 @@ export default function App() {
                       aria-selected={purchasesTab === id}
                       aria-controls="purchase-panel"
                       tabIndex={purchasesTab === id ? 0 : -1}
-                      onClick={() => setPurchasesTab(id)}
+                      onClick={() => navigate({ tab: id }, false)}
                       className="section-option"
                     >
                       {label}{id === 'awaiting' && awaitingTotals.count > 0 && ` · ${awaitingTotals.count}`}
@@ -746,7 +743,6 @@ export default function App() {
                     />
                     {futureExpenses.length > 0 && <p className="text-sm text-slate-600">Документы от будущих дат ({futureExpenses.length}) видны в реестре. Отчёт включает даты по {formatDate(today)} (МСК).</p>}
                     <Registry {...registryProps} expenses={registryExpenses} />
-                    {isEmpty && <button className="btn self-start" onClick={() => setView('dashboard')}>Перейти к загрузке</button>}
                   </>
                 )}
               </div>
@@ -754,12 +750,11 @@ export default function App() {
           ) : view === 'prices' ? (
             <>
               <div className="section-switch self-start" role="group" aria-label="Раздел анализа цен">
-                <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => setPricesView('history')}>История по позициям</button>
-                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => setPricesView('impact')}>Влияние за период</button>
+                <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => navigate({ prices: 'history' }, false)}>История по позициям</button>
+                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Влияние за период</button>
               </div>
               {loading ? <div className="skeleton h-64" aria-busy="true" /> : pricesView === 'history' ? (
                 <>
-                  <p className="text-sm text-slate-600">Цены за единицу за всё время. Маркировка и условия разделены.</p>
                   <Suspense fallback={<div className="skeleton h-64" aria-label="Загрузка истории цен" />}>
                     <PriceReport series={histories} onOpenDocument={setViewingId} />
                   </Suspense>
@@ -767,8 +762,8 @@ export default function App() {
               ) : (
                 <>
                   <FilterBar filter={filter} categories={categories} onChange={setFilter} />
-                  <p className="text-sm text-slate-600">Срез отчёта · {periodLabel(reportScope)} (МСК)</p>
                   <PriceImpactReport
+                    period={periodLabel(reportScope)}
                     estimates={invoicePrices.impacts}
                     estimateEligibleCount={invoicePrices.currentEligibleCount}
                     confirmed={impacts}
@@ -789,15 +784,20 @@ export default function App() {
             </>
           ) : view === 'planner' ? (
             store && <Planner key={user.uid} store={store} run={run} />
-          ) : view === 'archive' && canManage ? (
-            store && <LedgerArchive store={store} cloud={cloudEnabled} />
+          ) : view === 'archive' ? (
+            loading ? <div className="skeleton h-32" aria-busy="true" aria-label="Загрузка архива" /> :
+              canManage ? store && <LedgerArchive store={store} cloud={cloudEnabled} /> :
+              <section className="card p-5"><p className="text-sm text-slate-600">Архив доступен владельцу.</p></section>
           ) : view === 'members' ? (
             <Members currentEmail={user.email} onNotify={notify} />
           ) : view === 'categories' ? (
             <Categories categories={categories} expenses={expenses} onSave={saveCategory} onDelete={requestDeleteCategory} />
           ) : (
             <>
-              {capture}
+              <div className="overview-controls">
+                {capture}
+                {!isEmpty && <FilterBar filter={filter} categories={categories} onChange={setFilter} overview />}
+              </div>
               {isEmpty ? (
                 <section className="card px-6 py-14 text-center">
                   <h2 className="text-lg font-bold">Загрузите первый чек</h2>
@@ -807,11 +807,8 @@ export default function App() {
                 </section>
               ) : (
                 <>
-                  <FilterBar filter={filter} categories={categories} onChange={setFilter} />
                   {loading ? (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-busy="true">
-                      {[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-[84px]" />)}
-                    </div>
+                    <div className="skeleton h-64" aria-busy="true" aria-label="Загрузка обзора" />
                   ) : (
                     <Suspense fallback={<div className="skeleton h-64" aria-label="Загрузка обзора" />}><Dashboard
                       expenses={filteredExpenses}
@@ -823,9 +820,12 @@ export default function App() {
                       awaiting={awaitingTotals}
                       lines={lines}
                       invoicePrices={invoicePrices}
+                      histories={histories}
+                      currentIds={currentIds}
                       onToggleCategory={toggleCategory}
                       onOpenAwaiting={() => openPurchases('awaiting')}
-                      onOpenPrices={openPrices}
+                      onOpenPrices={() => openPrices('impact')}
+                      onOpenHistory={() => openPrices('history')}
                       onOpenDocument={setViewingId}
                       recent={
                         <Registry {...registryProps} expenses={recentFirst(filteredExpenses)} limit={8} onShowAll={() => openPurchases('registry')} />
@@ -839,6 +839,9 @@ export default function App() {
         </main>
       </div>
 
+      {intakeOpen && <Modal title="Добавить документ" onClose={() => setIntakeOpen(false)} width="max-w-xl">
+        <div className="p-3 sm:p-4">{capture}</div>
+      </Modal>}
       {review?.state === 'loading' && <ReviewSkeleton source={review.source} onClose={closeReview} />}
       {review?.state === 'ready' && (
         <ReviewDialog
