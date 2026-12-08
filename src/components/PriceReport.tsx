@@ -1,26 +1,34 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis, usePlotArea, ZIndexLayer, DefaultZIndexes } from 'recharts';
 import type { DocumentPrice, PositionHistory } from '../lib/positionHistory';
 import { formatBucket, formatDate } from '../lib/format';
+import { Modal } from './ui';
 
 const precision = (n: number, digits: number) =>
   Math.abs(n) > 0 && Math.abs(n) < 10 ** -digits
     ? n.toLocaleString('ru-RU', { maximumSignificantDigits: 2 })
     : n.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-const priceText = (n: number) => precision(n, 2);
+export const priceText = (n: number) => precision(n, 2);
 const signed = (n: number, digits: number) => (n > 0 ? '+' : '') + precision(n, digits);
-const direction = (delta: number | null) => delta === null ? 'first' : delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat';
+export const priceDirection = (delta: number | null) => delta === null ? 'first' : delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat';
 const tabs = { all: 'Все', up: 'Подорожали', down: 'Подешевели', flat: 'Без изменений', first: 'Нет предыдущей цены' };
 const PAGE_SIZE = 5;
 
-function PriceChange({ point, unit }: { point: DocumentPrice; unit: string }) {
+export function PriceChange({ point, unit, compact = false }: { point: DocumentPrice; unit: string; compact?: boolean }) {
   if (point.delta === null || point.percent === null) return <span className="price-status">Нет предыдущей цены</span>;
   if (point.delta === 0) return <span className="price-status">Без изменений</span>;
   const rising = point.delta > 0;
+  const label = rising ? 'Подорожало' : 'Подешевело';
+  if (compact) return (
+    <span className="price-status flex-col items-start px-2 py-1 font-semibold" data-tone={rising ? 'up' : 'down'}>
+      <span>{label}</span>
+      <span className="tabular-nums">{signed(point.percent, 1)}%</span>
+    </span>
+  );
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <span className="price-status" data-tone={rising ? 'up' : 'down'}>
-        {rising ? 'Подорожало' : 'Подешевело'}
+        {label}
       </span>
       <span className="num">{signed(point.delta, 2)} ₽/{unit} · {signed(point.percent, 1)}%</span>
     </span>
@@ -74,8 +82,13 @@ function MarkedChart({ siblings, series, point, select }: {
   </ResponsiveContainer>;
 }
 
-function HistoryChart({ initial, siblings, onOpenDocument }: { initial: PositionHistory; siblings: PositionHistory[]; onOpenDocument: (id: string) => void }) {
-  const [docId, setDocId] = useState('');
+export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumentId }: {
+  initial: PositionHistory;
+  siblings: PositionHistory[];
+  onOpenDocument: (id: string) => void;
+  initialDocumentId?: string;
+}) {
+  const [docId, setDocId] = useState(initialDocumentId ?? '');
   const [selectedLine, setSelectedLine] = useState(initial.id);
   const series = siblings.find(s => s.id === selectedLine) ?? initial;
   const { history, unit } = series;
@@ -85,19 +98,20 @@ function HistoryChart({ initial, siblings, onOpenDocument }: { initial: Position
   const point = history[index];
   const previous = history[index - 1];
   const latest = history[history.length - 1];
+  const displayed = initialDocumentId ? point : latest;
   const labels = new Map(history.map(p => [p.doc.id, formatBucket(p.doc.date)]));
   const choose = (i: number) => setDocId(i === history.length - 1 ? '' : history[i].doc.id);
 
-  return <section id="position-chart" className="card scroll-mt-24 min-w-0 p-4 sm:p-5" aria-label="График выбранной позиции">
+  return <section id={initialDocumentId ? undefined : 'position-chart'} className={`min-w-0 p-4 sm:p-5 ${initialDocumentId ? '' : 'card scroll-mt-24'}`} aria-label="График выбранной позиции">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="break-words text-xl font-bold">{series.name}</h2>
+        {!initialDocumentId && <h2 className="break-words text-xl font-bold">{series.name}</h2>}
         <p className="mt-1 text-sm text-slate-600">{[series.terms, 'Документов: ' + history.length].filter(Boolean).join(' · ')}</p>
       </div>
       <div>
-        <div className="text-xs text-slate-600">Последняя цена · {formatDate(latest.doc.date)}</div>
-        <div className="mt-1 text-2xl font-bold tabular-nums">{priceText(latest.price)} <span className="text-base font-medium">₽/{unit}</span></div>
-        <div className="mt-1 text-sm font-semibold"><PriceChange point={latest} unit={unit} /></div>
+        <div className="text-xs text-slate-600">{initialDocumentId ? 'Выбранная цена' : 'Последняя цена'} · {formatDate(displayed.doc.date)}</div>
+        <div className="mt-1 text-2xl font-bold tabular-nums">{priceText(displayed.price)} <span className="text-base font-medium">₽/{unit}</span></div>
+        <div className="mt-1 text-sm font-semibold"><PriceChange point={displayed} unit={unit} /></div>
       </div>
     </div>
     <div className="mt-5 text-xs text-slate-600">Цена по заявкам, ₽/{unit}</div>
@@ -107,7 +121,7 @@ function HistoryChart({ initial, siblings, onOpenDocument }: { initial: Position
         <span aria-hidden="true" style={{ color: markColor(s.marking) }}>●</span>{s.marking}
       </button>)}
     </div>}
-    <div className="mt-2 h-52 sm:h-64">
+    <div className="mt-2 h-52 overflow-clip sm:h-64">
       {siblings.length > 1 ? <MarkedChart siblings={siblings} series={series} point={point} select={selectLine} /> : (
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <LineChart data={history} margin={{ top: 12, bottom: 0, left: 0, right: 18 }}>
@@ -154,56 +168,89 @@ export function PriceReport({ series, onOpenDocument }: { series: PositionHistor
   const [query, setQuery] = useState('');
   const [selection, setSelection] = useState('');
   const [page, setPage] = useState(0);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const viewport = window.matchMedia('(min-width: 1024px)');
+    const resize = (event: MediaQueryListEvent) => {
+      setWide(event.matches);
+      if (event.matches) setDrawerOpen(false);
+    };
+    viewport.addEventListener('change', resize);
+    return () => viewport.removeEventListener('change', resize);
+  }, []);
   const search = query.trim().toLocaleLowerCase('ru');
-  const matches = series.filter(s => (s.name + ' ' + s.terms).toLocaleLowerCase('ru').includes(search)
-    || s.history.some(p => p.rawNames.some(n => n.toLocaleLowerCase('ru').includes(search))));
   const last = (s: PositionHistory) => s.history[s.history.length - 1];
-  function cardsFor(key: keyof typeof tabs) {
-    return key === 'all' ? matches : matches.filter((series) => direction(last(series).delta) === key);
-  }
-  const visible = cardsFor(filter);
+  const groups = useMemo(() => {
+    const result: Record<keyof typeof tabs, PositionHistory[]> = { all: [], up: [], down: [], flat: [], first: [] };
+    for (const item of series) {
+      const matches = !search || `${item.name} ${item.terms}`.toLocaleLowerCase('ru').includes(search)
+        || item.history.some((p) => p.rawNames.some((n) => n.toLocaleLowerCase('ru').includes(search)));
+      if (!matches) continue;
+      result.all.push(item);
+      result[priceDirection(item.history[item.history.length - 1].delta)].push(item);
+    }
+    return result;
+  }, [series, search]);
+  const visible = groups[filter];
   const pages = Math.ceil(visible.length / PAGE_SIZE);
   const currentPage = Math.max(0, Math.min(page, pages - 1));
   const slice = visible.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const active = slice.find(s => s.id === selection) ?? slice[0];
+  const siblings = active?.family ? series.filter((item) => item.family === active.family) : active ? [active] : [];
   return <>
-    <div className="section-switch self-start" role="group" aria-label="Последнее изменение цены по позициям">
-      {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => <button key={key} aria-pressed={filter === key}
-        className="section-option"
-        onClick={() => { setFilter(key); setPage(0); setSelection(''); }}>
-        {tabs[key]} <span className="ml-1 tabular-nums">{cardsFor(key).length}</span>
-      </button>)}
-    </div>
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(285px,1fr)_minmax(0,1.55fr)]">
-      <section className="card min-w-0 p-4">
-        <h2 className="text-base font-bold">Изменения по позициям</h2>
-        <input className="field my-3" type="search" aria-label="Поиск позиции" placeholder="Найти товар или услугу"
+    <section className="card flex min-w-0 flex-col gap-3 p-3 sm:p-4" aria-label="Фильтры цен">
+      <label className="grid gap-1">
+        <span className="text-sm font-semibold">Товар или услуга</span>
+        <input className="field max-w-xl" type="search" aria-label="Поиск позиции" placeholder="Например, мука"
           value={query} onChange={e => { setQuery(e.target.value); setPage(0); setSelection(''); }} />
-        <div className="space-y-1">{slice.map(s => {
+      </label>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Последнее изменение цены по позициям">
+        {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => <button key={key} aria-pressed={filter === key}
+          className="btn price-filter" onClick={() => { setFilter(key); setPage(0); setSelection(''); }}>
+          {tabs[key]} <span className="tabular-nums">{groups[key].length}</span>
+        </button>)}
+      </div>
+    </section>
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(285px,1fr)_minmax(0,1.55fr)]">
+      <section className="card min-w-0 overflow-hidden" aria-label="Позиции с ценами">
+        <div className="border-b border-line px-4 py-3"><h2 className="text-base font-bold">Цены за единицу</h2></div>
+        <ul className="divide-y divide-line">{slice.map(s => {
           const p = last(s);
           const previous = s.history.at(-2);
-          return <button key={s.id} aria-pressed={active?.id === s.id} onClick={() => {
-            setSelection(s.id);
-            if (window.matchMedia('(max-width: 1023px)').matches) {
-              requestAnimationFrame(() => document.getElementById('position-chart')?.scrollIntoView({ block: 'start' }));
-            }
-          }}
-            className={'block w-full rounded-lg border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-accent ' + (s.id === active?.id ? 'border-blue-200 bg-blue-50' : 'border-line hover:bg-slate-50')}>
-            <span className="block break-words text-sm font-semibold">{s.name}</span>
-            <span className="mt-1 block text-sm tabular-nums">{previous && `${priceText(previous.price)} → `}<strong>{priceText(p.price)}</strong> ₽/{s.unit}</span>
-            <span className="mt-1 block text-xs font-semibold"><PriceChange point={p} unit={s.unit} /></span>
-            <span className="mt-1 block break-words text-xs text-slate-600">{formatDate(p.doc.date)} · {p.doc.vendor}{s.terms && ' · ' + s.terms}</span>
-          </button>;
-        })}</div>
-        {pages > 1 && <div className="mt-3 flex items-center justify-between border-t border-line pt-3">
+          return <li key={s.id}><button type="button" aria-pressed={wide ? active?.id === s.id : undefined}
+            aria-haspopup={wide ? undefined : 'dialog'} onClick={() => {
+              setSelection(s.id);
+              if (!wide) setDrawerOpen(true);
+            }}
+            className={`price-list-row ${wide && s.id === active?.id ? 'bg-blue-50' : ''}`}>
+            <span className="min-w-0">
+              <span className="block wrap-anywhere text-base font-semibold">{s.name}</span>
+              <span className="mt-0.5 block wrap-anywhere text-sm text-slate-600">{formatDate(p.doc.date)} · {p.doc.vendor}</span>
+              {s.terms && <span className="mt-0.5 block wrap-anywhere text-xs text-slate-600">{s.terms}</span>}
+              <span className="mt-1.5 block text-sm tabular-nums">
+                {previous && `${priceText(previous.price)} → `}<strong>{priceText(p.price)}</strong> ₽/{s.unit}
+              </span>
+              <span className="mt-1.5 block text-xs"><PriceChange point={p} unit={s.unit} compact /></span>
+            </span>
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-lg text-accent" aria-hidden="true">›</span>
+          </button></li>;
+        })}</ul>
+        {!active && <p className="px-4 py-5 text-sm text-slate-600">{series.length ? 'По этому запросу и фильтру позиций нет.' :
+          'Для графика нужна строка заявки с названием, суммой, количеством и единицей измерения.'}</p>}
+        {pages > 1 && <div className="flex items-center justify-between border-t border-line px-4 py-3">
           <button className="btn" aria-label="Предыдущие позиции" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>←</button>
           <span className="text-xs text-slate-600">{currentPage + 1} / {pages}</span>
           <button className="btn" aria-label="Следующие позиции" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>→</button>
         </div>}
       </section>
-      {active ? <HistoryChart key={active.id} initial={active} siblings={active.family ? series.filter(s => s.family === active.family) : [active]} onOpenDocument={onOpenDocument} /> :
-        <p className="card p-6 text-sm text-slate-600">{series.length ? 'По этому запросу и фильтру позиций нет.' :
-          'Для графика нужна строка заявки с названием, суммой, количеством и единицей измерения.'}</p>}
+      {wide && active && <HistoryChart key={active.id} initial={active} siblings={siblings} onOpenDocument={onOpenDocument} />}
     </div>
+    {!wide && drawerOpen && active && (
+      <Modal title={active.name} onClose={() => setDrawerOpen(false)} width="max-w-2xl" drawer="right">
+        <HistoryChart key={active.id} initial={active} siblings={siblings} onOpenDocument={onOpenDocument}
+          initialDocumentId={last(active).doc.id} />
+      </Modal>
+    )}
   </>;
 }

@@ -17,6 +17,7 @@ function DocumentLink({ point, open }: { point: PurchasePrice; open: (id: string
 }
 
 export function PriceImpactReport({
+  period,
   estimates,
   estimateEligibleCount,
   confirmed,
@@ -26,6 +27,7 @@ export function PriceImpactReport({
   onOpenDocument,
   onEditLine,
 }: {
+  period: string;
   estimates: InvoicePriceImpact[];
   estimateEligibleCount: number;
   confirmed: PriceImpact[];
@@ -48,46 +50,32 @@ export function PriceImpactReport({
 
   return (
     <section className="card min-w-0 space-y-4 p-3 sm:p-4" aria-label="Влияние цен за период">
-      <div className="section-switch" role="group" aria-label="Метод сравнения">
-        <button className="section-option" aria-pressed={estimated} onClick={() => { setMode('estimate'); setPage(0); }}>Оценка по накладным</button>
-        <button className="section-option" aria-pressed={!estimated} onClick={() => { setMode('confirmed'); setPage(0); }}>Подтверждённое сравнение</button>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight">Изменение затрат</h2>
+          <p className="mt-0.5 text-sm text-slate-600">{period} (МСК)</p>
+        </div>
+        <div className="section-switch" role="group" aria-label="Метод сравнения">
+          <button className="section-option" aria-pressed={estimated} onClick={() => { setMode('estimate'); setPage(0); }}>Оценка по накладным</button>
+          <button className="section-option" aria-pressed={!estimated} onClick={() => { setMode('confirmed'); setPage(0); }}>Подтверждённое сравнение</button>
+        </div>
       </div>
-      <dl className="grid grid-cols-2 gap-2 text-sm lg:grid-cols-4">
-        {([
-          ['Всего строк', coverage.length],
-          ['Допущено к оценке по накладным', estimateEligibleCount],
-          ['Есть база по накладным', estimates.length],
-          ['Подтверждённых сравнений', confirmed.length],
-        ] as const).map(([label, count]) => (
-          <div className="rounded-lg border border-line bg-slate-50/60 p-2.5 sm:p-3" key={label}>
+      <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 sm:gap-3">
+        {([['Итого', net], ['Подорожание', rise], ['Снижение цен', fall]] as const).map(([label, amount], index) => (
+          <div className={`min-w-0 rounded-lg border border-line p-3 ${index === 0 ? 'col-span-2 bg-blue-50/65 sm:col-span-1' : ''}`} key={label}>
             <dt className="text-slate-600">{label}</dt>
-            <dd className="num text-lg font-bold">{count}</dd>
+            <dd className={`mt-1 wrap-anywhere text-xl font-bold tracking-tight tabular-nums ${index === 1 ? 'text-warn' : index === 2 ? 'text-ok' : ''}`}>{rows.length ? formatSignedRub(amount) : '—'}</dd>
           </div>
         ))}
       </dl>
       <p className="text-sm text-slate-600">
-        {estimated
-          ? 'База — средняя цена за последний более ранний день у того же поставщика. Средняя взвешена по количеству.'
-          : 'База — последняя сопоставимая закупка этой модели по предприятию, включая закупки у других поставщиков.'}
-        {' '}Влияние строки = её сумма − количество × цена базы. Базовые счета могут быть старше выбранного периода.
-      </p>
-      <dl className="grid gap-3 text-sm sm:grid-cols-3">
-        {([['Итого', net], ['Подорожание', rise], ['Удешевление', fall]] as const).map(([label, amount]) => (
-          <div className="rounded-lg border border-line p-3" key={label}>
-            <dt className="text-slate-600">{label}</dt>
-            <dd className="num mt-1 text-lg font-bold">{rows.length ? formatSignedRub(amount) : '—'}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="text-sm">
         С базой сравнения {rows.length} из {eligibleCount} допущенных строк · нулевой эффект у {unchanged}
       </p>
       {unconfirmed > 0 && <p className="text-sm text-warn">Сравнений с неподтверждёнными условиями в текущем документе или базе: {unconfirmed}.</p>}
-      {estimated && <p className="text-sm text-slate-600">Оценка отражает разницу по документам. Для вывода об экономии нужны сопоставимые условия и подтверждённая закупка.</p>}
       {disputedCount > 0 && <p className="text-sm text-warn">Документов исключено из-за расхождения со строками: {disputedCount}.</p>}
       {visible.length > 0 ? (
-        <div className="table-scroll rounded-lg border border-line" role="region" tabIndex={0} aria-label="Таблица влияния цен">
-          <table className="w-full min-w-[690px] text-left text-sm">
+        <div className="table-scroll adaptable-table-region rounded-lg border border-line" role="region" tabIndex={0} aria-label="Таблица влияния цен">
+          <table className="adaptable-table w-full min-w-[690px] text-left text-sm">
             <thead className="table-head border-b border-line text-xs">
               <tr><th scope="col" className="px-3 py-2.5">Позиция и текущий счёт</th><th scope="col" className="px-3 py-2.5">База сравнения</th><th scope="col" className="px-3 py-2.5 text-right">Влияние, ₽</th></tr>
             </thead>
@@ -100,7 +88,7 @@ export function PriceImpactReport({
                 const currentTerms = review.find(({ point }) => point.lineId === current.lineId);
                 return (
                   <tr className="border-b border-line align-top last:border-b-0" key={current.lineId ?? JSON.stringify([current.expenseId, current.productId])}>
-                    <td className="px-3 py-2.5">
+                    <td className="table-row-main px-3 py-2.5">
                       <p className="font-semibold">{current.rawName || product.name}</p>
                       <DocumentLink point={current} open={onOpenDocument} />
                       <p className="num text-xs">{quantity.format(current.quantity)} {product.unit} · {unitPrice.format(current.unitPrice)} ₽/{product.unit}</p>
@@ -111,7 +99,7 @@ export function PriceImpactReport({
                         </div>
                       )}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-3 py-2.5" data-label="Предыдущая цена">
                       <p className="num">{unitPrice.format(previous.unitPrice)} ₽/{product.unit}</p>
                       <ul className="text-xs">{documents.map((point) => <li key={point.expenseId}><DocumentLink point={point} open={onOpenDocument} /></li>)}</ul>
                       {review.some(({ point }) => point.lineId !== current.lineId) && (
@@ -128,7 +116,7 @@ export function PriceImpactReport({
                         </details>
                       )}
                     </td>
-                    <td className="num px-3 py-2.5 text-right whitespace-nowrap">{formatSignedRub(amount)}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums" data-label="Влияние">{formatSignedRub(amount)}</td>
                   </tr>
                 );
               })}
@@ -143,6 +131,16 @@ export function PriceImpactReport({
           <button className="btn" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>Далее</button>
         </div>
       )}
+      <details className="rounded-lg border border-line px-3 py-2.5 text-sm">
+        <summary className="cursor-pointer font-semibold">Как считается</summary>
+        <p className="mt-2 text-slate-600">
+          {estimated
+            ? 'База — средняя цена за последний более ранний день у того же поставщика. Средняя взвешена по количеству. Для вывода об экономии нужны сопоставимые условия и подтверждённая закупка.'
+            : 'База — последняя сопоставимая закупка этой модели по предприятию, включая закупки у других поставщиков.'}
+          {' '}Влияние строки = её сумма − количество × цена базы. Базовые счета могут быть старше выбранного периода.
+        </p>
+        <p className="mt-2 text-slate-600">Всего строк: {coverage.length} · допущено к оценке: {estimateEligibleCount} · с базой: {estimates.length} · подтверждено: {confirmed.length}</p>
+      </details>
       <CoverageList key={mode} coverage={coverage} estimated={estimated} onOpenDocument={onOpenDocument} onEditLine={onEditLine} />
     </section>
   );

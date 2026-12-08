@@ -7,6 +7,8 @@ export function Modal({
   children,
   footer,
   width = 'max-w-3xl',
+  drawer,
+  id,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -14,6 +16,8 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
+  drawer?: 'left' | 'right';
+  id?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -31,9 +35,13 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none items-end justify-center overflow-hidden bg-transparent open:flex backdrop:bg-slate-900/40 sm:items-center sm:p-6"
+      id={id}
+      className={`fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-transparent open:flex backdrop:bg-slate-900/40 ${drawer === 'left' ? 'justify-start' : drawer === 'right' ? 'justify-end' : 'items-end justify-center sm:items-center sm:p-6'}`}
       aria-modal="true"
       aria-labelledby={titleId}
+      onClick={drawer ? (event) => {
+        if (event.target === event.currentTarget) onClose();
+      } : undefined}
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -56,10 +64,10 @@ export function Modal({
         }
       }}
     >
-      <div className={`flex max-h-[96dvh] w-full ${width} flex-col rounded-t-xl border border-line bg-white sm:max-h-[92dvh] sm:rounded-xl`}>
+      <div className={`flex w-full ${width} flex-col border border-line bg-white ${drawer ? 'h-dvh shadow-xl' : 'max-h-[96dvh] rounded-t-xl sm:max-h-[92dvh] sm:rounded-xl'} ${drawer === 'right' ? 'sm:rounded-l-xl' : ''}`}>
         <header className="flex items-center justify-between gap-3 border-b border-line px-3 py-3 sm:px-5">
           <div className="min-w-0">
-            <h2 ref={heading} id={titleId} tabIndex={-1} className="text-lg leading-tight font-bold">{title}</h2>
+            <h2 ref={heading} id={titleId} tabIndex={-1} className="break-words text-lg leading-tight font-bold">{title}</h2>
             {subtitle && <p className="mt-1 text-sm text-slate-600">{subtitle}</p>}
           </div>
           <button className="btn shrink-0" onClick={onClose}>

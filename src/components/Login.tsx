@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { describeError, googleEnabled, signInWithEmail, signInWithGoogle } from '../lib/supabase';
+import { Logo } from './icons';
 
 export function Login() {
   const [email, setEmail] = useState('');
@@ -32,10 +33,10 @@ export function Login() {
   return (
     <main className="flex min-h-full items-center justify-center p-6">
       <div className="card w-full max-w-sm p-8">
-        <div className="text-lg font-bold">Закупки</div>
-        <h1 className="mt-6 text-2xl leading-tight font-bold">Вход в приложение</h1>
+        <div className="flex items-center gap-2.5 text-lg font-bold"><Logo /> Закупки</div>
+        <h1 className="mt-6 text-2xl leading-tight font-bold">Вход</h1>
         <p className="mt-3 text-sm text-slate-500">
-          Загружайте документы, проверяйте распознанные строки и следите за закупочными ценами.
+          Введите почту, чтобы получить ссылку для входа.
         </p>
 
         {sentTo ? (

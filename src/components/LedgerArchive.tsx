@@ -47,13 +47,13 @@ export function LedgerArchive({ store, cloud }: { store: DataStore; cloud: boole
 
   return <>
     <section className="card space-y-3 p-4">
-      <h2 className="text-sm font-bold">Архив документов</h2>
+      <h2 className="text-base font-bold">Документы в архиве</h2>
       {error && <p role="alert" className="text-sm text-bad">{error} <button className="link" onClick={() => setRevision((n) => n + 1)}>Повторить</button></p>}
       {records === null && !error && <p role="status" className="text-sm text-slate-600">Загрузка архива…</p>}
       {records?.length === 0 && <p className="text-sm text-slate-600">{page ? 'На этой странице нет документов.' : 'Архив пуст.'}</p>}
       {!!records?.length && <ul className="divide-y divide-line">
         {records.map((expense) => <li key={expense.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
-          <div>
+          <div className="min-w-0 wrap-anywhere">
             <p className="font-semibold">{expense.vendor}{expense.documentNumber && ` · № ${expense.documentNumber}`}</p>
             <p className="text-slate-600">{formatDate(expense.date)} · {formatRub(expense.amount)}</p>
           </div>
@@ -67,8 +67,8 @@ export function LedgerArchive({ store, cloud }: { store: DataStore; cloud: boole
         <button className="btn" disabled={records?.length !== 25} onClick={() => setPage((p) => p + 1)}>Далее</button>
       </div>}
     </section>
-    {cloud && <section className="card space-y-3 p-4">
-      <h2 className="text-sm font-bold">Последние 30 изменений реестра</h2>
+    {cloud && <details className="card space-y-3 p-4">
+      <summary className="cursor-pointer font-semibold">Последние 30 изменений реестра</summary>
       {audit.length === 0 ? <p className="text-sm text-slate-600">Записей пока нет.</p> : <ul className="divide-y divide-line">
         {audit.map((entry) => <li key={entry.id} className="py-2 text-sm">
           <details>
@@ -85,6 +85,6 @@ export function LedgerArchive({ store, cloud }: { store: DataStore; cloud: boole
           </details>
         </li>)}
       </ul>}
-    </section>}
+    </details>}
   </>;
 }

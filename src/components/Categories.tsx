@@ -72,19 +72,19 @@ export function Categories({
 
   return (
     <section className="card overflow-hidden">
-      <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div>
-          <h2 className="text-sm font-bold">Направления расходов</h2>
-          <p className="text-xs text-slate-500">Лимит сравнивается с расходом за текущий месяц</p>
+          <h2 className="text-base font-bold">Расходы и лимиты</h2>
+          <p className="text-sm text-slate-600">Текущий месяц</p>
         </div>
-        <button className="btn" onClick={() => open()}>
+        <button className="btn btn-primary" onClick={() => open()}>
           Добавить направление
         </button>
       </header>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] text-sm">
+      <div className="table-scroll adaptable-table-region" role="region" tabIndex={0} aria-label="Расходы и лимиты по направлениям">
+        <table className="adaptable-table w-full min-w-[720px] text-sm" role="table">
           <thead>
-            <tr className="border-b border-line text-left text-xs font-semibold text-slate-500">
+            <tr className="table-head border-b border-line text-left text-xs font-semibold">
               <th className="px-4 py-2 font-semibold">Название</th>
               <th className="w-44 px-4 py-2 text-right font-semibold">Расход за месяц</th>
               <th className="w-44 px-4 py-2 text-right font-semibold">Лимит в месяц</th>
@@ -106,17 +106,17 @@ export function Categories({
                       : { text: `В пределах лимита · ${Math.round((ratio ?? 0) * 100)}%`, cls: 'text-ok font-semibold' };
               return (
                 <tr key={c.id} className="border-b border-line last:border-b-0">
-                  <td className="px-4 py-2.5">
-                    <span className="flex items-center gap-2.5">
+                  <td className="table-row-main px-4 py-2.5">
+                    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: c.color }} />
-                      <span className="font-medium">{c.name}</span>
+                      <span className="min-w-0 wrap-anywhere font-semibold">{c.name}</span>
                       <span className="text-xs text-slate-400">
                         {c.isDefault ? 'базовое' : 'своё'} · {s.count} заяв.
                       </span>
                     </span>
                   </td>
-                  <td className="num px-4 py-2.5 text-right">{formatRub(s.spent)}</td>
-                  <td className="num px-4 py-2.5 text-right">{c.monthlyBudget == null ? '—' : formatRub(c.monthlyBudget)}</td>
+                  <td className="num px-4 py-2.5 text-right" data-label="Расход">{formatRub(s.spent)}</td>
+                  <td className="num px-4 py-2.5 text-right" data-label="Лимит">{c.monthlyBudget == null ? '—' : formatRub(c.monthlyBudget)}</td>
                   <td className={`px-4 py-2.5 text-[13px] ${status.cls}`}>{status.text}</td>
                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
                     <button className="link mr-3" onClick={() => open(c)}>

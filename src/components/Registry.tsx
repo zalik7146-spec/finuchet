@@ -26,9 +26,9 @@ export function Registry({
   return (
     <section className="card overflow-hidden">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
-        <h2 className="text-base font-bold">{limit ? 'Последние операции' : 'Все документы'}</h2>
-        <span className="num text-xs text-slate-600">
-          {expenses.length} шт. · {formatRub(sumAmounts(expenses))}
+        <h2 className="text-base font-bold">{limit ? 'Последние документы' : 'Реестр'}</h2>
+        <span className="text-sm text-slate-600 tabular-nums">
+          Документов: {expenses.length} · {formatRub(sumAmounts(expenses))}
         </span>
       </header>
 
@@ -39,18 +39,18 @@ export function Registry({
           ))}
         </div>
       ) : rows.length === 0 ? (
-        <div className="px-4 py-10 text-center text-sm text-slate-600">Нет операций, подходящих под фильтр</div>
+        <div className="px-4 py-9 text-center text-sm text-slate-600">Документы за выбранный период не найдены.</div>
       ) : (
-        <div className="table-scroll" role="region" tabIndex={0} aria-label="Реестр документов">
-          <table className="registry-table w-full min-w-[840px] text-sm" role="table">
+        <div className="table-scroll registry-wrap" role="region" tabIndex={0} aria-label="Реестр документов">
+          <table className="registry-table w-full min-w-[800px] text-sm" role="table">
             <thead>
               <tr className="table-head border-b border-line text-left text-xs font-semibold" role="row">
                 <th scope="col" className="w-28 px-4 py-2.5 font-semibold">Дата</th>
                 <th scope="col" className="px-4 py-2.5 font-semibold">Контрагент · назначение</th>
-                <th scope="col" className="w-56 px-4 py-2.5 font-semibold">Направление</th>
-                <th scope="col" className="w-40 px-4 py-2.5 text-right font-semibold">Сумма</th>
-                <th scope="col" className="w-36 px-4 py-2.5 font-semibold">Статус</th>
-                <th scope="col" className="w-36 px-4 py-2.5"><span className="sr-only">Действия</span></th>
+                <th scope="col" className="w-44 px-4 py-2.5 font-semibold">Направление</th>
+                <th scope="col" className="w-32 px-4 py-2.5 text-right font-semibold">Сумма</th>
+                <th scope="col" className="w-32 px-4 py-2.5 font-semibold">Статус</th>
+                <th scope="col" className="w-24 px-4 py-2.5"><span className="sr-only">Действия</span></th>
               </tr>
             </thead>
             <tbody>
@@ -58,7 +58,9 @@ export function Registry({
                 <tr key={e.id} className="border-b border-line last:border-b-0 hover:bg-slate-50/60" role="row">
                   <td className="registry-date num px-4 py-2.5 align-top text-[13px] text-slate-600" role="cell">{formatDate(e.date)}</td>
                   <td className="registry-partner max-w-0 px-4 py-2.5 align-top" role="cell">
-                    <div className="truncate font-semibold">{e.vendor}</div>
+                    <button className="registry-open link block max-w-full truncate text-left font-semibold" onClick={() => onOpen(e)}>
+                      {e.vendor || 'Без контрагента'} <span className="sr-only">· открыть документ</span>
+                    </button>
                     <div className="truncate text-[13px] text-slate-600">
                       {[e.description, e.documentNumber && `№ ${e.documentNumber}`, SOURCE_LABEL[e.sourceType]].filter(Boolean).join(' · ')}
                     </div>
@@ -91,9 +93,6 @@ export function Registry({
                     )}
                   </td>
                   <td className="registry-actions px-4 py-2.5 text-right align-top whitespace-nowrap" role="cell">
-                    <button className="link mr-3" onClick={() => onOpen(e)}>
-                      Детали
-                    </button>
                     {onDelete && <button className="link" onClick={() => onDelete(e)}>В архив</button>}
                   </td>
                 </tr>

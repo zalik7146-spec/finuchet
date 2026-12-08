@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Category, Filter, PeriodPreset } from '../types';
 import { PRESET_LABEL, periodLabel } from '../lib/filters';
 import { IconCalendar, IconChevronDown } from './icons';
@@ -9,15 +9,19 @@ export function FilterBar({
   filter,
   categories,
   onChange,
+  overview = false,
 }: {
   filter: Filter;
   categories: Category[];
   onChange: (f: Filter) => void;
+  overview?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const [periodOpen, setPeriodOpen] = useState(false);
   const periodMenu = useRef<HTMLDivElement>(null);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const fieldId = useId();
 
   useEffect(() => {
     if (!periodOpen) return;
@@ -38,8 +42,13 @@ export function FilterBar({
     const close = (e: MouseEvent) => {
       if (!menu.current?.contains(e.target as Node)) setOpen(false);
     };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
     window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [open]);
 
   const toggleCat = (id: string) =>
@@ -51,17 +60,20 @@ export function FilterBar({
   const selected = filter.categoryIds.length;
   const active = selected > 0 || filter.search.trim() !== '';
 
-  return (
-    <div className="card flex flex-wrap items-center gap-2 p-2.5" role="group" aria-label="Фильтры отчёта">
-      <div className="relative" ref={periodMenu}>
-        <button className="btn gap-2" aria-expanded={periodOpen} aria-haspopup="true" onClick={() => setPeriodOpen((o) => !o)}>
-          <IconCalendar className="text-slate-500" />
-          <span>{PRESET_LABEL[filter.preset]}</span>
-          <span className="num hidden text-xs font-normal text-slate-500 sm:inline">{periodLabel(filter)}</span>
-          <IconChevronDown className="text-slate-400" />
+  const fields = (
+    <div id={fieldId} data-expanded={mobileExpanded}
+      className={`report-filter-fields ${overview ? 'overview-filters' : 'flex flex-wrap items-center gap-2 p-2.5'}`} role="group" aria-label="Фильтры отчёта">
+      <div className="relative min-w-0" ref={periodMenu}>
+        {overview && <span className="overview-filter-label">Период</span>}
+        <button className={overview ? 'btn w-full justify-between px-2.5' : 'btn gap-2'} aria-expanded={periodOpen} aria-haspopup="true"
+          title={overview ? periodLabel(filter) : undefined} onClick={() => setPeriodOpen((o) => !o)}>
+          {!overview && <IconCalendar className="filter-calendar text-slate-500" />}
+          <span className="truncate">{PRESET_LABEL[filter.preset]}</span>
+          {!overview && <span className="filter-period-detail num hidden text-xs font-normal text-slate-500 sm:inline">{periodLabel(filter)}</span>}
+          <IconChevronDown className="shrink-0 text-slate-500" />
         </button>
         {periodOpen && (
-          <div className="card absolute top-11 left-0 z-20 w-64 max-w-[calc(100vw-3rem)] p-1.5 shadow-sm" role="menu" aria-label="Период">
+          <div className="card absolute top-full left-0 z-25 mt-1 w-64 max-w-[calc(100vw-3rem)] p-1.5 shadow-sm" role="menu" aria-label="Период">
             {PRESETS.map((p) => (
               <button
                 key={p}
@@ -87,12 +99,14 @@ export function FilterBar({
         )}
       </div>
 
-      <div className="relative" ref={menu}>
-        <button className="btn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          {selected ? `Направления: ${selected}` : 'Все направления'}
+      <div className="relative min-w-0" ref={menu}>
+        {overview && <span className="overview-filter-label">Направление</span>}
+        <button className={overview ? 'btn w-full justify-between px-2.5' : 'btn'} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <span className="truncate">{selected ? `Выбрано: ${selected}` : 'Все направления'}</span>
+          {overview && <IconChevronDown className="shrink-0 text-slate-500" />}
         </button>
         {open && (
-          <div className="card absolute top-11 left-0 z-20 max-h-72 w-64 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5 shadow-sm">
+          <div className={`filter-category-options card absolute top-full z-25 mt-1 max-h-72 w-64 max-w-[calc(100vw-3rem)] overflow-y-auto p-1.5 shadow-sm ${overview ? 'right-0' : 'left-0'}`}>
             {categories.map((c) => (
               <label key={c.id} className="flex cursor-pointer items-center gap-2.5 rounded px-2 py-1.5 text-sm hover:bg-slate-50">
                 <input type="checkbox" className="accent-[#2563EB]" checked={filter.categoryIds.includes(c.id)} onChange={() => toggleCat(c.id)} />
@@ -104,20 +118,35 @@ export function FilterBar({
         )}
       </div>
 
-      <input
-        type="search"
-        className="field !w-auto min-w-0 flex-[1_1_13rem]"
-        placeholder="Поиск по контрагенту"
-        aria-label="Поиск по контрагенту"
-        value={filter.search}
-        onChange={(e) => onChange({ ...filter, search: e.target.value })}
-      />
+      <label className={overview ? 'min-w-0' : 'min-w-0 flex-[1_1_13rem]'}>
+        {overview && <span className="overview-filter-label">Поставщик</span>}
+        <input
+          type="search"
+          className="field"
+          placeholder={overview ? 'Все поставщики' : 'Поиск по контрагенту'}
+          aria-label="Поиск по контрагенту"
+          value={filter.search}
+          onChange={(e) => onChange({ ...filter, search: e.target.value })}
+        />
+      </label>
 
-      {active && (
-        <button className="btn" onClick={() => onChange({ ...filter, categoryIds: [], search: '' })}>
+      {(active || overview) && (
+        <button className={overview ? 'btn justify-self-end border-transparent bg-transparent' : 'btn'} disabled={!active}
+          onClick={() => onChange({ ...filter, categoryIds: [], search: '' })}>
           Сбросить
         </button>
       )}
+    </div>
+  );
+  return (
+    <div className="card report-filter-panel">
+      <button type="button" className="report-filter-toggle" aria-expanded={mobileExpanded} aria-controls={fieldId}
+        onClick={() => setMobileExpanded(!mobileExpanded)}>
+        <strong>Фильтры</strong>
+        <span className="ml-auto min-w-0 truncate text-sm text-slate-600">{PRESET_LABEL[filter.preset]}{active && ' · есть отбор'}</span>
+        <IconChevronDown className={mobileExpanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
+      </button>
+      {fields}
     </div>
   );
 }

@@ -41,25 +41,24 @@ export function Purchases({
 
       {waiting.length === 0 ? (
         <div className="px-4 py-10 text-center text-sm text-slate-600">
-          Всё получено. Чтобы отслеживать поставку, отметьте у расхода «Покупка товара».
+          Нет покупок, ожидающих получения.
         </div>
       ) : (
         <ul>
           {waiting.map(({ expense: e, waitingDays }) => (
-            <li key={e.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2.5 text-sm last:border-b-0">
-              <span className="num w-24 shrink-0 text-[13px] text-slate-600">{formatDate(e.date)}</span>
-              <button className="min-w-0 flex-1 basis-56 truncate text-left hover:underline" onClick={() => setViewing(e)}>
-                <span className="font-medium">{e.vendor}</span>
-                {e.description && <span className="text-slate-500"> · {e.description}</span>}
-              </button>
-              <span className="num shrink-0 font-medium">{formatRub(e.amount)}</span>
+            <li key={e.id} className="receipt-row border-b border-line text-sm last:border-b-0">
+              <div className="min-w-0">
+                <button className="link max-w-full wrap-anywhere text-left font-semibold" onClick={() => setViewing(e)}>{e.vendor || 'Без контрагента'}</button>
+                <p className="wrap-anywhere text-[13px] text-slate-600">{formatDate(e.date)}{e.description && ` · ${e.description}`}</p>
+              </div>
+              <span className="font-semibold tabular-nums">{formatRub(e.amount)}</span>
               <span
-                className={`num w-28 shrink-0 text-right text-[13px] ${waitingDays > LONG_WAIT_DAYS ? 'font-semibold text-warn' : 'text-slate-500'}`}
+                className={`text-[13px] ${waitingDays > LONG_WAIT_DAYS ? 'font-semibold text-warn' : 'text-slate-600'}`}
               >
                 ждём {waitingDays} {plural(waitingDays, 'день', 'дня', 'дней')}
               </span>
-              <button className="btn shrink-0" onClick={() => onReceived(e)}>
-                Получено
+              <button className="btn justify-self-end" onClick={() => onReceived(e)}>
+                Отметить полученным
               </button>
             </li>
           ))}

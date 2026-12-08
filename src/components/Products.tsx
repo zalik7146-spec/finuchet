@@ -33,59 +33,51 @@ export function Products({
     });
   }, [summaries, sort, query]);
 
-  const th = (label: string, key: SortKey, cls = '') => (
-    <th className={`px-4 py-2 font-semibold ${cls}`} aria-sort={sort === key ? 'descending' : undefined}>
-      <button className={`hover:text-ink ${sort === key ? 'text-ink' : ''}`} onClick={() => setSort(key)}>
-        {label}
-        {sort === key ? ' ↓' : ''}
-      </button>
-    </th>
-  );
-
   return (
     <section className="card overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div>
-          <h2 className="text-base font-bold">Товары</h2>
-          <p className="text-sm text-slate-600">Сопоставимые цены за единицу · куплено за период: {periodLabel}</p>
+          <h2 className="text-base font-bold">Справочник товаров</h2>
+          <p className="text-sm text-slate-600">Покупки за период {periodLabel}</p>
         </div>
-        <input
-          type="search"
-          className="field max-w-64"
-          placeholder="Поиск товара"
-          aria-label="Поиск товара"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <input type="search" className="field min-w-0 flex-1 sm:w-44" placeholder="Поиск товара" aria-label="Поиск товара"
+            value={query} onChange={(e) => setQuery(e.target.value)} />
+          <select className="field w-auto max-w-full" value={sort} aria-label="Сортировка товаров" onChange={(e) => setSort(e.target.value as SortKey)}>
+            <option value="name">По названию</option><option value="change">По росту цены</option><option value="total">По сумме закупок</option>
+          </select>
+        </div>
       </header>
 
       {summaries.length === 0 ? (
         <div className="px-4 py-10 text-center text-sm text-slate-400">
           Справочник пока пуст. Товары появятся, когда вы сохраните первый счёт с позициями.
         </div>
+      ) : !rows.length ? (
+        <p className="px-4 py-9 text-center text-sm text-slate-600">По этому запросу товаров нет.</p>
       ) : (
-        <div className="table-scroll" role="region" tabIndex={0} aria-label="Таблица товаров">
-          <table className="w-full min-w-[820px] text-sm">
+        <div className="table-scroll adaptable-table-region" role="region" tabIndex={0} aria-label="Таблица товаров">
+          <table className="adaptable-table w-full min-w-[760px] text-sm" role="table">
             <thead>
               <tr className="table-head border-b border-line text-left text-xs">
-                {th('Товар', 'name')}
-                <th className="px-4 py-2 text-right font-semibold">Последняя цена</th>
-                <th className="px-4 py-2 font-semibold">Поставщик · дата</th>
-                {th('Изменение', 'change', 'text-right')}
-                {th('Куплено за период', 'total', 'text-right')}
+                <th scope="col" className="px-4 py-2 font-semibold" aria-sort={sort === 'name' ? 'ascending' : undefined}>Товар</th>
+                <th scope="col" className="px-4 py-2 text-right font-semibold">Последняя цена</th>
+                <th scope="col" className="px-4 py-2 font-semibold">Поставщик · дата</th>
+                <th scope="col" className="px-4 py-2 text-right font-semibold" aria-sort={sort === 'change' ? 'descending' : undefined}>Изменение</th>
+                <th scope="col" className="px-4 py-2 text-right font-semibold" aria-sort={sort === 'total' ? 'descending' : undefined}>Куплено за период</th>
               </tr>
             </thead>
             <tbody>
               {rows.map(({ product: p, last, changePct, boughtQuantity, documentQuantities, missingQuantityCount, boughtTotal }) => (
                 <tr key={p.id} className="cursor-pointer border-b border-line last:border-b-0 hover:bg-slate-50/60" onClick={() => onOpen(p.id)}>
-                  <td className="px-4 py-2.5">
-                    <button className="text-left font-medium hover:underline" onClick={() => onOpen(p.id)}>
+                  <td className="table-row-main px-4 py-2.5">
+                    <button className="link text-left font-semibold" onClick={(event) => { event.stopPropagation(); onOpen(p.id); }}>
                       {p.name}
                     </button>
                     <span className="text-slate-400"> · {p.unit}</span>
                   </td>
-                  <td className="num px-4 py-2.5 text-right whitespace-nowrap">{last ? `${formatRub(last.unitPrice)}/${p.unit}` : '—'}</td>
-                  <td className="px-4 py-2.5 text-[13px] text-slate-600">
+                  <td className="num px-4 py-2.5 text-right" data-label="Последняя цена">{last ? `${formatRub(last.unitPrice)}/${p.unit}` : '—'}</td>
+                  <td className="px-4 py-2.5 text-[13px] text-slate-600" data-label="Поставщик">
                     {last ? (
                       <>
                         {last.vendor} · <span className="num">{formatDate(last.date)}</span>
@@ -95,13 +87,14 @@ export function Products({
                     )}
                   </td>
                   <td
+                    data-label="Изменение"
                     className={`num px-4 py-2.5 text-right whitespace-nowrap ${
                       changePct === null ? 'text-slate-400' : changePct > 1 ? 'text-warn' : changePct < -1 ? 'text-ok' : 'text-slate-600'
                     }`}
                   >
                     {changePct === null ? '—' : `${changePct > 0 ? '+' : ''}${changePct.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`}
                   </td>
-                  <td className="num px-4 py-2.5 text-right whitespace-nowrap">
+                  <td className="num px-4 py-2.5 text-right" data-label="Куплено за период">
                     {boughtTotal > 0 || boughtQuantity > 0 || documentQuantities.length > 0 || missingQuantityCount > 0 ? (
                       <>
                         {boughtQuantity > 0 && <div>{fmtQty(boughtQuantity)} {p.unit}</div>}
