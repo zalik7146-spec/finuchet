@@ -15,7 +15,7 @@ const row = (id: string, quantity: number, price: number): ExpenseLine => ({
   docUnit: 'кг',
   baseQuantity: quantity,
   lineTotal: quantity * price,
-  meta: { confirmed: true, finalTotal: true, vat: 'gross', freight: 'excluded' },
+  meta: { confirmed: true, finalTotal: true, vat: 'gross', vatRate: 20, freight: 'excluded' },
 });
 const docs = ['2026-10-31', '2026-11-10', '2026-11-20'].map((date, i) => exp({ id: String(i), date, vendor: i === 1 ? 'Б' : 'А' }));
 test('две базы для 600 кг и ретроспективный пересчёт', () => {
@@ -43,6 +43,8 @@ test('фасовка и база НДС', () => {
   expect(comparisonIssue(a, model)).toBeNull();
   const b = { ...row('2', 100, 5), docUnit: 'шт' };
   expect(priceImpacts(pricePoints([a, b], docs), [model], new Set(['2']))[0].amount).toBe(0);
+  const differentRate = { ...b, meta: { ...b.meta, vatRate: 10 } };
+  expect(priceImpacts(pricePoints([a, differentRate], docs), [model], new Set(['2']))).toEqual([]);
   b.meta = { ...b.meta, freight: 'included' };
   expect(priceImpacts(pricePoints([a, b], docs), [model], new Set(['2']))).toEqual([]);
 });
@@ -86,6 +88,7 @@ test('единицы поставщика и неизвестная база р�
   const l = row('0', 5, 25);
   expect(comparisonIssue({ ...l, docUnit: 'л' }, flour)).toContain('коэффициент');
   expect(comparisonIssue({ ...l, meta: { confirmed: true } }, flour)).toContain('НДС');
+  expect(comparisonIssue({ ...l, meta: { ...l.meta, vatRate: undefined } }, flour)).toContain('ставку НДС');
   expect(comparisonIssue({ ...l, docUnit: 'килограмм' }, flour)).toBeNull();
 });
 
