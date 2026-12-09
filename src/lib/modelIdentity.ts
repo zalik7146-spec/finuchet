@@ -127,8 +127,15 @@ export function conflictingProductIds(lines: ExpenseLine[], products: Product[])
   return new Set([...names].filter(([, variants]) => conflictingModels(variants)).map(([id]) => id));
 }
 
+export function inconsistentQuantity(line: ExpenseLine, product?: Product): boolean {
+  return !!product && !line.meta?.service && unitName(line.docUnit) === product.unit
+    && line.docQuantity !== null && line.baseQuantity !== null
+    && Math.round(line.docQuantity * 1000) !== Math.round(line.baseQuantity * 1000);
+}
+
 export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?: Set<string>): string | null {
   if (line.meta?.service) return 'Услуга';
+  if (inconsistentQuantity(line, product)) return 'Расходится количество в одной единице измерения';
   if (product && (conflicts?.has(product.id) || conflictingModels([line.rawName, nameForPrice(line), product.name, ...product.aliases])))
     return 'Конфликт характеристик — разделите товар';
   if (!product || !line.meta?.confirmed) return 'Уточнить товар';

@@ -7,6 +7,7 @@ import { PALETTE } from '../lib/defaults';
 import { formatDate, formatRub } from '../lib/format';
 import { PriceComparison } from './PriceComparison';
 import { supplierDisplayName } from '../lib/suppliers';
+import { invoicePriceWarning, type invoicePriceWarnings } from '../lib/documentReview';
 import type { PriceImpact } from '../lib/prices';
 import { reconcileDocuments } from '../lib/reconciliation';
 import { Confirm, Label, Modal } from './ui';
@@ -22,6 +23,7 @@ export function ProductCard({
   product,
   products,
   points,
+  priceWarnings,
   lines,
   expenses,
   store,
@@ -35,6 +37,7 @@ export function ProductCard({
   product: Product;
   products: Product[];
   points: PurchasePrice[];
+  priceWarnings: ReturnType<typeof invoicePriceWarnings>;
   lines: ExpenseLine[];
   expenses: Expense[];
   store: DataStore;
@@ -100,7 +103,7 @@ export function ProductCard({
   const conflicts = useMemo(() => conflictingProductIds(lines, products), [lines, products]);
   const unresolved = rows.flatMap((line) => {
     const document = docs.get(line.expenseId);
-    const reason = comparisonIssue(line, product, conflicts);
+    const reason = invoicePriceWarning(priceWarnings, line.expenseId) || comparisonIssue(line, product, conflicts);
     return document && reason ? [{ line, document, reason }] : [];
   });
   const ids = new Set(expenses.map((e) => e.id));
@@ -123,7 +126,7 @@ export function ProductCard({
     const reconciliations = reconcileDocuments(expenses, lines);
     const eligible = revised.filter(
       (l) =>
-        reconciliations.get(l.expenseId)?.status === 'exact' && !comparisonIssue(
+        !priceWarnings.has(l.expenseId) && reconciliations.get(l.expenseId)?.status === 'exact' && !comparisonIssue(
           l,
           catalog.find((p) => p.id === l.productId),
           conflicts,
@@ -137,7 +140,7 @@ export function ProductCard({
       before: before.filter((r) => r.product.id === p.id).reduce((v, r) => v + r.amount, 0),
       after: after.filter((r) => r.product.id === p.id).reduce((v, r) => v + r.amount, 0),
     }));
-  }, [selected, destination, newName, lines, expenses, points, product, products]);
+  }, [selected, destination, newName, lines, expenses, points, product, products, priceWarnings]);
 
   const act = async (fn: () => Promise<boolean>) => {
     setBusy(true);
@@ -310,7 +313,7 @@ export function ProductCard({
                   onChange={(ev) => setSelected(ev.target.checked ? [...selected, l.id] : selected.filter((id) => id !== l.id))}
                 />{' '}
                 {l.rawName} · {e?.vendor} · {e?.date} · № {e?.documentNumber} · {l.docQuantity} {l.docUnit} ·{' '}
-                {l.baseQuantity ? formatRub(l.lineTotal / l.baseQuantity) + '/' + product.unit : 'Цена неизвестна'}
+                {l.baseQuantity && !priceWarnings.has(l.expenseId) ? formatRub(l.lineTotal / l.baseQuantity) + '/' + product.unit : 'Цена неизвестна'}
               </label>
             );
           })}

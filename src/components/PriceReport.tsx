@@ -97,8 +97,7 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
   const index = selected < 0 ? history.length - 1 : selected;
   const point = history[index];
   const previous = history[index - 1];
-  const latest = history[history.length - 1];
-  const displayed = initialDocumentId ? point : latest;
+  const displayed = point;
   const labels = new Map(history.map(p => [p.doc.id, formatBucket(p.doc.date)]));
   const choose = (i: number) => setDocId(i === history.length - 1 ? '' : history[i].doc.id);
 
@@ -109,12 +108,12 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
         <p className="mt-1 text-sm text-slate-600">{[series.terms, 'Документов: ' + history.length].filter(Boolean).join(' · ')}</p>
       </div>
       <div>
-        <div className="text-xs text-slate-600">{initialDocumentId ? 'Выбранная цена' : 'Последняя цена'} · {formatDate(displayed.doc.date)}</div>
+        <div className="text-xs text-slate-600">{initialDocumentId || index !== history.length - 1 ? 'Выбранная цена' : 'Последняя цена'} · {formatDate(displayed.doc.date)}</div>
         <div className="mt-1 text-2xl font-bold tabular-nums">{priceText(displayed.price)} <span className="text-base font-medium">₽/{unit}</span></div>
         <div className="mt-1 text-sm font-semibold"><PriceChange point={displayed} unit={unit} /></div>
       </div>
     </div>
-    <div className="mt-5 text-xs text-slate-600">Цена по заявкам, ₽/{unit}</div>
+    <div className="mt-5 text-xs text-slate-600">Цена по накладным, ₽/{unit}</div>
     {siblings.length > 1 && <div className="my-2 flex flex-wrap gap-2" role="group" aria-label="Маркировка обрези">
       {siblings.map(s => <button key={s.id} className="btn" aria-pressed={series.id === s.id}
         style={{ borderColor: series.id === s.id ? markColor(s.marking) : undefined }} onClick={() => selectLine(s.id)}>
@@ -150,14 +149,14 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
         </button>
         <div className="break-words text-xs text-slate-600">{point.doc.vendor}</div>
         {point.rawNames.some(n => n !== series.name) && <div className="mt-1 break-words text-xs text-slate-600">В накладной · {point.rawNames.join(' / ')}</div>}
-        <p className="mt-1 text-sm tabular-nums">{previous && priceText(previous.price) + ' → '}{priceText(point.price)} ₽/{unit}</p>
+        <p className="mt-1 text-sm tabular-nums">{priceText(point.total)} ₽ ÷ {point.quantity.toLocaleString('ru-RU')} {unit} = {priceText(point.price)} ₽/{unit}</p>
         {previous && <button className="link mt-1 text-left" onClick={() => onOpenDocument(previous.doc.id)}>Предыдущий документ · {formatDate(previous.doc.date)}</button>}
         <div className="mt-1 text-xs"><PriceChange point={point} unit={unit} /></div>
       </div>
       <div className="flex items-center gap-2">
-        <button className="btn" aria-label="Предыдущая заявка" disabled={!index} onClick={() => choose(index - 1)}>←</button>
+        <button className="btn" aria-label="Предыдущая накладная" disabled={!index} onClick={() => choose(index - 1)}>←</button>
         <span className="text-xs text-slate-600">{index + 1} / {history.length}</span>
-        <button className="btn" aria-label="Следующая заявка" disabled={index === history.length - 1} onClick={() => choose(index + 1)}>→</button>
+        <button className="btn" aria-label="Следующая накладная" disabled={index === history.length - 1} onClick={() => choose(index + 1)}>→</button>
       </div>
     </div>
   </section>;
@@ -237,7 +236,7 @@ export function PriceReport({ series, onOpenDocument }: { series: PositionHistor
           </button></li>;
         })}</ul>
         {!active && <p className="px-4 py-5 text-sm text-slate-600">{series.length ? 'По этому запросу и фильтру позиций нет.' :
-          'Для графика нужна строка заявки с названием, суммой, количеством и единицей измерения.'}</p>}
+          'Для графика нужна строка накладной с названием, суммой, количеством и единицей измерения.'}</p>}
         {pages > 1 && <div className="flex items-center justify-between border-t border-line px-4 py-3">
           <button className="btn" aria-label="Предыдущие позиции" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>←</button>
           <span className="text-xs text-slate-600">{currentPage + 1} / {pages}</span>

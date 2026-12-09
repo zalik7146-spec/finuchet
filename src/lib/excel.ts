@@ -1,3 +1,5 @@
+import { invoicePriceWarnings } from './documentReview';
+import { findDuplicatePairs } from './duplicates';
 import type { PositionHistory } from './positionHistory';
 import { invoicePriceReport } from './invoicePrices';
 import { coverageStatus, priceCoverage } from './priceCoverage';
@@ -55,7 +57,7 @@ const isoToUtcDate = (iso: string) => {
 
 /** Формирует .xlsx строго по переданной (уже отфильтрованной) выборке и скачивает его. */
 /** Строки листа «Позиции»: только позиции расходов из выборки, по дате документа. */
-export function buildPositionsRows(expenses: Expense[], lines: ExpenseLine[], products: Product[]): Array<Array<string | number | Date>> {
+export function buildPositionsRows(expenses: Expense[], lines: ExpenseLine[], products: Product[], warnings = invoicePriceWarnings(lines, products, findDuplicatePairs(expenses, new Set()))): Array<Array<string | number | Date>> {
   const byExpense = new Map(expenses.map((e) => [e.id, e]));
   const byProduct = new Map(products.map((p) => [p.id, p]));
   return lines
@@ -74,7 +76,7 @@ export function buildPositionsRows(expenses: Expense[], lines: ExpenseLine[], pr
         qty,
         p && qty !== '' ? p.unit : '',
         l.lineTotal,
-        typeof qty === 'number' ? Math.round((l.lineTotal / qty) * 100) / 100 : '',
+        typeof qty === 'number' && !warnings.has(e.id) ? Math.round((l.lineTotal / qty) * 100) / 100 : '',
       ];
     });
 }
@@ -87,6 +89,7 @@ export async function downloadExcel(
   products: Product[] = [],
   impacts: PriceImpact[] = [],
   estimate?: ReturnType<typeof invoicePriceReport>,
+  warnings = invoicePriceWarnings(lines, products, findDuplicatePairs(expenses, new Set())),
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
@@ -99,11 +102,11 @@ export async function downloadExcel(
   const total = sumAmounts(expenses);
   const reconciliations = reconcileDocuments(expenses, lines);
   const invoicePrices = estimate ?? invoicePriceReport(
-    lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact'),
+    lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact' && !warnings.has(line.expenseId)),
     expenses,
     new Set(expenses.map(({ id }) => id)),
   );
-  const covered = priceCoverage(expenses, lines, products, invoicePrices, impacts, reconciliations);
+  const covered = priceCoverage(expenses, lines, products, invoicePrices, impacts, reconciliations, undefined, warnings);
 
   // Листы создаются в порядке вкладок: сводка, реестр, динамика
   const summary = wb.addWorksheet('Сводка по направлениям');
@@ -189,7 +192,7 @@ export async function downloadExcel(
   autoWidth(dynamics, [3]);
 
   // --- Позиции ---
-  const positionRows = buildPositionsRows(expenses, lines, products);
+  const positionRows = buildPositionsRows(expenses, lines, products, warnings);
   if (positionRows.length) {
     const positions = wb.addWorksheet('Позиции');
     positions.addRow(['Дата', 'Поставщик', '№ документа', 'Товар', 'Позиция в документе', 'Кол-во', 'Ед.', 'Сумма по документу', 'Цена за ед.']);

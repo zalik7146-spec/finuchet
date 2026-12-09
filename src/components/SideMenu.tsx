@@ -1,5 +1,5 @@
 import { useState, type ReactElement, type SVGProps } from 'react';
-import { IconChevronDown, IconLogout, IconMore, IconSidebar, Logo } from './icons';
+import { IconChevronDown, IconLogout, IconMore, IconMenu, Logo } from './icons';
 
 export interface MenuEntry {
   label: string;
@@ -51,7 +51,7 @@ export function SideMenu({ primary, secondary, onSelect, account, onSignOut, com
             aria-label={compact ? 'Развернуть боковое меню' : 'Свернуть боковое меню'}
             title={compact ? 'Развернуть меню' : 'Свернуть меню'}
             aria-expanded={!compact} aria-controls="desktop-navigation" onClick={onToggle}>
-            <IconSidebar />
+            <IconMenu />
           </button>}
         </div>
       )}
