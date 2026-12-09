@@ -4,6 +4,7 @@ import { priceQuantity, priceTotal } from './prices';
 import { poultryPriceGroup } from './poultryPrices';
 import { freightLabel, priceBasis, vatLabel } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
+import { isShipmentCharge } from './shipmentCharges';
 
 export interface DocumentPrice {
   doc: Expense;
@@ -53,7 +54,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     const doc = documents.get(line.expenseId);
     const comparedName = nameForPrice(line);
     const raw = technicalName(comparedName);
-    if (!doc || doc.currency !== 'RUB' || !raw) continue;
+    if (!doc || doc.currency !== 'RUB' || !raw || isShipmentCharge(line, doc)) continue;
     const rawUnit = unitName(line.docUnit);
     const serviceUnit = Object.hasOwn(serviceUnits, rawUnit) ? serviceUnits[rawUnit] : undefined;
     const docUnit = serviceUnit ?? (rawUnit === 'куб' ? 'м3' : rawUnit === 'тн' ? 'т' : rawUnit);

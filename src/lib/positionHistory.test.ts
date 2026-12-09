@@ -2,6 +2,9 @@ import { expect, test } from 'vitest';
 import type { ExpenseLine, Product } from '../types';
 import { exp } from './test-helpers';
 import { positionHistories } from './positionHistory';
+import { invoicePriceReport } from './invoicePrices';
+import { pricePoints } from './prices';
+import { allocateDocuments } from './allocation';
 
 const docs = [
   exp({ id: 'a', date: '2026-09-01' }),
@@ -27,7 +30,7 @@ test('each document is a point, including the same day, weighted duplicate rows,
 });
 
 test('services in legacy invoices connect to explicit service units, with incomplete documents excluded', () => {
-  const patch = { rawName: 'Доставка', docUnit: 'рейс' };
+  const patch = { rawName: 'Работа специалиста', docUnit: 'рейс' };
   const rows = [line('a', 2, 7000, patch), line('b', 1, 9999, patch), line('b', null, 1000, patch),
     line('c', 3, 9000, { ...patch, docUnit: 'рейса', meta: { service: true } }),
     line('d', 1, 6000, { ...patch, docUnit: 'ч' })];
@@ -42,6 +45,25 @@ test('unknown packs, incompatible units and commercial terms do not create a cha
   const series = positionHistories(rows, docs, []);
   expect(series).toHaveLength(3);
   expect(series.every(s => s.history.length === 1 && s.history[0].percent === null)).toBe(true);
+});
+
+test('расходы разных отправлений учитываются в накладных без сигналов об изменении цены', () => {
+  const expenses = [exp({ id: 'a', amount: 2486 + 487 + 100 }),
+    exp({ id: 'b', amount: 221 + 30 + 110, date: '2026-12-08' })];
+  const insurance = { rawName: 'Страхование груза и срока', productId: 'legacy-insurance', baseQuantity: 1 };
+  const rows = [
+    line('a', 1, 2486, { ...insurance, docUnit: 'услуга', meta: { service: true } }),
+    line('b', 1, 221, { ...insurance, docUnit: 'услуга', meta: { service: true } }),
+    line('a', 1, 487, { ...insurance, docUnit: 'шт' }),
+    line('b', 1, 30, { ...insurance, docUnit: 'шт' }),
+    line('a', 1, 100, { rawName: 'Мука с доставкой' }), line('b', 1, 110, { rawName: 'Мука с доставкой' }),
+  ].map((row, i) => ({ ...row, id: String(i) }));
+  const history = positionHistories(rows, expenses, []);
+  expect(history.map(group => group.name)).toEqual(['Мука с доставкой']);
+  expect(history[0].history[1].delta).toBe(10);
+  expect(invoicePriceReport(rows, expenses, new Set(['b'])).impacts.map(r => r.product.name)).toEqual(['Мука с доставкой']);
+  expect(pricePoints(rows, expenses)).toEqual([]);
+  expect(allocateDocuments(expenses, rows).reduce((sum, row) => sum + row.cents, 0)).toBe(343400);
 });
 
 test('confirmed packages converted into base units compare with the same catalogue position in kilograms', () => {

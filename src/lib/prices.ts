@@ -1,6 +1,7 @@
 import { conflictingProductIds, unitName } from './modelIdentity';
 import { priceBasis } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
+import { isShipmentCharge } from './shipmentCharges';
 import type { Expense, ExpenseLine, Product } from '../types';
 
 export interface PricePoint {
@@ -48,7 +49,7 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): Purchase
   for (const line of lines) {
     if (!line.productId) continue;
     const e = documents.get(line.expenseId);
-    if (!e) continue;
+    if (!e || isShipmentCharge(line, e)) continue;
     if (line.meta) {
       if (!priceQuantity(line.baseQuantity) || !priceTotal(line.lineTotal)) continue;
       verified.push({
