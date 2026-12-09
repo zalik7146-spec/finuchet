@@ -5,7 +5,7 @@ import { lineUnitPrice, lineWarning, packingWarning, validateLine } from '../lib
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount } from '../lib/format';
-import { FREIGHT_LABEL, freightLabel, priceTermsIssues, VAT_LABEL, vatLabel } from '../lib/priceTerms';
+import { FREIGHT_LABEL, freightLabel, priceTermsIssues, VAT_LABEL, validVatRate, vatLabel } from '../lib/priceTerms';
 
 const key = (s: string) => s.trim().toLowerCase();
 
@@ -71,7 +71,7 @@ export function LinesEditor({
     const missing = lineWarning(line);
     const packing = packingWarning(line, byId.get(line.productId ?? '')?.unit ?? line.newProduct?.unit);
     const messages = [];
-    if (invalid) messages.push({ field: line.rawName.trim() ? 'lineTotal' : 'rawName', text: invalid });
+    if (invalid) messages.push({ field: line.meta?.vatRate !== undefined && !validVatRate(line.meta.vatRate) ? 'vatRate' : line.rawName.trim() ? 'lineTotal' : 'rawName', text: invalid });
     if (missing) messages.push({ field: line.productId || line.newProduct?.name.trim() ? 'baseQuantity' : 'product', text: missing });
     if (packing) messages.push({ field: 'baseQuantity', text: packing });
     return messages.map((issue) => ({ ...issue, target: `${line.key}-${issue.field}`, number: i + 1, name: line.rawName }));
@@ -117,6 +117,8 @@ export function LinesEditor({
                   className="text-left text-slate-700 hover:underline"
                   onClick={() => {
                     const field = document.getElementById(issue.target);
+                    const details = field?.closest('details');
+                    if (details) details.open = true;
                     field?.focus();
                     field?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                   }}
@@ -292,6 +294,41 @@ export function LinesEditor({
                     </td>
                     <td />
                   </tr>
+                  <tr>
+                    <td colSpan={6} className="px-3 pb-2 text-sm">
+                      <details>
+                        <summary className="cursor-pointer font-medium">
+                          {l.meta?.vat === 'none' ? 'Без НДС' : validVatRate(l.meta?.vatRate)
+                            ? 'НДС ' + l.meta.vatRate.toLocaleString('ru-RU') + '%'
+                            : 'Указать НДС вручную'}
+                        </summary>
+                        <div className="my-2 flex flex-wrap items-end gap-3">
+                            <label>
+                              НДС в сумме строки
+                              <select
+                                className="field"
+                                value={l.meta?.vat ?? ''}
+                                onChange={(e) => patch(l.key, { meta: {
+                                  ...l.meta,
+                                  vat: (e.target.value || undefined) as PriceTerms['vat'],
+                                  vatRate: e.target.value === 'none' ? undefined : l.meta?.vatRate,
+                                } })}
+                              >
+                                <option value="">Уточнить</option>
+                                {Object.entries(VAT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+                              </select>
+                            </label>
+                            {l.meta?.vat !== 'none' && <label>
+                              Ставка НДС, %
+                              <input className="field max-w-32" type="number" min={0} max={100} step="any"
+                                id={`${l.key}-vatRate`} value={l.meta?.vatRate ?? ''} placeholder="Введите %"
+                                onChange={(e) => patch(l.key, { meta: { ...l.meta, vatRate: e.target.value === '' ? undefined : e.target.valueAsNumber } })}
+                              />
+                            </label>}
+                        </div>
+                      </details>
+                    </td>
+                  </tr>
                   {!l.notGoods && (
                     <tr>
                       <td colSpan={6} className="px-3 pb-2 text-xs">
@@ -361,28 +398,6 @@ export function LinesEditor({
                                 onChange={(e) => patch(l.key, { meta: { ...l.meta, factor: Number(e.target.value) || undefined } })}
                               />
                             </label>
-                            <label>
-                              НДС в сумме строки
-                              <select
-                                className="field"
-                                value={l.meta?.vat ?? ''}
-                                onChange={(e) => patch(l.key, { meta: {
-                                  ...l.meta,
-                                  vat: (e.target.value || undefined) as PriceTerms['vat'],
-                                  vatRate: e.target.value === 'gross' ? l.meta?.vatRate : undefined,
-                                } })}
-                              >
-                                <option value="">Уточнить</option>
-                                {Object.entries(VAT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-                              </select>
-                            </label>
-                            {l.meta?.vat === 'gross' && <label>
-                              Ставка НДС, %
-                              <input className="field max-w-32" type="number" min={0} max={100} step="any"
-                                value={l.meta.vatRate ?? ''} placeholder="Уточнить"
-                                onChange={(e) => patch(l.key, { meta: { ...l.meta, vatRate: e.target.value === '' ? undefined : e.target.valueAsNumber } })}
-                              />
-                            </label>}
                             <label>
                               Доставка
                               <select

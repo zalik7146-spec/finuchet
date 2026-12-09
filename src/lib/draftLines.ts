@@ -1,4 +1,5 @@
 import type { BaseUnit, DraftLine, ExpenseLine, ExpenseLineInput, Product } from '../types';
+import { validVatRate } from './priceTerms';
 import { parseAmount } from './format';
 
 const key = (s: string) => s.trim().toLowerCase();
@@ -23,6 +24,7 @@ export function lineUnitPrice(l: DraftLine): number | null {
 
 /** Ошибки, без исправления которых позицию не сохранить. Нерешённая привязка к товару сюда не входит — см. lineWarning. */
 export function validateLine(l: DraftLine): string | null {
+  if (l.meta?.vatRate !== undefined && !validVatRate(l.meta.vatRate)) return 'Введите ставку НДС от 0 до 100%';
   if (!l.rawName.trim()) return 'Укажите название позиции';
   if (!(parseAmount(l.lineTotal) >= 0)) return 'Укажите сумму позиции';
   return null;
