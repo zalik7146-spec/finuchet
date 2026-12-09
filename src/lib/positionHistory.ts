@@ -9,6 +9,8 @@ export interface DocumentPrice {
   doc: Expense;
   rawNames: string[];
   price: number;
+  total: number;
+  quantity: number;
   delta: number | null;
   percent: number | null;
 }
@@ -95,9 +97,10 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     const history = ordered.map(({ doc, cents, millis, rawNames }, i) => {
       const prev = ordered[i - 1];
       const price = cents * 10 / millis;
-      if (!prev) return { doc, rawNames: [...rawNames], price, delta: null, percent: null };
+      const point = { doc, rawNames: [...rawNames], price, total: cents / 100, quantity: millis / 1000 };
+      if (!prev) return { ...point, delta: null, percent: null };
       const difference = Number(BigInt(cents) * BigInt(prev.millis) - BigInt(prev.cents) * BigInt(millis));
-      return { doc, rawNames: [...rawNames], price, delta: difference * 10 / millis / prev.millis, percent: difference * 100 / millis / prev.cents };
+      return { ...point, delta: difference * 10 / millis / prev.millis, percent: difference * 100 / millis / prev.cents };
     });
     if (history.length) result.push({ id, name, unit, terms, family, marking, history });
   }

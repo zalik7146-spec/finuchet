@@ -12,7 +12,7 @@ import { IconArchive, IconCalendar, IconCategories, IconMembers, IconMenu, IconO
 import { SideMenu } from './components/SideMenu';
 import { Duplicates } from './components/Duplicates';
 import { DocumentReviewQueue } from './components/DocumentReviewQueue';
-import { documentsForReview } from './lib/documentReview';
+import { documentsForReview, invoicePriceWarnings } from './lib/documentReview';
 import { findDuplicatePairs } from './lib/duplicates';
 import { parseQuantity, quantityToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
@@ -52,7 +52,7 @@ const VIEWS: { id: View; label: string; Icon: (p: SVGProps<SVGSVGElement>) => Re
 
 const PURCHASE_TABS = [
   ['registry', 'Реестр'],
-  ['review', 'К проверке'],
+  ['review', 'Сверка накладных'],
   ['awaiting', 'К получению'],
   ['products', 'Товары'],
 ] as const;
@@ -251,13 +251,14 @@ export default function App() {
   const futureExpenses = useMemo(() => registryExpenses.filter((e) => e.date > today), [registryExpenses, today]);
   const duplicatePairs = useMemo(() => findDuplicatePairs(expenses, dismissals), [expenses, dismissals]);
   const reconciliations = useMemo(() => reconcileDocuments(expenses, lines), [expenses, lines]);
+  const priceWarnings = useMemo(() => invoicePriceWarnings(lines, products, duplicatePairs), [lines, products, duplicatePairs]);
   const reviewDocuments = useMemo(
-    () => documentsForReview(actualExpenses, lines, reconciliations),
-    [actualExpenses, lines, reconciliations],
+    () => documentsForReview(actualExpenses, lines, reconciliations, priceWarnings),
+    [actualExpenses, lines, reconciliations, priceWarnings],
   );
   const reconciledLines = useMemo(
-    () => lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact'),
-    [lines, reconciliations],
+    () => lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact' && !priceWarnings.has(line.expenseId)),
+    [lines, reconciliations, priceWarnings],
   );
   const conflicts = useMemo(() => conflictingProductIds(lines, products), [lines, products]);
   const eligible = useMemo(() => {
@@ -289,8 +290,8 @@ export default function App() {
     [reconciledLines, actualExpenses, currentIds],
   );
   const coverage = useMemo(
-    () => priceCoverage(filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts),
-    [filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts],
+    () => priceCoverage(filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, priceWarnings),
+    [filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, priceWarnings],
   );
   const [openProductId, setOpenProductId] = useState<string | null>(null);
   const openProduct = openProductId ? products.find((p) => p.id === openProductId) : undefined;
@@ -313,6 +314,7 @@ export default function App() {
   /** «В прошлый раз дешевле»: сравнение строки черновика с прошлыми закупками того же товара. */
   const lineInsight = (draft: Draft, line: DraftLine) => {
     const product = line.productId ? productsById.get(line.productId) : undefined;
+    if (draft.id && priceWarnings.has(draft.id)) return null;
     if (!product || line.notGoods || !isValidIsoDate(draft.date)) return null;
     if (!line.meta?.vat || !line.meta.freight || !line.meta.finalTotal) return null;
     if (
@@ -530,7 +532,7 @@ export default function App() {
         notify('ok', 'История цен выгружена.');
         return;
       }
-      await downloadExcel(filteredExpenses, categories, reportScope, lines, products, impacts, invoicePrices);
+      await downloadExcel(filteredExpenses, categories, reportScope, lines, products, impacts, invoicePrices, priceWarnings);
       notify('ok', `Отчёт сформирован: ${filteredExpenses.length} докум. за период «${periodLabel(reportScope)}».`);
     } catch (e) {
       console.error(e);
@@ -640,7 +642,7 @@ export default function App() {
     Icon,
     href: navigationHref({ view: id, tab: purchasesTab, prices: pricesView }),
     active: id === view,
-    count: id === 'purchases' ? awaitingTotals.count : undefined,
+
   }));
   const menuProps = {
     primary: menuEntries.slice(0, 3),
@@ -738,7 +740,7 @@ export default function App() {
               <div id="purchase-panel" role="tabpanel" aria-labelledby={`purchase-tab-${purchasesTab}`} className="flex min-w-0 flex-col gap-4">
                 {showRegistryFilters && <FilterBar filter={filter} categories={categories} onChange={setFilter} />}
                 {purchasesTab === 'review' ? (
-                  <DocumentReviewQueue items={reviewDocuments} loading={loading} today={today} onView={setViewingId} onEdit={openExpense} />
+                  <DocumentReviewQueue items={reviewDocuments} loading={loading} today={today} onCompareDuplicates={() => openPurchases('registry')} onView={setViewingId} onEdit={openExpense} />
                 ) : purchasesTab === 'awaiting' ? (
                   <Purchases products={products} lines={lines} expenses={expenses} onReceived={(e) => toggleReceived(e.id, true)} />
                 ) : purchasesTab === 'products' ? (
@@ -820,8 +822,8 @@ export default function App() {
                     openPurchases('review');
                   }}
                 >
-                  <span className="font-semibold text-warn">Требуют проверки · {reviewDocuments.length}</span>
-                  <span className="font-semibold text-accent">Открыть список</span>
+                  <span className="font-semibold text-warn">Сверка накладных · {reviewDocuments.length}</span>
+                  <span className="font-semibold text-accent">Посмотреть причины →</span>
                 </a>
               )}
               {isEmpty ? (
@@ -922,6 +924,7 @@ export default function App() {
           product={openProduct}
           products={products}
           points={points}
+          priceWarnings={priceWarnings}
           lines={lines}
           expenses={expenses}
           store={store!}

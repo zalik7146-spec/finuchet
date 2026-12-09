@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { downloadOriginal, reattachOriginal } from '../lib/originals';
-import { comparisonIssue, conflictingProductIds } from '../lib/modelIdentity';
+import { inconsistentQuantity, comparisonIssue, conflictingProductIds } from '../lib/modelIdentity';
 import type { Expense, ExpenseLine, Product } from '../types';
 import { CONFIDENCE_LABEL, SOURCE_LABEL, displayFileName, formatDate, formatRub } from '../lib/format';
 import { Modal } from './ui';
@@ -93,7 +93,7 @@ export function ExpenseView({
                 {l.meta?.priceName && <small className="block">Для истории: {l.meta.priceName}</small>}
                 <br />
                 {l.meta?.category || 'Без категории'} · {p?.name || 'Уточнить товар'} · {l.baseQuantity} {p?.unit}
-                {p && l.baseQuantity ? ' · ' + formatRub(l.lineTotal / l.baseQuantity) + '/' + p.unit : ''} ·{' '}
+                {p && l.baseQuantity && !inconsistentQuantity(l, p) ? ' · ' + formatRub(l.lineTotal / l.baseQuantity) + '/' + p.unit : ''} ·{' '}
                 {reconciliation.status !== 'exact' ? unreconciledPriceReason : (comparisonIssue(l, p, conflicts) || 'Сопоставима')} ·{' '}
                 {vatLabel(l.meta)} · {freightLabel(l.meta)} ·{' '}
                 {l.meta?.finalTotal ? 'итог после скидок проверен' : 'проверьте итог после скидок'}

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine } from '../types';
-import { documentsForReview } from './documentReview';
+import { documentsForReview, invoicePriceWarnings } from './documentReview';
 import { reconcileDocuments } from './reconciliation';
 import { exp } from './test-helpers';
 
@@ -37,6 +37,20 @@ test('очередь включает документ один раз, даже
   expect(items[0].result?.differenceCents).toBe(2000);
   expect(items[0].unlinkedLines.map(({ id }) => id)).toEqual(['line-1', 'line-2']);
   expect(items[1].result?.differenceCents).toBe(-2500);
+});
+
+test('повтор номера и два разных количества в кг исключают спорную цену даже после снятия дубля', () => {
+  const product = { id: 'item', name: 'Товар', unit: 'кг' as const, aliases: [], createdAt: 0 };
+  const old = exp({ id: 'old', amount: 329440 });
+  const next = exp({ id: 'next', amount: 405129.15 });
+  const rows = [line('old', { docQuantity: 2, baseQuantity: 10, lineTotal: old.amount }),
+    line('next', { docQuantity: 166, baseQuantity: 166, lineTotal: next.amount })];
+  const warnings = invoicePriceWarnings(rows, [product], [[old, next]]);
+  expect([...warnings.keys()].sort()).toEqual(['next', 'old']);
+  expect(warnings.get('old')?.quantity).toBe(rows[0]);
+  expect(warnings.get('next')?.quantity).toBeUndefined();
+  expect([...invoicePriceWarnings(rows, [product], []).keys()]).toEqual(['old']);
+  expect(invoicePriceWarnings([{ ...rows[0], docUnit: 'кор' }], [product], []).size).toBe(0);
 });
 
 test('после исправления суммы и привязки документ уходит из очереди', () => {
