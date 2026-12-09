@@ -3,6 +3,7 @@ import { nameForPrice, technicalName, unitName } from './modelIdentity';
 import { poultryPriceGroup } from './poultryPrices';
 import { priceBasis, priceTermsIssues } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
+import { isShipmentCharge, shipmentPriceReason } from './shipmentCharges';
 import { comparePrices, priceQuantity, priceTotal, type PriceImpact, type PurchasePrice } from './prices';
 
 export interface InvoicePriceImpact extends PriceImpact {
@@ -29,7 +30,8 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     const docQuantity = line.docQuantity;
     const vendorId = supplierKey(e);
     let issue: string | null = null;
-    if (line.meta?.service) issue = 'Услуга';
+    if (isShipmentCharge(line, e)) issue = shipmentPriceReason;
+    else if (line.meta?.service) issue = 'Услуга';
     else if (e.currency !== 'RUB') issue = 'Валюта документа требует пересчёта';
     else if (!name) issue = 'Укажите наименование в накладной';
     else if (!['кг', 'шт', 'л', 'м'].includes(unit)) issue = 'Уточните единицу для сравнения по накладным';

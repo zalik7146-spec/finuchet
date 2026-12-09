@@ -1,5 +1,6 @@
 import { parseQuantity } from './draftLines';
 import { priceTermsIssues } from './priceTerms';
+import { isShipmentCharge, shipmentPriceReason } from './shipmentCharges';
 import { supplierKeyResolver } from './suppliers';
 import type { DraftLine, Expense, ExpenseLine, Product } from '../types';
 
@@ -134,6 +135,7 @@ export function inconsistentQuantity(line: ExpenseLine, product?: Product): bool
 }
 
 export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?: Set<string>): string | null {
+  if (isShipmentCharge(line)) return shipmentPriceReason;
   if (line.meta?.service) return 'Услуга';
   if (inconsistentQuantity(line, product)) return 'Расходится количество в одной единице измерения';
   if (product && (conflicts?.has(product.id) || conflictingModels([line.rawName, nameForPrice(line), product.name, ...product.aliases])))
