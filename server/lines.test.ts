@@ -55,11 +55,27 @@ test('мусор вместо массива — пустой список', () 
 
 test('распознанные условия сохраняются как подсказки, включая ставку 0', () => {
   const [recognized, unknown] = sanitizeLines([
-    line({ vatBasis: 'gross', vatRate: 0, freightBasis: 'none', discountBasis: 'applied', finalTotal: true }),
+    line({ vatBasis: 'gross', vatMark: '0%', freightBasis: 'none', discountBasis: 'applied', finalTotal: true }),
     line({ vatBasis: 'unknown', vatRate: '0', freightBasis: 'unknown', discountBasis: 'unknown' }),
   ], ids);
   expect(recognized.priceTerms).toEqual({ vat: 'gross', vatRate: 0, freight: 'none', discount: 'applied' });
   expect(unknown.priceTerms).toBeUndefined();
+});
+
+test('налоговая ставка принадлежит строке, применима к услугам и не выводится из суммы', () => {
+  const values = [
+    { vatMark: 'Налоговая ставка: 10%', vatBasis: 'gross' },
+    { vatMark: '22 %', vatBasis: 'net', notGoods: true },
+    { vatMark: '5,5%' }, { vatMark: '0%' },
+    { vatMark: 'Без налога (НДС)', vatBasis: 'none' },
+    { vatMark: '1 200,00 ₽' }, { vatMark: '10% / 22%' }, { vatMark: '101%' },
+    { vatBasis: 'gross', vatRate: 22 }, { vatBasis: 'none', vatMark: '10%' },
+  ];
+  expect(sanitizeLines(values.map(line), ids).map(l => l.priceTerms)).toEqual([
+    { vat: 'gross', vatRate: 10 }, { vat: 'net', vatRate: 22 },
+    { vatRate: 5.5 }, { vatRate: 0 }, { vat: 'none' },
+    undefined, undefined, undefined, { vat: 'gross' }, undefined,
+  ]);
 });
 
 test('linesMismatch: расхождение 1,50 ₽ — да, 0,40 ₽ — нет', () => {

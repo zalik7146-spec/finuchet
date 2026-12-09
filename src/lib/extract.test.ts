@@ -1,5 +1,26 @@
-import { expect, test } from 'vitest';
-import { validateFile } from './extract';
+import { expect, test, vi } from 'vitest';
+import { draftLinesToInput } from './draftLines';
+import { extractExpenses, validateFile } from './extract';
+
+test('черновик заполняет НДС построчно, сохраняет исправление и исходный результат', async () => {
+  const conditions = [{ vat: 'gross', vatRate: 10 }, { vatRate: 0 }, { vat: 'none' }, {}];
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [{
+    date: '2026-12-09', amount: 40, lines: conditions.map(priceTerms => ({
+      rawName: 'Позиция', docQuantity: 1, docUnit: 'шт', baseQuantity: 1, lineTotal: 10, priceTerms,
+    })),
+  }] })));
+  try {
+    const [draft] = await extractExpenses({ file: new File(['scan'], 'invoice.png', { type: 'image/png' }) }, [], []);
+    expect(draft.lines.map(l => [l.meta?.vat, l.meta?.vatRate])).toEqual([
+      ['gross', 10], [undefined, 0], ['none', undefined], [undefined, undefined],
+    ]);
+    draft.lines[0].meta!.vatRate = 5;
+    const saved = draftLinesToInput(draft.lines, new Map());
+    expect(saved[0].meta).toMatchObject({ vatRate: 5, recognized: { priceTerms: { vatRate: 10 } } });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 

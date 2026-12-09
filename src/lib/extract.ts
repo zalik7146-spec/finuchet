@@ -61,6 +61,8 @@ function toDraftLine(l: ExtractedLine): DraftLine {
   return {
     key: newKey(),
     meta: {
+      ...(l.priceTerms?.vat && { vat: l.priceTerms.vat }),
+      ...(l.priceTerms?.vatRate !== undefined && { vatRate: l.priceTerms.vatRate }),
       recognized: {
         rawName: l.rawName,
         docQuantity: l.docQuantity,

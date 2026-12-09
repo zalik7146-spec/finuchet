@@ -27,6 +27,21 @@ const positive = (v: unknown, digits: number) => {
   return Math.round(n * k) / k;
 };
 
+/** Разбирает только отметку ставки, отдельно от суммы налога и базы строки. */
+function readVat(mark: unknown, basis: unknown): RecognizedPriceTerms {
+  const value = str(mark, 100).toLowerCase().replace(/\s+/g, ' ').trim();
+  const exempt = /^(?:без ндс|без налога \(ндс\)|(?:ндс )?не облагается(?: ндс)?|не подлежит обложению ндс)[.]?$/.test(value);
+  if (exempt) return basis === 'gross' || basis === 'net' ? {} : { vat: 'none' };
+  const terms: RecognizedPriceTerms = {};
+  if (basis === 'gross' || basis === 'net') terms.vat = basis;
+  const match = /^(?:(?:налоговая ставка|ставка(?: ндс)?|ндс)\s*[:=]?\s*)?(\d{1,3}(?:[.,]\d{1,2})?)\s*%?$/.exec(value);
+  if (match && basis !== 'none') {
+    const rate = Number(match[1].replace(',', '.'));
+    if (validVatRate(rate)) terms.vatRate = rate;
+  }
+  return terms;
+}
+
 /** Проверяет строки документа из ответа модели: выдуманные id товаров, нулевые количества и мусор отбрасываются. */
 export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedLine[] {
   if (!Array.isArray(raw)) return [];
@@ -39,10 +54,8 @@ export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedL
     const notGoods = o.notGoods === true;
     const id = str(o.productId, 80);
     const unit = str(o.suggestedUnit, 5);
-    const priceTerms: RecognizedPriceTerms = {};
+    const priceTerms = readVat(o.vatMark, o.vatBasis);
     if (!notGoods) {
-      if (o.vatBasis === 'gross' || o.vatBasis === 'net' || o.vatBasis === 'none') priceTerms.vat = o.vatBasis;
-      if (priceTerms.vat === 'gross' && validVatRate(o.vatRate)) priceTerms.vatRate = o.vatRate;
       if (o.freightBasis === 'included' || o.freightBasis === 'excluded' || o.freightBasis === 'none') priceTerms.freight = o.freightBasis;
       if (o.discountBasis === 'applied' || o.discountBasis === 'none') priceTerms.discount = o.discountBasis;
     }

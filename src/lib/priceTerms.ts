@@ -18,7 +18,7 @@ export const validVatRate = (value: unknown): value is number =>
 export function priceTermsIssues(terms?: PriceTerms): string[] {
   const issues: string[] = [];
   if (!terms?.vat || !Object.hasOwn(VAT_LABEL, terms.vat)) issues.push('базу НДС');
-  else if (terms.vat === 'gross' && !validVatRate(terms.vatRate)) issues.push('ставку НДС');
+  if (terms?.vat !== 'none' && !validVatRate(terms?.vatRate)) issues.push('ставку НДС');
   if (!terms?.freight || !Object.hasOwn(FREIGHT_LABEL, terms.freight)) issues.push('условия доставки');
   if (!terms?.finalTotal) issues.push('итог после скидок');
   return issues;
@@ -27,14 +27,14 @@ export function priceTermsIssues(terms?: PriceTerms): string[] {
 /** Известные разные условия нельзя смешивать в одном ряду цен. */
 export function priceBasis(terms?: PriceTerms): string {
   const vat = terms?.vat ?? '';
-  const rate = vat === 'gross' && validVatRate(terms?.vatRate) ? `@${terms.vatRate}` : '';
+  const rate = vat !== 'none' && validVatRate(terms?.vatRate) ? `@${terms.vatRate}` : '';
   return `${vat}${rate}/${terms?.freight ?? ''}`;
 }
 
 export function vatLabel(terms?: PriceTerms): string {
-  if (!terms?.vat) return 'НДС требует уточнения';
-  const rate = terms.vat === 'gross' && validVatRate(terms.vatRate) ? ` · ${terms.vatRate.toLocaleString('ru-RU')}%` : '';
-  return (VAT_LABEL[terms.vat] ?? 'НДС требует уточнения') + rate;
+  const rate = terms?.vat !== 'none' && validVatRate(terms?.vatRate) ? `${terms.vatRate.toLocaleString('ru-RU')}%` : '';
+  if (!terms?.vat) return rate ? `НДС ${rate} · уточните, включён ли в сумму` : 'НДС требует уточнения';
+  return VAT_LABEL[terms.vat] + (rate ? ' · ' + rate : '');
 }
 
 export function freightLabel(terms?: PriceTerms): string {
