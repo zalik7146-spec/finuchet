@@ -1,7 +1,8 @@
 import { Fragment, useId, type ReactNode } from 'react';
 import { BASE_UNITS, type BaseUnit, type DraftLine, type PriceTerms, type Product } from '../types';
 import { emptyLine } from '../lib/extract';
-import { lineUnitPrice, lineWarning, packingWarning, validateLine } from '../lib/draftLines';
+import { lineUnitPrice, lineWarning, packingWarning, parseQuantity, quantityToInput, validateLine } from '../lib/draftLines';
+import { unitName } from '../lib/modelIdentity';
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount } from '../lib/format';
@@ -52,6 +53,9 @@ export function LinesEditor({
     if (updated.productId !== l.productId || updated.rawName !== l.rawName) {
       updated.meta = { ...updated.meta, priceName: undefined };
     }
+    if (updated.rawName !== l.rawName && updated.newProduct?.name === l.rawName.trim()) {
+      updated.newProduct = { ...updated.newProduct, name: updated.rawName.trim() };
+    }
     return updated;
   }));
   const remove = (k: string) => onChange(lines.filter((l) => l.key !== k));
@@ -59,8 +63,13 @@ export function LinesEditor({
   /** Ввод в поле «Товар»: точное совпадение — товар из справочника, иначе новый товар с этим названием. */
   const setProductText = (l: DraftLine, text: string) => {
     const found = byName.get(key(text));
-    if (found) patch(l.key, { meta: { ...l.meta, confirmed: true }, productId: found.id, newProduct: undefined, notGoods: false });
-    else patch(l.key, { productId: null, notGoods: false, newProduct: { name: text, unit: l.newProduct?.unit ?? 'кг' } });
+    const resolved = { catalogIssue: undefined, candidate: undefined, notGoods: false };
+    if (found) patch(l.key, {
+      ...resolved, meta: { ...l.meta, confirmed: true, factor: found.id === l.productId ? l.meta?.factor : undefined },
+      productId: found.id, newProduct: undefined,
+      baseQuantity: !l.baseQuantity.trim() && unitName(l.docUnit) === found.unit ? quantityToInput(parseQuantity(l.docQuantity)) : l.baseQuantity,
+    });
+    else patch(l.key, { ...resolved, productId: null, newProduct: { name: text, unit: l.newProduct?.unit ?? 'кг' } });
   };
 
   const lineAmounts = lines.map((line) => parseAmount(line.lineTotal));
@@ -69,10 +78,10 @@ export function LinesEditor({
   const issues = lines.flatMap((line, i) => {
     const invalid = validateLine(line);
     const missing = lineWarning(line);
-    const packing = packingWarning(line, byId.get(line.productId ?? '')?.unit ?? line.newProduct?.unit);
+    const packing = packingWarning(line, (byId.get(line.productId ?? '')?.unit ?? line.newProduct?.unit) || undefined);
     const messages = [];
     if (invalid) messages.push({ field: line.meta?.vatRate !== undefined && !validVatRate(line.meta.vatRate) ? 'vatRate' : line.rawName.trim() ? 'lineTotal' : 'rawName', text: invalid });
-    if (missing) messages.push({ field: line.productId || line.newProduct?.name.trim() ? 'baseQuantity' : 'product', text: missing });
+    if (missing) messages.push({ field: line.productId || line.newProduct?.unit ? 'baseQuantity' : line.newProduct?.name.trim() ? 'newUnit' : 'product', text: missing });
     if (packing) messages.push({ field: 'baseQuantity', text: packing });
     return messages.map((issue) => ({ ...issue, target: `${line.key}-${issue.field}`, number: i + 1, name: line.rawName }));
   });
@@ -155,7 +164,7 @@ export function LinesEditor({
             {lines.map((l) => {
               const candidate = !l.productId && !l.notGoods ? suggest(l) : undefined;
               const product = l.productId ? (byId.get(l.productId) ?? null) : null;
-              const unit: BaseUnit | null = product?.unit ?? l.newProduct?.unit ?? null;
+              const unit = product?.unit ?? l.newProduct?.unit;
               const missingTerms = priceTermsIssues(l.meta);
               const focusTerms = !!focusLineId && l.savedId === focusLineId;
               const price = l.notGoods ? null : lineUnitPrice(l);
@@ -193,7 +202,7 @@ export function LinesEditor({
                           onChange={(e) => setProductText(l, e.target.value)}
                         />
                       )}
-                      {candidate && byName.has(key(candidate)) && (
+                      {candidate && byName.has(key(candidate)) && !l.newProduct && (
                         <button className="link mt-1 text-left text-xs" onClick={() => setProductText(l, candidate)}>
                           Выбрать из справочника: {candidate}
                         </button>
@@ -272,9 +281,11 @@ export function LinesEditor({
                                 <select
                                   className="rounded border border-line bg-white px-1 text-xs"
                                   value={l.newProduct.unit}
+                                  id={`${l.key}-newUnit`}
                                   aria-label="Единица нового товара"
-                                  onChange={(e) => patch(l.key, { newProduct: { name: l.newProduct!.name, unit: e.target.value as BaseUnit } })}
+                                  onChange={(e) => patch(l.key, { newProduct: { name: l.newProduct!.name, unit: e.target.value as BaseUnit | '' } })}
                                 >
+                                  <option value="">Уточнить</option>
                                   {BASE_UNITS.map((u) => (
                                     <option key={u}>{u}</option>
                                   ))}

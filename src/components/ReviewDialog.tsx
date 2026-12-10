@@ -259,7 +259,7 @@ export function ReviewDialog({
                     />
                     {err.vendor && <span className="mt-1 block text-xs text-bad">{err.vendor}</span>}
                   </Label>
-                  <Label text="Подтверждённый ИНН" className="col-span-2 lg:col-span-3">
+                  <Label text="ИНН поставщика" className="col-span-2 lg:col-span-3">
                     <input
                       className="field"
                       value={d.vendorInn ?? ''}
@@ -320,7 +320,7 @@ export function ReviewDialog({
 
                 <LinesEditor
                   focusLineId={focusLineId}
-                  suggest={(line) => matchingModel(line, d.vendor, d.vendorInn, products, savedLines, expenses)?.name || line.candidate}
+                  suggest={(line) => line.candidate || (mode === 'edit' ? matchingModel(line, d.vendor, d.vendorInn, products, savedLines, expenses)?.name : undefined)}
                   lines={d.lines}
                   products={products}
                   amount={parseAmount(d.amount) || 0}

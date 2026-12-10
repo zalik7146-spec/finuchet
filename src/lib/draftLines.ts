@@ -33,7 +33,9 @@ export function validateLine(l: DraftLine): string | null {
 /** Предупреждение о данных для подтверждённого сравнения. */
 export function lineWarning(l: DraftLine): string | null {
   if (l.notGoods) return null;
+  if (l.catalogIssue) return l.catalogIssue;
   if (!l.productId && !l.newProduct?.name.trim()) return 'Для подтверждённого сравнения укажите товар';
+  if (!l.productId && !l.newProduct?.unit) return 'Укажите единицу нового товара';
   if (parseQuantity(l.baseQuantity) === null) return 'Нет количества — цена за единицу не посчитается';
   return null;
 }
@@ -52,13 +54,16 @@ export function linesForSave(
 
 /** Новые товары из всех черновиков пакета: без повторов (без учёта регистра) и без тех, что уже есть в справочнике. */
 export function newProductsToCreate(lineGroups: DraftLine[][], products: Product[]): Array<{ name: string; unit: BaseUnit }> {
-  const known = new Set(products.map((p) => key(p.name)));
+  const known = new Map(products.map((p) => [key(p.name), p.unit]));
   const out = new Map<string, { name: string; unit: BaseUnit }>();
   for (const l of lineGroups.flat()) {
-    if (l.notGoods || l.productId || !l.newProduct) continue;
+    if (l.notGoods || l.productId || !l.newProduct?.unit) continue;
     const name = l.newProduct.name.trim();
-    if (!name || known.has(key(name)) || out.has(key(name))) continue;
-    out.set(key(name), { name, unit: l.newProduct.unit });
+    if (!name) continue;
+    const id = key(name);
+    const unit = known.get(id) ?? out.get(id)?.unit;
+    if (unit && unit !== l.newProduct.unit) throw new Error(`У товара «${name}» указаны разные единицы. Проверьте позицию.`);
+    if (!unit) out.set(id, { name, unit: l.newProduct.unit });
   }
   return [...out.values()];
 }
@@ -66,7 +71,7 @@ export function newProductsToCreate(lineGroups: DraftLine[][], products: Product
 /** Строки черновика → позиции для сохранения. idByName — id товаров по названию в нижнем регистре. */
 export function draftLinesToInput(lines: DraftLine[], idByName: Map<string, string>): ExpenseLineInput[] {
   return lines.map((l, position) => {
-    const productId = l.notGoods ? null : (l.productId ?? (l.newProduct ? (idByName.get(key(l.newProduct.name)) ?? null) : null));
+    const productId = l.notGoods ? null : (l.productId ?? (l.newProduct?.unit ? (idByName.get(key(l.newProduct.name)) ?? null) : null));
     return {
       id: l.savedId,
       position,

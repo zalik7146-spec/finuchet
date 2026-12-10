@@ -54,6 +54,7 @@ interface ExtractedLine {
   notGoods: boolean;
   suggestedName: string;
   suggestedUnit: BaseUnit | '';
+  sku?: string;
   priceTerms?: RecognizedPriceTerms;
 }
 
@@ -63,6 +64,7 @@ function toDraftLine(l: ExtractedLine): DraftLine {
     meta: {
       ...(l.priceTerms?.vat && { vat: l.priceTerms.vat }),
       ...(l.priceTerms?.vatRate !== undefined && { vatRate: l.priceTerms.vatRate }),
+      ...(l.sku && { sku: l.sku }),
       recognized: {
         rawName: l.rawName,
         docQuantity: l.docQuantity,
@@ -75,7 +77,7 @@ function toDraftLine(l: ExtractedLine): DraftLine {
     rawName: l.rawName,
     productId: l.productId,
     notGoods: l.notGoods,
-    newProduct: !l.notGoods && !l.productId && l.suggestedName ? { name: l.suggestedName, unit: l.suggestedUnit || 'шт' } : undefined,
+    newProduct: !l.notGoods && !l.productId && l.suggestedName && l.suggestedUnit ? { name: l.suggestedName, unit: l.suggestedUnit } : undefined,
     docQuantity: quantityToInput(l.docQuantity),
     docUnit: l.docUnit,
     baseQuantity: quantityToInput(l.baseQuantity),
@@ -85,6 +87,7 @@ function toDraftLine(l: ExtractedLine): DraftLine {
 
 interface ExtractedItem {
   vendor: string;
+  vendorInn?: string;
   date: string;
   amount: number;
   description: string;
@@ -140,6 +143,7 @@ export async function extractExpenses(
     date: it.date,
     amount: amountToInput(it.amount),
     vendor: it.vendor,
+    vendorInn: it.vendorInn,
     description: it.description,
     documentNumber: it.documentNumber,
     categoryId: it.categoryId,

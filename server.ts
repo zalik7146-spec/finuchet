@@ -121,7 +121,7 @@ function buildPrompt(categories: CategoryRef[], products: ProductRef[], text: st
     '- Каждый отдельный документ, чек или платёж — отдельный элемент items. Один счёт с несколькими позициями — это один расход с итоговой суммой к оплате (с НДС), кратко перечисли позиции в description.',
     '- amount — итоговая сумма в российских рублях, число больше нуля, с копейками.',
     `- date — дата документа в формате YYYY-MM-DD. Сегодня ${documentDay()} (МСК); если год не указан, выбери ближайшую прошедшую дату. Если даты нет вовсе — сегодняшняя.`,
-    '- vendor — контрагент (поставщик, продавец). Если неизвестен — пустая строка.',
+    '- vendor — контрагент (поставщик, продавец). Если неизвестен — пустая строка. vendorInn — ИНН именно продавца, если явно указан и читается. ИНН покупателя не используй.',
     '- documentNumber — номер счёта, чека или накладной; если нет — пустая строка.',
     '- description — краткое назначение платежа на русском, до 200 символов.',
     '- categoryId — строго один из id направлений из списка ниже, наиболее подходящий по смыслу.',
@@ -129,7 +129,7 @@ function buildPrompt(categories: CategoryRef[], products: ProductRef[], text: st
     '- Если расходов нет, верни пустой список items.',
     '',
     'Позиции (lines) — каждая строка товаров или услуг документа:',
-    '- rawName — название строки как в документе.',
+    '- rawName — полное название строки как в документе. Сохраняй сорт, марку, модель, размеры и фасовку. sku — артикул поставщика из отдельной колонки этой строки, если он читается.',
     '- docQuantity и docUnit — количество и единица как в документе (например 10 и «меш»); если не указаны — 0 и пустая строка.',
     '- lineTotal — сумма строки С НДС. Если в документе цены без НДС, а НДС указан итогом, добавь НДС к строке по её ставке (если ставка указана у строки), иначе пропорционально сумме строки; тогда confidence не выше medium.',
     '- Для каждой позиции, включая услуги, прочитай ставку из её ячейки «НДС», «Ставка НДС» или «Налоговая ставка». Скопируй значение ставки в vatMark дословно (например «10%», «0%», «без НДС»). Число без знака % бери только из колонки ставки. Используй общую ставку для нескольких строк лишь когда документ явно указывает, что она действует для всех этих строк. При разных ставках сопоставляй по строкам. Денежная сумма НДС, итог по группе ставок и цена без НДС не являются ставкой. Если ставка отсутствует, противоречива или неразборчива, пропусти vatMark. Не вычисляй её и не подставляй по товару или дате.',
@@ -139,7 +139,7 @@ function buildPrompt(categories: CategoryRef[], products: ProductRef[], text: st
     '- notGoods — true для услуг, доставки, работ, аренды, возвратной тары. Страхование, упаковка и отслеживание конкретного груза также являются услугами, даже если в накладной стоит «шт». Отдельно проданный упаковочный материал — товар.',
     '- productId — id товара из справочника ниже, если это тот же товар (с учётом сокращений, сорта, фасовки и других названий); иначе пустая строка.',
     '- baseQuantity — количество в базовой единице товара: для товара из справочника — в его единице; для нового — в suggestedUnit. Пример: 10 мешков по 50 кг для товара в кг → 500. Если пересчитать нельзя — 0.',
-    '- suggestedName и suggestedUnit — только для товара, которого нет в справочнике: короткое общее название без поставщика и фасовки (например «Мука пшеничная в/с») и единица из списка: кг, л, шт, м, уп. Иначе пустые строки.',
+    '- suggestedName и suggestedUnit — только для товара вне справочника. Название сохраняет модель, сорт, размеры и фасовку; единица из списка: кг, л, шт, м, уп. При сомнении оставь единицу пустой.',
     '',
     'Направления расходов:',
     ...categories.map((c) => `- id: ${c.id} — ${c.name}`),
@@ -162,12 +162,14 @@ function sanitizeItems(raw: unknown, categories: CategoryRef[], productIds: Set<
       const date = str(o.date, 10);
       const dateValid = isValidIsoDate(date);
       const vendor = str(o.vendor, 120);
+      const vendorInn = str(o.vendorInn, 32).replace(/\s+/gu, '');
       const raw = str(o.confidence, 10);
       const modelConfidence: Confidence = raw === 'high' || raw === 'medium' ? raw : 'low';
       const lines = sanitizeLines(o.lines, productIds);
       return {
         lines,
         vendor: shortenVendor(vendor),
+        ...(/^(?:\d{10}|\d{12})$/.test(vendorInn) && { vendorInn }),
         date: dateValid ? date : documentDay(),
         amount,
         description: str(o.description, 500),
@@ -256,6 +258,7 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
             required: ['vendor', 'date', 'amount', 'description', 'documentNumber', 'categoryId', 'confidence', 'lines'],
             properties: {
               vendor: { type: Type.STRING },
+              vendorInn: { type: Type.STRING },
               date: { type: Type.STRING, description: 'YYYY-MM-DD' },
               amount: { type: Type.NUMBER },
               description: { type: Type.STRING },
@@ -269,6 +272,7 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
                   required: ['rawName', 'docQuantity', 'docUnit', 'lineTotal', 'notGoods', 'productId', 'baseQuantity', 'suggestedName', 'suggestedUnit'],
                   properties: {
                     rawName: { type: Type.STRING },
+                    sku: { type: Type.STRING },
                     docQuantity: { type: Type.NUMBER },
                     docUnit: { type: Type.STRING },
                     lineTotal: { type: Type.NUMBER },
