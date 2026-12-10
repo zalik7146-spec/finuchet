@@ -28,7 +28,7 @@ export function priceCoverage(
     const reconciliation = reconciliations.get(document.id)?.status !== 'exact' ? unreconciledPriceReason : null;
     const hold = invoicePriceWarning(warnings, document.id);
     const estimateIssue = reconciliation || hold || (estimate.eligibleIds.has(line.id) ? null : estimate.exclusions.get(line.id) ?? 'Строка не допущена к оценке');
-    const confirmedIssue = reconciliation || hold || comparisonIssue(line, product, conflicts);
+    const confirmedIssue = reconciliation || hold || comparisonIssue(line, product, conflicts, document);
     return [{
       document, line, product, estimateIssue, confirmedIssue,
       estimateCompared: estimated.has(line.id),

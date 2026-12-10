@@ -4,6 +4,10 @@ import { toCents, validAmount } from './money';
 const money = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const moneyShort = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
 
+export const priceText = (n: number) => Math.abs(n) > 0 && Math.abs(n) < 0.01
+  ? n.toLocaleString('ru-RU', { maximumSignificantDigits: 2 })
+  : money.format(n);
+
 export const formatRub = (n: number) => `${money.format(n)} ₽`;
 export const formatSignedRub = (n: number) => (n > 0 ? '+' : '') + formatRub(n);
 export const formatRubShort = (n: number) => moneyShort.format(n);

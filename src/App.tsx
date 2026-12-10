@@ -263,8 +263,12 @@ export default function App() {
   const conflicts = useMemo(() => conflictingProductIds(lines, products), [lines, products]);
   const eligible = useMemo(() => {
     const catalog = new Map(products.map((p) => [p.id, p]));
-    return reconciledLines.filter((l) => !comparisonIssue(l, catalog.get(l.productId ?? ''), conflicts));
-  }, [products, reconciledLines, conflicts]);
+    const documents = new Map(actualExpenses.map((expense) => [expense.id, expense]));
+    return reconciledLines.filter((line) => {
+      const document = documents.get(line.expenseId);
+      return document && !comparisonIssue(line, catalog.get(line.productId ?? ''), conflicts, document);
+    });
+  }, [products, actualExpenses, reconciledLines, conflicts]);
   const points = useMemo(() => pricePoints(eligible, actualExpenses), [eligible, actualExpenses]);
   const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const pointsByProduct = useMemo(() => {

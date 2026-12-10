@@ -1,6 +1,6 @@
 import { parseQuantity } from './draftLines';
 import { priceTermsIssues } from './priceTerms';
-import { isShipmentCharge, shipmentPriceReason } from './shipmentCharges';
+import { priceExclusion } from './priceExclusions';
 import { supplierKeyResolver } from './suppliers';
 import type { DraftLine, Expense, ExpenseLine, Product } from '../types';
 
@@ -134,8 +134,9 @@ export function inconsistentQuantity(line: ExpenseLine, product?: Product): bool
     && Math.round(line.docQuantity * 1000) !== Math.round(line.baseQuantity * 1000);
 }
 
-export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?: Set<string>): string | null {
-  if (isShipmentCharge(line)) return shipmentPriceReason;
+export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?: Set<string>, document?: Pick<Expense, 'categoryId' | 'categoryName'>): string | null {
+  const exclusion = priceExclusion(line, document);
+  if (exclusion) return exclusion;
   if (line.meta?.service) return 'Услуга';
   if (inconsistentQuantity(line, product)) return 'Расходится количество в одной единице измерения';
   if (product && (conflicts?.has(product.id) || conflictingModels([line.rawName, nameForPrice(line), product.name, ...product.aliases])))

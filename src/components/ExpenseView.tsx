@@ -94,7 +94,7 @@ export function ExpenseView({
                 <br />
                 {l.meta?.category || 'Без категории'} · {p?.name || 'Уточнить товар'} · {l.baseQuantity} {p?.unit}
                 {p && l.baseQuantity && !inconsistentQuantity(l, p) ? ' · ' + formatRub(l.lineTotal / l.baseQuantity) + '/' + p.unit : ''} ·{' '}
-                {reconciliation.status !== 'exact' ? unreconciledPriceReason : (comparisonIssue(l, p, conflicts) || 'Сопоставима')} ·{' '}
+                {reconciliation.status !== 'exact' ? unreconciledPriceReason : (comparisonIssue(l, p, conflicts, e) || 'Сопоставима')} ·{' '}
                 {vatLabel(l.meta)} · {freightLabel(l.meta)} ·{' '}
                 {l.meta?.finalTotal ? 'итог после скидок проверен' : 'проверьте итог после скидок'}
               </p>

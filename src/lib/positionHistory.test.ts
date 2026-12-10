@@ -47,6 +47,27 @@ test('unknown packs, incompatible units and commercial terms do not create a cha
   expect(series.every(s => s.history.length === 1 && s.history[0].percent === null)).toBe(true);
 });
 
+test('одинаковые видимые цены не порождают сигнал из-за округления суммы', () => {
+  const rows = [line('a', 141096, 1613246.71), line('b', 105822, 1209935.04)];
+  const history = positionHistories(rows, docs, [])[0].history;
+  expect(history[0].price).not.toBe(history[1].price);
+  expect(history[1]).toMatchObject({ delta: 0, percent: 0 });
+});
+
+test('коммуналка, проектный ремонт и зелень без состава остаются расходами', () => {
+  const expense = exp({ id: 'a', amount: 125 });
+  const rows = [
+    line('a', 1, 25, { id: 'power', rawName: 'Электроэнергия 1я цен. кат.', docUnit: 'кВт.ч' }),
+    line('a', 1, 25, { id: 'water', rawName: 'Водоотведение', docUnit: 'м3' }),
+    line('a', 1, 25, { id: 'repair', rawName: 'Ремонт весов', docUnit: 'шт' }),
+    line('a', 1, 25, { id: 'assortment', rawName: 'Зелень в ассортименте' }),
+    line('a', 1, 25, { id: 'gas', rawName: 'Смесь газовая (N2/CO2)', docUnit: 'шт' }),
+  ];
+  expect(positionHistories(rows, [expense], []).map(x => x.name)).toEqual(['Смесь газовая (N2/CO2)']);
+  expect([...invoicePriceReport(rows, [expense], new Set(['a'])).eligibleIds]).toEqual(['gas']);
+  expect(allocateDocuments([expense], rows).map(x => x.cents)).toEqual([2500, 2500, 2500, 2500, 2500]);
+});
+
 test('расходы разных отправлений учитываются в накладных без сигналов об изменении цены', () => {
   const expenses = [exp({ id: 'a', amount: 2486 + 487 + 100 }),
     exp({ id: 'b', amount: 221 + 30 + 110, date: '2026-12-08' })];
