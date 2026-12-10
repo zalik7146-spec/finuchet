@@ -14,13 +14,14 @@ import { Duplicates } from './components/Duplicates';
 import { DocumentReviewQueue } from './components/DocumentReviewQueue';
 import { documentsForReview, invoicePriceWarnings } from './lib/documentReview';
 import { findDuplicatePairs } from './lib/duplicates';
-import { parseQuantity, quantityToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
+import { parseQuantity, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
 import { positionHistories } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
 import { priceCoverage } from './lib/priceCoverage';
 import { priceBasis } from './lib/priceTerms';
-import { matchModelAndQuantity, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
+import { comparisonIssue, conflictingProductIds } from './lib/modelIdentity';
+import { prefillRecognizedLine } from './lib/recognitionCatalog';
 import { reconcileDocuments } from './lib/reconciliation';
 import { fileDigest, stageOriginal, syncOriginal } from './lib/originals';
 import { LedgerArchive } from './components/LedgerArchive';
@@ -379,16 +380,7 @@ export default function App() {
       for (const [index, draft] of drafts.entries()) {
         draft.sourceHash = hash;
         draft.importKey = hash ? hash + '-' + index : undefined;
-        for (const line of draft.lines) {
-          if (line.notGoods) continue;
-          const match = matchModelAndQuantity(line, draft.vendor, draft.vendorInn, products, lines, expenses);
-          const suggestion = line.productId ? productsById.get(line.productId) : undefined;
-          line.candidate = suggestion && !conflictingModels([line.rawName, suggestion.name, ...suggestion.aliases]) ? suggestion.name : undefined;
-          line.productId = match?.product.id ?? null;
-          if (match) line.baseQuantity = quantityToInput(match.quantity);
-          line.meta = { ...line.meta, confirmed: !!match, factor: match?.factor, priceName: match?.priceName };
-          line.newProduct = undefined;
-        }
+        draft.lines = draft.lines.map(line => prefillRecognizedLine(line, draft, products, lines, actualExpenses));
       }
       setReview({ state: 'ready', mode: 'new', drafts, sourceFile: input.file });
       return true;
@@ -429,7 +421,6 @@ export default function App() {
     if (!store) return;
     const hash = drafts.find((d) => d.sourceHash)?.sourceHash;
     const file = review?.state === 'ready' ? review.sourceFile : undefined;
-    if (hash && file) await stageOriginal(hash, file);
     const idByName = new Map(products.map((p) => [p.name.trim().toLowerCase(), p.id]));
     const newProducts = newProductsToCreate(
       drafts.map((d) => d.lines),
@@ -439,6 +430,7 @@ export default function App() {
       idByName.set(candidate.name.trim().toLowerCase(), id);
       return { ...candidate, id };
     });
+    if (hash && file) await stageOriginal(hash, file);
     const inputs = drafts.map((d) => ({
       ...toInput(d, idByName),
       importKey: d.importKey ?? (d.id ? undefined : d.key),

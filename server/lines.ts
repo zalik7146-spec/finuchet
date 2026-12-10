@@ -16,6 +16,7 @@ export interface SanitizedLine {
   notGoods: boolean;
   suggestedName: string;
   suggestedUnit: BaseUnit | '';
+  sku?: string;
   priceTerms?: RecognizedPriceTerms;
 }
 
@@ -54,6 +55,7 @@ export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedL
     const notGoods = o.notGoods === true;
     const id = str(o.productId, 80);
     const unit = str(o.suggestedUnit, 5);
+    const sku = notGoods ? '' : str(o.sku, 80);
     const priceTerms = readVat(o.vatMark, o.vatBasis);
     if (!notGoods) {
       if (o.freightBasis === 'included' || o.freightBasis === 'excluded' || o.freightBasis === 'none') priceTerms.freight = o.freightBasis;
@@ -69,6 +71,7 @@ export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedL
       notGoods,
       suggestedName: notGoods ? '' : str(o.suggestedName, 120),
       suggestedUnit: !notGoods && UNITS.has(unit) ? (unit as BaseUnit) : '',
+      ...(sku && { sku }),
       ...(Object.keys(priceTerms).length ? { priceTerms } : {}),
     });
   }

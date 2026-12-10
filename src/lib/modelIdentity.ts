@@ -36,6 +36,7 @@ function characteristics(raw: string): string[] {
     s.match(/охлажд|заморож/u)?.[0] ?? '',
     s.match(/говядин|свинин|индейк|куриц|бройлер/u)?.[0] ?? '',
     s.match(/филе|бедро|грудка|голень|четверть|тушка/u)?.[0] ?? '',
+    s.match(/(?:^|\s)модел[ьи]\s+([\p{L}\d][\p{L}\d./-]*)/u)?.[1] ?? '',
   ];
 }
 export function conflictingModels(names: string[]) {
@@ -68,6 +69,45 @@ export function nameForPrice(line: Pick<ExpenseLine, 'rawName' | 'productId' | '
     : line.rawName;
 }
 
+export function catalogName(value: string) {
+  return technicalName(value).replace(/[«»"'“”]/gu, '').replace(/\s+/gu, ' ').trim();
+}
+
+export function identifyCatalogModel(
+  line: DraftLine,
+  vendor: string,
+  inn: string | undefined,
+  products: Product[],
+  history: ExpenseLine[],
+  expenses: Expense[],
+) {
+  const name = catalogName(line.rawName);
+  const supplierKey = supplierKeyResolver([...expenses, { vendor, vendorInn: inn }]);
+  const source = supplierKey({ vendor, vendorInn: inn });
+  const owners = new Map(expenses.map((e) => [e.id, supplierKey(e)]));
+  const sameSupplier = history.filter(l =>
+    l.meta?.confirmed && l.productId && !l.meta.service && source !== null && owners.get(l.expenseId) === source,
+  );
+  const sku = line.meta?.sku?.trim();
+  const skuMatches = (l: ExpenseLine) => !!sku && l.meta?.sku?.trim() === sku;
+  const sameName = sameSupplier.filter(l => catalogName(l.rawName) === name);
+  const matchingSku = sameSupplier.filter(skuMatches);
+  const exact = [...new Set([
+    ...sameName.filter(l => !sku || !l.meta?.sku || skuMatches(l)),
+    ...matchingSku.filter(l => !conflictingModels([line.rawName, l.rawName])),
+  ])];
+  const ids = new Set(exact.map((l) => l.productId));
+  const hasAlias = (product: Product) => product.aliases.some((alias) => catalogName(alias) === name);
+  const candidates = products.filter((p) => ids.has(p.id) || catalogName(p.name) === name || hasAlias(p));
+  if (candidates.length !== 1) return { candidates, exact };
+  const p = candidates[0];
+  const names = [line.rawName, p.name, ...p.aliases, ...history.filter((l) => l.productId === p.id).map((l) => l.rawName)];
+  const generic = /^(?:мука|сыр|масло|продукты|товар|зелень в ассортименте)$/u.test(name);
+  const skuConflict = !!sku && sameName.some(l => l.meta?.sku && !skuMatches(l)) && !exact.some(skuMatches);
+  const clear = (!generic || exact.some(skuMatches)) && !skuConflict && !conflictingModels(names);
+  return { candidates, exact, product: clear ? p : undefined };
+}
+
 export function matchModelAndQuantity(
   line: DraftLine,
   vendor: string,
@@ -76,34 +116,24 @@ export function matchModelAndQuantity(
   history: ExpenseLine[],
   expenses: Expense[],
 ): { product: Product; quantity: number; factor?: number; priceName?: string } | null {
-  const name = technicalName(line.rawName);
-  const supplierKey = supplierKeyResolver([...expenses, { vendor, vendorInn: inn }]);
-  const source = supplierKey({ vendor, vendorInn: inn });
-  const owners = new Map(expenses.map((e) => [e.id, supplierKey(e)]));
-  const exact = history.filter(
-    (l) =>
-      l.meta?.confirmed &&
-      l.productId &&
-      source !== null && owners.get(l.expenseId) === source &&
-      ((technicalName(l.rawName) === name && !(line.meta?.sku && l.meta.sku && line.meta.sku !== l.meta.sku)) ||
-        (!!line.meta?.sku && l.meta.sku === line.meta.sku && !conflictingModels([line.rawName, l.rawName]))),
-  );
-  const ids = new Set(exact.map((l) => l.productId));
-  const hasAlias = (product: Product) => product.aliases.some((alias) => technicalName(alias) === name);
-  const candidates = products.filter((p) => ids.has(p.id) || technicalName(p.name) === name || hasAlias(p));
-  if (candidates.length !== 1) return null;
-  const p = candidates[0];
-  const names = [line.rawName, p.name, ...p.aliases, ...history.filter((l) => l.productId === p.id).map((l) => l.rawName)];
-  if (conflictingModels(names) || (!exact.length && !hasAlias(p) && !characteristics(name).some(Boolean))) return null;
+  const { product, exact } = identifyCatalogModel(line, vendor, inn, products, history, expenses);
+  return product ? matchQuantity(line, product, exact) : null;
+}
+
+export function matchQuantity(line: DraftLine, p: Product, exact: ExpenseLine[]): {
+  product: Product; quantity: number; factor?: number; priceName?: string;
+} | null {
+  const name = catalogName(line.rawName);
   const qty = parseQuantity(line.docQuantity),
     base = parseQuantity(line.baseQuantity);
   const unit = unitName(line.docUnit);
   if (!qty || !unit) return null;
   const approvedNames = new Map(exact
-    .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit && technicalName(l.rawName) === name && l.meta?.priceName)
+    .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit && catalogName(l.rawName) === name && l.meta?.priceName)
     .map((l) => [technicalName(nameForPrice(l)), nameForPrice(l)]));
   const priceName = approvedNames.size === 1 ? [...approvedNames.values()][0] : undefined;
   if (unit === p.unit && (qty === base || !line.baseQuantity.trim())) return { product: p, quantity: qty, ...(priceName && { priceName }) };
+  if (unit === p.unit) return null;
   const factors = new Set(
     exact
       .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit)

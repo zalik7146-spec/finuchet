@@ -121,14 +121,15 @@ export interface LedgerAuditEntry {
 /** Редактируемая строка документа на экране проверки. Числа — строками, как их вводит пользователь. */
 export interface DraftLine {
   candidate?: string;
+  catalogIssue?: string;
   savedId?: string;
   meta?: LineMeta;
   key: string;
   rawName: string;
   productId: string | null;
   notGoods: boolean;
-  /** Товар, которого ещё нет в справочнике: будет создан при сохранении. */
-  newProduct?: { name: string; unit: BaseUnit };
+  /** Новый товар создаётся при сохранении после выбора единицы. */
+  newProduct?: { name: string; unit: BaseUnit | '' };
   docQuantity: string;
   docUnit: string;
   baseQuantity: string;
