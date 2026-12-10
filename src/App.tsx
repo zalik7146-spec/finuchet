@@ -263,8 +263,12 @@ export default function App() {
   const conflicts = useMemo(() => conflictingProductIds(lines, products), [lines, products]);
   const eligible = useMemo(() => {
     const catalog = new Map(products.map((p) => [p.id, p]));
-    return reconciledLines.filter((l) => !comparisonIssue(l, catalog.get(l.productId ?? ''), conflicts));
-  }, [products, reconciledLines, conflicts]);
+    const documents = new Map(actualExpenses.map((expense) => [expense.id, expense]));
+    return reconciledLines.filter((line) => {
+      const document = documents.get(line.expenseId);
+      return document && !comparisonIssue(line, catalog.get(line.productId ?? ''), conflicts, document);
+    });
+  }, [products, actualExpenses, reconciledLines, conflicts]);
   const points = useMemo(() => pricePoints(eligible, actualExpenses), [eligible, actualExpenses]);
   const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const pointsByProduct = useMemo(() => {
@@ -765,7 +769,7 @@ export default function App() {
             <>
               <div className="section-switch self-start" role="group" aria-label="Раздел анализа цен">
                 <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => navigate({ prices: 'history' }, false)}>История по позициям</button>
-                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Разница в рублях</button>
+                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Влияние за период</button>
               </div>
               {loading ? <div className="skeleton h-64" aria-busy="true" /> : pricesView === 'history' ? (
                 <>

@@ -103,7 +103,7 @@ export function ProductCard({
   const conflicts = useMemo(() => conflictingProductIds(lines, products), [lines, products]);
   const unresolved = rows.flatMap((line) => {
     const document = docs.get(line.expenseId);
-    const reason = invoicePriceWarning(priceWarnings, line.expenseId) || comparisonIssue(line, product, conflicts);
+    const reason = invoicePriceWarning(priceWarnings, line.expenseId) || comparisonIssue(line, product, conflicts, document);
     return document && reason ? [{ line, document, reason }] : [];
   });
   const ids = new Set(expenses.map((e) => e.id));
