@@ -179,26 +179,6 @@ export interface AppUser {
   email: string;
 }
 
-export interface PlannedPurchaseInput {
-  title: string;
-  group: string;
-  tags: string[];
-  dueDate: string | null;
-}
-
-export interface PlannedPurchase extends PlannedPurchaseInput {
-  id: string;
-  ordered: boolean;
-}
-
-export interface PurchaseComment {
-  id: string;
-  purchaseId: string;
-  body: string;
-  author: string;
-  createdAt: number;
-}
-
 export interface SplitRequest {
   op: string;
   src: string;
@@ -215,12 +195,6 @@ export interface DataStore {
   splitModel(request: SplitRequest): Promise<void>;
   undoSplit(op: string): Promise<void>;
   modelMoves(id: string): Promise<ModelMove[]>;
-  subscribePlannedPurchases(cb: (items: PlannedPurchase[]) => void, onError: (e: unknown) => void): () => void;
-  addPlannedPurchase(input: PlannedPurchaseInput): Promise<void>;
-  updatePlannedPurchase(id: string, patch: Partial<Omit<PlannedPurchase, 'id'>>): Promise<void>;
-  deletePlannedPurchase(id: string): Promise<void>;
-  subscribePurchaseComments(purchaseId: string, cb: (items: PurchaseComment[]) => void, onError: (error: unknown) => void): () => void;
-  addPurchaseComment(purchaseId: string, body: string): Promise<PurchaseComment>;
   /** Создаёт базовые направления при первом входе. */
   init(): Promise<LedgerRole>;
   subscribeCategories(cb: (items: Category[]) => void, onError: (e: unknown) => void): () => void;

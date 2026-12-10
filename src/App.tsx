@@ -8,19 +8,19 @@ import { amountToInput, documentDay, formatDate, isValidIsoDate, parseAmount } f
 import { Capture } from './components/Capture';
 import { Categories } from './components/Categories';
 import { PriceImpactReport } from './components/PriceImpactReport';
-import { IconArchive, IconCalendar, IconCategories, IconMembers, IconMenu, IconOverview, IconRegistry, IconTrendUp } from './components/icons';
+import { IconArchive, IconCategories, IconMembers, IconMenu, IconOverview, IconRegistry, IconTrendUp } from './components/icons';
 import { SideMenu } from './components/SideMenu';
 import { Duplicates } from './components/Duplicates';
 import { DocumentReviewQueue } from './components/DocumentReviewQueue';
 import { documentsForReview, invoicePriceWarnings } from './lib/documentReview';
 import { findDuplicatePairs } from './lib/duplicates';
-import { parseQuantity, quantityToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate } from './lib/draftLines';
+import { aliasUpdates, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate, parseQuantity } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
 import { positionHistories } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
 import { priceCoverage } from './lib/priceCoverage';
 import { priceBasis } from './lib/priceTerms';
-import { matchModelAndQuantity, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
+import { applyCatalogMatch, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
 import { reconcileDocuments } from './lib/reconciliation';
 import { fileDigest, stageOriginal, syncOriginal } from './lib/originals';
 import { LedgerArchive } from './components/LedgerArchive';
@@ -31,12 +31,11 @@ import { FilterBar } from './components/FilterBar';
 import { Login } from './components/Login';
 import { Members } from './components/Members';
 import { Purchases } from './components/Purchases';
-import { Planner } from './components/Planner';
 import { Registry } from './components/Registry';
 import { ReviewDialog, ReviewSkeleton } from './components/ReviewDialog';
 import { Confirm, Modal, Toasts, type Toast } from './components/ui';
 
-type View = 'dashboard' | 'prices' | 'purchases' | 'planner' | 'categories' | 'members' | 'archive';
+type View = 'dashboard' | 'prices' | 'purchases' | 'categories' | 'members' | 'archive';
 const Dashboard = lazy(() => import('./components/Dashboard').then(({ Dashboard }) => ({ default: Dashboard })));
 const PriceReport = lazy(() => import('./components/PriceReport').then(({ PriceReport }) => ({ default: PriceReport })));
 const ProductCard = lazy(() => import('./components/ProductCard').then(({ ProductCard }) => ({ default: ProductCard })));
@@ -44,7 +43,6 @@ const VIEWS: { id: View; label: string; Icon: (p: SVGProps<SVGSVGElement>) => Re
   { id: 'dashboard', label: 'Обзор', Icon: IconOverview },
   { id: 'prices', label: 'Цены', Icon: IconTrendUp },
   { id: 'purchases', label: 'Документы', Icon: IconRegistry },
-  { id: 'planner', label: 'План покупок', Icon: IconCalendar },
   { id: 'categories', label: 'Направления', Icon: IconCategories },
   ...(cloudEnabled ? [{ id: 'members' as const, label: 'Участники', Icon: IconMembers }] : []),
   { id: 'archive', label: 'Архив', Icon: IconArchive },
@@ -422,16 +420,9 @@ export default function App() {
       for (const [index, draft] of drafts.entries()) {
         draft.sourceHash = hash;
         draft.importKey = hash ? hash + '-' + index : undefined;
-        for (const line of draft.lines) {
-          if (line.notGoods) continue;
-          const match = matchModelAndQuantity(line, draft.vendor, draft.vendorInn, products, lines, expenses);
-          const suggestion = line.productId ? productsById.get(line.productId) : undefined;
-          line.candidate = suggestion && !conflictingModels([line.rawName, suggestion.name, ...suggestion.aliases]) ? suggestion.name : undefined;
-          line.productId = match?.product.id ?? null;
-          if (match) line.baseQuantity = quantityToInput(match.quantity);
-          line.meta = { ...line.meta, confirmed: !!match, factor: match?.factor, priceName: match?.priceName };
-          line.newProduct = undefined;
-        }
+        draft.lines = draft.lines.map((line) =>
+          line.notGoods ? line : applyCatalogMatch(line, draft.vendor, draft.vendorInn, products, lines, expenses),
+        );
       }
       setReview({ state: 'ready', mode: 'new', drafts, sourceFile: input.file });
       return true;
@@ -493,6 +484,22 @@ export default function App() {
       newProducts,
     });
     else await store.addExpenses(inputs, newProducts);
+    const confirmedLineGroups = inputs.map((it) =>
+      (it.lines ?? []).filter((l) => {
+        if (!l.productId || !l.meta?.confirmed) return false;
+        const existing = productsById.get(l.productId);
+        return !!existing && !conflictingModels([l.rawName, existing.name, ...existing.aliases]);
+      }),
+    );
+    const updates = aliasUpdates(confirmedLineGroups, products);
+    if (updates.size > 0) {
+      await Promise.allSettled(
+        [...updates.entries()].map(([productId, added]) => {
+          const existing = productsById.get(productId);
+          return existing ? store.updateProduct(productId, { aliases: [...existing.aliases, ...added] }) : Promise.resolve();
+        }),
+      );
+    }
     if (hash && file) {
       try {
         if (await store.hasOriginalReference(hash)) await syncOriginal(hash, file);
@@ -699,8 +706,8 @@ export default function App() {
     ...(id === 'purchases' && docAttentionCount > 0 ? { count: docAttentionCount, countTitle: docAttentionTitle } : {}),
   }));
   const menuProps = {
-    primary: menuEntries.slice(0, 4),
-    secondary: menuEntries.slice(4),
+    primary: menuEntries.slice(0, 3),
+    secondary: menuEntries.slice(3),
     account: cloudEnabled ? user.email : user.name,
     onSignOut: cloudEnabled ? () => { void signOut().catch(fail); } : undefined,
     onSelect: (href: string) => {
@@ -861,8 +868,6 @@ export default function App() {
                 </>
               )}
             </>
-          ) : view === 'planner' ? (
-            store && <Planner key={user.uid} store={store} run={run} />
           ) : view === 'archive' ? (
             loading ? <div className="skeleton h-32" aria-busy="true" aria-label="Загрузка архива" /> :
               canManage ? store && <LedgerArchive store={store} cloud={cloudEnabled} /> :

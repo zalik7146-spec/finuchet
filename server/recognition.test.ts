@@ -45,3 +45,32 @@ test.each([
   await expect(recognizeWithFallback(models, generate, vi.fn())).rejects.toMatchObject({ status: 503, code });
   expect(generate).toHaveBeenCalledTimes(1);
 });
+
+test('повторяет модели после временного 503 и пропускает модели с 404', async () => {
+  const sleep = vi.fn(() => Promise.resolve());
+  const generate = vi.fn()
+    .mockRejectedValueOnce({ status: 503 })
+    .mockRejectedValueOnce({ status: 404 })
+    .mockResolvedValueOnce({ text: JSON.stringify(payload) });
+  const log = vi.fn();
+
+  await expect(
+    recognizeWithFallback(['primary', 'missing'], generate, log, undefined, { retryDelaysMs: [10, 20], sleep }),
+  ).resolves.toEqual(payload);
+
+  expect(sleep).toHaveBeenCalledWith(10, undefined);
+  expect(generate.mock.calls.map(([model]) => model)).toEqual(['primary', 'missing', 'primary']);
+  expect(log.mock.calls.map(([, result]) => result)).toEqual(['unavailable', 'model', 'ok']);
+});
+
+test('сохраняет код ai_unavailable если все повторы после 503 не удались', async () => {
+  const sleep = vi.fn(() => Promise.resolve());
+  const generate = vi.fn().mockRejectedValue({ status: 503 });
+
+  await expect(
+    recognizeWithFallback(models, generate, vi.fn(), undefined, { retryDelaysMs: [10, 20], sleep }),
+  ).rejects.toMatchObject({ status: 503, code: 'ai_unavailable' });
+
+  expect(sleep).toHaveBeenCalledTimes(2);
+  expect(generate.mock.calls.map(([model]) => model)).toEqual(['primary', 'backup', 'primary', 'backup', 'primary', 'backup']);
+});

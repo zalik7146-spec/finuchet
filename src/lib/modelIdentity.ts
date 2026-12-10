@@ -1,8 +1,8 @@
-import { parseQuantity } from './draftLines';
+import { parseQuantity, quantityToInput } from './draftLines';
 import { priceTermsIssues } from './priceTerms';
 import { priceExclusion } from './priceExclusions';
 import { supplierKeyResolver } from './suppliers';
-import type { DraftLine, Expense, ExpenseLine, Product } from '../types';
+import type { BaseUnit, DraftLine, Expense, ExpenseLine, Product } from '../types';
 
 const grades = [
   /(?<![\p{L}\d])(?:в\s*\/\s*с|высш(?:ий|его|ему|им|ем)?(?:\.?\s+сорт(?:а|у|ом|е)?)?)(?![\p{L}\d])/gu,
@@ -94,7 +94,7 @@ export function matchModelAndQuantity(
   if (candidates.length !== 1) return null;
   const p = candidates[0];
   const names = [line.rawName, p.name, ...p.aliases, ...history.filter((l) => l.productId === p.id).map((l) => l.rawName)];
-  if (conflictingModels(names) || (!exact.length && !hasAlias(p) && !characteristics(name).some(Boolean))) return null;
+  if (conflictingModels(names)) return null;
   const qty = parseQuantity(line.docQuantity),
     base = parseQuantity(line.baseQuantity);
   const unit = unitName(line.docUnit);
@@ -120,6 +120,119 @@ export function matchModelAndQuantity(
 
 export function matchingModel(...args: Parameters<typeof matchModelAndQuantity>) {
   return matchModelAndQuantity(...args)?.product ?? null;
+}
+
+function inferredPackingQuantity(line: DraftLine, unit: BaseUnit): number | null {
+  if (unit !== 'кг' && unit !== 'л') return null;
+  if (!/^(?:меш(?:ок|ка|ки)?|уп(?:ак(?:овка)?)?|кор(?:об(?:ка)?)?|бут(?:ылка)?|шт)\.?(?:\s|$)/iu.test(line.docUnit.trim())) return null;
+  const count = parseQuantity(line.docQuantity);
+  if (!count) return null;
+  const description = line.rawName + ' ' + line.docUnit;
+  if (/\d(?:\s*[×xх*–—/-]\s*\d|\s+\d{3}(?!\d))/iu.test(description)) return null;
+  const sizes = [...description.matchAll(/(\d+(?:[,.]\d+)?)\s*(кг|г|мл|л)(?![\p{L}\d])/giu)];
+  if (sizes.length !== 1) return null;
+  const [, size, rawUnit] = sizes[0];
+  const metric = rawUnit.toLowerCase();
+  if ((metric === 'кг' || metric === 'г') !== (unit === 'кг')) return null;
+  const factor = Number(size.replace(',', '.')) / (metric === 'г' || metric === 'мл' ? 1000 : 1);
+  if (!Number.isFinite(factor) || factor <= 0) return null;
+  const result = Math.round(count * factor * 1000) / 1000;
+  return result > 0 ? result : null;
+}
+
+function findUniqueProductByName(products: Product[], raw: string): Product | undefined {
+  const key = technicalName(raw);
+  if (!key) return undefined;
+  const matched = products.filter(
+    (p) => technicalName(p.name) === key || p.aliases.some((alias) => technicalName(alias) === key),
+  );
+  return matched.length === 1 ? matched[0] : undefined;
+}
+
+/** Применяет точное совпадение модели или неконфликтующую подсказку ИИ к строке распознанного документа. */
+export function applyCatalogMatch(
+  line: DraftLine,
+  vendor: string,
+  inn: string | undefined,
+  products: Product[],
+  history: ExpenseLine[],
+  expenses: Expense[],
+): DraftLine {
+  if (line.notGoods) return line;
+
+  const match = matchModelAndQuantity(line, vendor, inn, products, history, expenses);
+  if (match) {
+    return {
+      ...line,
+      productId: match.product.id,
+      baseQuantity: quantityToInput(match.quantity),
+      candidate: undefined,
+      newProduct: undefined,
+      meta: { ...line.meta, confirmed: true, factor: match.factor, priceName: match.priceName },
+    };
+  }
+
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const rawKey = technicalName(line.rawName);
+  const historyIds = new Set(
+    rawKey ? history.filter((l) => l.productId && technicalName(l.rawName) === rawKey).map((l) => l.productId!) : [],
+  );
+  const suggestion =
+    (line.productId ? byId.get(line.productId) : undefined) ??
+    findUniqueProductByName(products, line.rawName) ??
+    (line.newProduct?.name.trim() ? findUniqueProductByName(products, line.newProduct.name) : undefined) ??
+    (historyIds.size === 1 ? byId.get([...historyIds][0]) : undefined);
+
+  const docQty = parseQuantity(line.docQuantity);
+  const baseQty = parseQuantity(line.baseQuantity);
+  const docUnit = unitName(line.docUnit);
+
+  if (suggestion) {
+    const existingNames = [
+      line.rawName,
+      suggestion.name,
+      ...suggestion.aliases,
+      ...history.filter((l) => l.productId === suggestion.id).map((l) => l.rawName),
+    ];
+    if (!conflictingModels(existingNames)) {
+      let nextBase = line.baseQuantity;
+      if (docUnit === suggestion.unit && docQty !== null && (!line.baseQuantity.trim() || (baseQty !== null && Math.round(docQty * 1000) !== Math.round(baseQty * 1000)))) {
+        nextBase = quantityToInput(docQty);
+      } else if (!line.baseQuantity.trim()) {
+        const packed = inferredPackingQuantity(line, suggestion.unit);
+        if (packed !== null) nextBase = quantityToInput(packed);
+      }
+      return {
+        ...line,
+        productId: suggestion.id,
+        baseQuantity: nextBase,
+        candidate: undefined,
+        newProduct: undefined,
+        meta: { ...line.meta, confirmed: false, factor: undefined, priceName: undefined },
+      };
+    }
+  }
+
+  const safeNewProduct =
+    line.newProduct?.name.trim() && !conflictingModels([line.rawName, line.newProduct.name]) ? line.newProduct : undefined;
+  let nextBase = line.baseQuantity;
+  if (safeNewProduct && !line.baseQuantity.trim()) {
+    if (docUnit === safeNewProduct.unit && docQty !== null) {
+      nextBase = quantityToInput(docQty);
+    } else {
+      const packed = inferredPackingQuantity(line, safeNewProduct.unit);
+      if (packed !== null) nextBase = quantityToInput(packed);
+    }
+  }
+
+  return {
+    ...line,
+    productId: null,
+    candidate: undefined,
+    newProduct: safeNewProduct,
+    baseQuantity: nextBase,
+    meta: { ...line.meta, confirmed: false, factor: undefined, priceName: undefined },
+  };
 }
 
 export function conflictingProductIds(lines: ExpenseLine[], products: Product[]) {

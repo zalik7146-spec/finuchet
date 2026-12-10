@@ -39,12 +39,12 @@ test('справочник товаров при распознавании ог
     id: `id-${i}`,
     name: `Товар номер ${i} с длинным названием для проверки ограничения`,
     unit: 'кг' as const,
-    aliases: ['Алиас один', 'Алиас два', 'Алиас три', 'Алиас четыре'],
+    aliases: ['Алиас 1', 'Алиас 2', 'Алиас 3', 'Алиас 4', 'Алиас 5', 'Алиас 6', 'Алиас 7', 'Алиас 8', 'Алиас 9', 'Алиас 10'],
     createdAt: 0,
   }));
   const serialized = serializeProductsForExtract(many);
   const parsed = JSON.parse(serialized) as Array<{ aliases: string[] }>;
   expect(parsed.length).toBeLessThanOrEqual(1500);
-  expect(parsed[0].aliases).toHaveLength(3);
+  expect(parsed[0].aliases).toHaveLength(8);
   expect(new TextEncoder().encode(serialized).length).toBeLessThanOrEqual(512 * 1024);
 });

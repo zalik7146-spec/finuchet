@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine, Product } from '../types';
 import { emptyLine } from './extract';
-import { comparisonIssue, conflictingModels, matchModelAndQuantity, matchingModel } from './modelIdentity';
+import { applyCatalogMatch, comparisonIssue, conflictingModels, matchModelAndQuantity, matchingModel } from './modelIdentity';
 import { exp } from './test-helpers';
 
 const flour: Product = { id: 'flour', name: 'Мука пшеничная в/с', unit: 'кг', aliases: [], createdAt: 0 };
@@ -39,4 +39,45 @@ test('подтверждённая фасовка наследуется тол�
   expect(matchModelAndQuantity(bag, 'Другая мельница', undefined, [flour], [pack], documents)).toBeNull();
   expect(matchModelAndQuantity({ ...bag, baseQuantity: '3' }, vendor, undefined, [flour], [pack], documents)).toBeNull();
   expect(matchModelAndQuantity(bag, vendor, undefined, [flour], [pack, { ...pack, meta: { confirmed: true, factor: 25 } }], documents)).toBeNull();
+});
+
+test('applyCatalogMatch: точное совпадение обычного товара без характеристик подтверждается сразу', () => {
+  const sugar: Product = { id: 'sugar', name: 'Сахар-песок', unit: 'кг', aliases: [], createdAt: 0 };
+  const row = { ...emptyLine(), rawName: 'Сахар-песок', docQuantity: '50', docUnit: 'кг', baseQuantity: '' };
+  const matched = applyCatalogMatch(row, vendor, undefined, [sugar], [], documents);
+  expect(matched.productId).toBe('sugar');
+  expect(matched.baseQuantity).toBe('50');
+  expect(matched.meta?.confirmed).toBe(true);
+});
+
+test('applyCatalogMatch: неконфликтующая подсказка ИИ сохраняет выбор товара без автоподтверждения истории', () => {
+  const row = { ...emptyLine(), rawName: 'Мука пшеничная хлебопекарная мешок', productId: flour.id, docQuantity: '2', docUnit: 'меш', baseQuantity: '100' };
+  const matched = applyCatalogMatch(row, 'Другая мельница', undefined, [flour], [historical], documents);
+  expect(matched.productId).toBe(flour.id);
+  expect(matched.meta?.confirmed).toBe(false);
+  expect(matched.newProduct).toBeUndefined();
+});
+
+test('applyCatalogMatch: suggestedName совпадает со справочником — привязывает существующий товар вместо нового', () => {
+  const sugar: Product = { id: 'sugar', name: 'Сахар-песок', unit: 'кг', aliases: [], createdAt: 0 };
+  const row = { ...emptyLine(), rawName: 'Сахар белый кристаллический', productId: null, newProduct: { name: 'Сахар-песок', unit: 'кг' as const }, docQuantity: '10', docUnit: 'кг', baseQuantity: '' };
+  const matched = applyCatalogMatch(row, vendor, undefined, [sugar], [], documents);
+  expect(matched.productId).toBe('sugar');
+  expect(matched.newProduct).toBeUndefined();
+  expect(matched.baseQuantity).toBe('10');
+});
+
+test('applyCatalogMatch: конфликтующая модель от ИИ отклоняется', () => {
+  const row = { ...emptyLine(), rawName: 'Мука пшеничная 1 сорт', productId: flour.id, docQuantity: '50', docUnit: 'кг', baseQuantity: '50' };
+  const matched = applyCatalogMatch(row, vendor, undefined, [flour], [historical], documents);
+  expect(matched.productId).toBeNull();
+  expect(matched.meta?.confirmed).toBe(false);
+});
+
+test('applyCatalogMatch: действительно новый товар сохраняет newProduct', () => {
+  const row = { ...emptyLine(), rawName: 'Соль пищевая 25 кг', productId: null, newProduct: { name: 'Соль пищевая', unit: 'кг' as const }, docQuantity: '4', docUnit: 'меш', baseQuantity: '' };
+  const matched = applyCatalogMatch(row, vendor, undefined, [flour], [historical], documents);
+  expect(matched.productId).toBeNull();
+  expect(matched.newProduct).toEqual({ name: 'Соль пищевая', unit: 'кг' });
+  expect(matched.baseQuantity).toBe('100');
 });

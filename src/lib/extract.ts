@@ -103,7 +103,7 @@ export function serializeProductsForExtract(products: Product[], maxCount = 1500
         id: p.id,
         name: p.name,
         unit: p.unit,
-        aliases: p.aliases.slice(0, 3),
+        aliases: p.aliases.slice(-8),
       })),
     );
     if (encoder.encode(json).length <= maxBytes) return json;

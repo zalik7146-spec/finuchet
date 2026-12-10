@@ -364,7 +364,21 @@ export function LinesEditor({
                         ) : (
                           <>
                             {product ? (
-                              <span>из справочника · {product.unit}</span>
+                              <>
+                                <span>из справочника · {product.unit}</span>
+                                {!l.meta?.confirmed && (
+                                  <>
+                                    <span className="text-slate-300">·</span>
+                                    <button
+                                      type="button"
+                                      className="link !text-xs"
+                                      onClick={() => patch(l.key, { meta: { ...l.meta, confirmed: true } })}
+                                    >
+                                      подтвердить модель
+                                    </button>
+                                  </>
+                                )}
+                              </>
                             ) : l.newProduct?.name.trim() ? (
                               <span className="flex items-center gap-1.5">
                                 <span className="font-semibold text-accent">новый товар</span> · ед.

@@ -25,11 +25,13 @@ const localOnly = !isProd && process.env.FINUCHET_LOCAL_OCR === 'true';
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
-const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-3.1-flash-lite,gemini-flash-lite-latest')
+const DEAD_MODELS = new Set(['gemini-flash-lite-latest']);
+const SAFETY_FALLBACK_MODELS = ['gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'];
+const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? SAFETY_FALLBACK_MODELS.join(','))
   .split(',')
   .map((m) => m.trim())
-  .filter(Boolean);
-const MODELS = [...new Set([MODEL, ...FALLBACK_MODELS])];
+  .filter((m) => Boolean(m) && !DEAD_MODELS.has(m));
+const MODELS = [...new Set([MODEL, ...FALLBACK_MODELS, ...SAFETY_FALLBACK_MODELS].filter((m) => !DEAD_MODELS.has(m)))];
 const ALLOWED_MIME = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -133,7 +135,7 @@ function parseProducts(raw: unknown): ProductRef[] {
       id: p.id.slice(0, 80),
       name: p.name.slice(0, 120),
       unit: p.unit.slice(0, 5),
-      aliases: Array.isArray(p.aliases) ? p.aliases.filter((a): a is string => typeof a === 'string').slice(0, 3).map((a) => a.slice(0, 120)) : [],
+      aliases: Array.isArray(p.aliases) ? p.aliases.filter((a): a is string => typeof a === 'string').slice(-8).map((a) => a.slice(0, 120)) : [],
     }));
 }
 
@@ -401,5 +403,5 @@ const server = app.listen(PORT, localOnly ? '127.0.0.1' : '0.0.0.0', () => {
   console.log(`Закупки: http://localhost:${PORT} (${isProd ? 'production' : 'dev'}, модели: ${MODELS.join(' → ')})`);
   if (!process.env.GEMINI_API_KEY) console.log('GEMINI_API_KEY не задан — распознавание отключено, доступен ручной ввод.');
 });
-server.requestTimeout = 30_000;
+server.requestTimeout = 95_000;
 server.headersTimeout = 15_000;
