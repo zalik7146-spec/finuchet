@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { formatDate } from '../lib/format';
+import { formatDate, priceText } from '../lib/format';
 import type { PositionHistory } from '../lib/positionHistory';
-import { HistoryChart, PriceChange, priceDirection, priceText } from './PriceReport';
+import { HistoryChart, PriceChange, priceDirection } from './PriceReport';
 import { Modal } from './ui';
 
 const filters = { all: 'Все', up: 'Подорожали', down: 'Подешевели' } as const;

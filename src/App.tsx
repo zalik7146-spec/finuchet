@@ -765,7 +765,7 @@ export default function App() {
             <>
               <div className="section-switch self-start" role="group" aria-label="Раздел анализа цен">
                 <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => navigate({ prices: 'history' }, false)}>История по позициям</button>
-                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Влияние за период</button>
+                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Разница в рублях</button>
               </div>
               {loading ? <div className="skeleton h-64" aria-busy="true" /> : pricesView === 'history' ? (
                 <>

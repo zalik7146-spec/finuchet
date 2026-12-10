@@ -4,7 +4,8 @@ import { priceQuantity, priceTotal } from './prices';
 import { poultryPriceGroup } from './poultryPrices';
 import { freightLabel, priceBasis, vatLabel } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
-import { isShipmentCharge } from './shipmentCharges';
+import { priceExclusion } from './priceExclusions';
+import { priceText } from './format';
 
 export interface DocumentPrice {
   doc: Expense;
@@ -54,7 +55,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     const doc = documents.get(line.expenseId);
     const comparedName = nameForPrice(line);
     const raw = technicalName(comparedName);
-    if (!doc || doc.currency !== 'RUB' || !raw || isShipmentCharge(line, doc)) continue;
+    if (!doc || doc.currency !== 'RUB' || !raw || priceExclusion(line, doc)) continue;
     const rawUnit = unitName(line.docUnit);
     const serviceUnit = Object.hasOwn(serviceUnits, rawUnit) ? serviceUnits[rawUnit] : undefined;
     const docUnit = serviceUnit ?? (rawUnit === 'куб' ? 'м3' : rawUnit === 'тн' ? 'т' : rawUnit);
@@ -100,6 +101,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
       const price = cents * 10 / millis;
       const point = { doc, rawNames: [...rawNames], price, total: cents / 100, quantity: millis / 1000 };
       if (!prev) return { ...point, delta: null, percent: null };
+      if (priceText(price) === priceText(prev.cents * 10 / prev.millis)) return { ...point, delta: 0, percent: 0 };
       const difference = Number(BigInt(cents) * BigInt(prev.millis) - BigInt(prev.cents) * BigInt(millis));
       return { ...point, delta: difference * 10 / millis / prev.millis, percent: difference * 100 / millis / prev.cents };
     });

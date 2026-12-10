@@ -39,21 +39,24 @@ export function PriceImpactReport({
 }) {
   const [mode, setMode] = useState<'estimate' | 'confirmed'>('estimate');
   const [page, setPage] = useState(0);
+  const [includeUnchanged, setIncludeUnchanged] = useState(false);
   const estimated = mode === 'estimate';
   const rows: (PriceImpact | InvoicePriceImpact)[] = estimated ? estimates : confirmed;
   const eligibleCount = estimated ? estimateEligibleCount : confirmedEligibleCount;
   const { rise, fall, net, unchanged } = summarizePriceImpacts(rows);
-  const pages = Math.ceil(rows.length / pageSize);
+  const listed = includeUnchanged ? rows : rows.filter(row => row.amount !== 0);
+  const pages = Math.ceil(listed.length / pageSize);
   const currentPage = Math.min(page, Math.max(0, pages - 1));
-  const visible = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const visible = listed.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const unconfirmed = estimated ? estimates.filter((row) => row.termsUnconfirmed).length : 0;
 
   return (
-    <section className="card min-w-0 space-y-4 p-3 sm:p-4" aria-label="Влияние цен за период">
+    <section className="card min-w-0 space-y-4 p-3 sm:p-4" aria-label="Разница в рублях">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Изменение затрат</h2>
+          <h2 className="text-xl font-bold tracking-tight">Доплата и экономия из-за цен</h2>
           <p className="mt-0.5 text-sm text-slate-600">{period} (МСК)</p>
+          <p className="mt-1 text-sm text-slate-600">Сравниваем, сколько стоит тот же объём по новой и предыдущей цене.</p>
         </div>
         <div className="section-switch" role="group" aria-label="Метод сравнения">
           <button className="section-option" aria-pressed={estimated} onClick={() => { setMode('estimate'); setPage(0); }}>Оценка по накладным</button>
@@ -61,18 +64,20 @@ export function PriceImpactReport({
         </div>
       </div>
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 sm:gap-3">
-        {([['Итого', net], ['Подорожание', rise], ['Снижение цен', fall]] as const).map(([label, amount], index) => (
+        {([['Общая разница', net], ['Доплата из-за роста', rise], ['Снижение затрат', fall]] as const).map(([label, amount], index) => (
           <div className={`min-w-0 rounded-lg border border-line p-3 ${index === 0 ? 'col-span-2 bg-blue-50/65 sm:col-span-1' : ''}`} key={label}>
             <dt className="text-slate-600">{label}</dt>
             <dd className={`mt-1 wrap-anywhere text-xl font-bold tracking-tight tabular-nums ${index === 1 ? 'text-warn' : index === 2 ? 'text-ok' : ''}`}>{rows.length ? formatSignedRub(amount) : '—'}</dd>
           </div>
         ))}
       </dl>
-      <p className="text-sm text-slate-600">
-        С базой сравнения {rows.length} из {eligibleCount} допущенных строк · нулевой эффект у {unchanged}
-      </p>
-      {unconfirmed > 0 && <p className="text-sm text-warn">Сравнений с неподтверждёнными условиями в текущем документе или базе: {unconfirmed}.</p>}
-      {disputedCount > 0 && <p className="text-sm text-warn">Документов исключено из-за расхождения со строками: {disputedCount}.</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+        <p>Сравнили {rows.length} из {eligibleCount} подходящих строк{unconfirmed > 0 && <span className="text-warn"> · {unconfirmed} предварительно</span>}</p>
+        {unchanged > 0 && <label className="flex min-h-9 items-center gap-2">
+          <input type="checkbox" checked={includeUnchanged} onChange={(event) => { setIncludeUnchanged(event.target.checked); setPage(0); }} />
+          Показать без изменений ({unchanged})
+        </label>}
+      </div>
       {visible.length > 0 ? (
         <div className="table-scroll adaptable-table-region rounded-lg border border-line" role="region" tabIndex={0} aria-label="Таблица влияния цен">
           <table className="adaptable-table w-full min-w-[690px] text-left text-sm">
@@ -93,10 +98,11 @@ export function PriceImpactReport({
                       <DocumentLink point={current} open={onOpenDocument} />
                       <p className="num text-xs">{quantity.format(current.quantity)} {product.unit} · {unitPrice.format(current.unitPrice)} ₽/{product.unit}</p>
                       {currentTerms && (
-                        <div className="mt-1 text-xs text-warn">
+                        <details className="mt-1 text-xs text-warn">
+                          <summary className="cursor-pointer">Уточнить условия</summary>
                           Проверьте {currentTerms.issues.join(', ')}
                           {current.lineId && <button className="link block text-left" onClick={() => onEditLine(current.expenseId, current.lineId!)}>Открыть условия строки</button>}
-                        </div>
+                        </details>
                       )}
                     </td>
                     <td className="px-3 py-2.5" data-label="Предыдущая цена">
@@ -123,7 +129,7 @@ export function PriceImpactReport({
             </tbody>
           </table>
         </div>
-      ) : <p className="text-sm text-slate-600">{eligibleCount ? 'За период есть подходящие строки, но для них нет более ранней сопоставимой цены.' : 'За период нет строк, подходящих для этого способа сравнения.'}</p>}
+      ) : <p className="text-sm text-slate-600">{rows.length ? 'По сравнимым строкам разница в рублях равна нулю.' : 'За период нет строк с предыдущей сопоставимой ценой.'}</p>}
       {pages > 1 && (
         <div className="flex items-center justify-between text-sm">
           <button className="btn" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Назад</button>
@@ -140,6 +146,7 @@ export function PriceImpactReport({
           {' '}Влияние строки = её сумма − количество × цена базы. Базовые счета могут быть старше выбранного периода.
         </p>
         <p className="mt-2 text-slate-600">Всего строк: {coverage.length} · допущено к оценке: {estimateEligibleCount} · с базой: {estimates.length} · подтверждено: {confirmed.length}</p>
+        {disputedCount > 0 && <p className="mt-2 text-slate-600">Исключено документов с расхождением итогов: {disputedCount}.</p>}
       </details>
       <CoverageList key={mode} coverage={coverage} estimated={estimated} onOpenDocument={onOpenDocument} onEditLine={onEditLine} />
     </section>

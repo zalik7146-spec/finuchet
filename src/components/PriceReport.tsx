@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis, usePlotArea, ZIndexLayer, DefaultZIndexes } from 'recharts';
 import type { DocumentPrice, PositionHistory } from '../lib/positionHistory';
-import { formatBucket, formatDate } from '../lib/format';
+import { formatBucket, formatDate, priceText } from '../lib/format';
 import { Modal } from './ui';
 
 const precision = (n: number, digits: number) =>
   Math.abs(n) > 0 && Math.abs(n) < 10 ** -digits
     ? n.toLocaleString('ru-RU', { maximumSignificantDigits: 2 })
     : n.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-export const priceText = (n: number) => precision(n, 2);
 const signed = (n: number, digits: number) => (n > 0 ? '+' : '') + precision(n, digits);
 export const priceDirection = (delta: number | null) => delta === null ? 'first' : delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat';
 const tabs = { all: 'Все', up: 'Подорожали', down: 'Подешевели', flat: 'Без изменений', first: 'Нет предыдущей цены' };
