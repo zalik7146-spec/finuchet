@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { DataStore, PlannedPurchase } from '../types';
-import { formatDate, todayIso } from '../lib/format';
+import { documentDay, formatDate } from '../lib/format';
 import { groupPurchases, inPurchaseView, purchaseKey, purchaseLabels, PURCHASE_VIEWS, type PurchaseView } from '../lib/purchasePlanner';
 import type { PlannerActions } from './Planner';
 import { PurchaseDetails } from './PurchaseDetails';
@@ -16,7 +16,7 @@ export function BuyList({ items, store, run }: PlannerActions & { items: Planned
   const [updating, setUpdating] = useState<string | null>(null);
   const quickAdd = useRef<HTMLInputElement>(null);
 
-  const today = todayIso();
+  const today = documentDay();
   const groupOptions = purchaseLabels(items.map((item) => item.group)).sort((a, b) => a.localeCompare(b, 'ru'));
   const tagOptions = purchaseLabels(items.flatMap((item) => item.tags)).sort((a, b) => a.localeCompare(b, 'ru'));
   const selectedGroup = groupOptions.find((name) => `group:${purchaseKey(name)}` === group) ?? '';

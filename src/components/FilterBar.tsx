@@ -68,7 +68,9 @@ export function FilterBar({
         <button className={overview ? 'btn w-full justify-between px-2.5' : 'btn gap-2'} aria-expanded={periodOpen} aria-haspopup="true"
           title={overview ? periodLabel(filter) : undefined} onClick={() => setPeriodOpen((o) => !o)}>
           {!overview && <IconCalendar className="filter-calendar text-slate-500" />}
-          <span className="truncate">{PRESET_LABEL[filter.preset]}</span>
+          <span className="truncate">
+            {overview && filter.preset === 'custom' && (filter.from || filter.to) ? periodLabel(filter) : PRESET_LABEL[filter.preset]}
+          </span>
           {!overview && <span className="filter-period-detail num hidden text-xs font-normal text-slate-500 sm:inline">{periodLabel(filter)}</span>}
           <IconChevronDown className="shrink-0 text-slate-500" />
         </button>

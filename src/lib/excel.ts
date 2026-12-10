@@ -10,7 +10,7 @@ import { allocateDocuments } from './allocation';
 import type { Worksheet } from 'exceljs';
 import type { Category, Expense, ExpenseLine, Filter, Product } from '../types';
 import { periodLabel, periodRange, sumAmounts, timeline, totalsByCategory } from './filters';
-import { CONFIDENCE_LABEL, SOURCE_LABEL, formatBucket, toIso, todayIso } from './format';
+import { CONFIDENCE_LABEL, SOURCE_LABEL, documentDay, formatBucket, toIso } from './format';
 
 const RUB = '#,##0.00 "₽"';
 const REGISTRY = 'Детальный реестр';
@@ -93,7 +93,7 @@ export async function downloadExcel(
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'ФинУчет ИИ';
+  wb.creator = 'Закупки';
   wb.created = new Date();
 
   const n = expenses.length;
@@ -171,7 +171,7 @@ export async function downloadExcel(
   styleHeader(summary);
   styleTotal(summary, sumTotalRow);
   summary.addRow([]);
-  const note = summary.addRow([`Период: ${periodLabel(filter)} · сформировано ${todayIso().split('-').reverse().join('.')}`]);
+  const note = summary.addRow([`Период: ${periodLabel(filter)} · сформировано ${documentDay().split('-').reverse().join('.')}`]);
   note.font = { italic: true, color: { argb: 'FF64748B' } };
   autoWidth(summary, [3, 5]);
   summary.getColumn(1).width = Math.max(28, Math.min(summary.getColumn(1).width ?? 28, 40));
@@ -327,7 +327,7 @@ export async function downloadExcel(
   autoWidth(reconciliationSheet, [4, 5, 6]);
   const { from, to } = periodRange(filter);
   const suffix = from || to ? `${from || 'начало'}_${to || 'сегодня'}` : 'все-время';
-  await saveWorkbook(wb, `finuchet_${suffix}.xlsx`);
+  await saveWorkbook(wb, `zakupki_${suffix}.xlsx`);
 }
 
 export async function downloadPriceHistory(series: PositionHistory[]) {
@@ -345,7 +345,7 @@ export async function downloadPriceHistory(series: PositionHistory[]) {
   ws.getColumn(9).numFmt = '0.0%';
   styleHeader(ws);
   autoWidth(ws, [7, 8]);
-  await saveWorkbook(wb, 'finuchet_динамика_цен.xlsx');
+  await saveWorkbook(wb, 'zakupki_динамика_цен.xlsx');
 }
 
 async function saveWorkbook(wb: import('exceljs').Workbook, filename: string) {

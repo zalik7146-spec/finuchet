@@ -282,6 +282,11 @@ export function createLocalStore(): DataStore {
     },
     async listLedgerAudit() { return []; },
     async hasOriginalReference(hash) { return load().expenses.some((expense) => expense.sourceHash === hash); },
+    async hasArchivedProductLines(productId) {
+      const current = load();
+      const archivedIds = new Set(current.expenses.filter((expense) => expense.archivedAt).map((expense) => expense.id));
+      return current.lines.some((line) => line.productId === productId && archivedIds.has(line.expenseId));
+    },
     async addCategory(data) {
       commit({
         ...state,

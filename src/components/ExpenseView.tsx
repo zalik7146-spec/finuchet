@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { downloadOriginal, reattachOriginal } from '../lib/originals';
 import { inconsistentQuantity, comparisonIssue, conflictingProductIds } from '../lib/modelIdentity';
+import { describeError } from '../lib/supabase';
 import type { Expense, ExpenseLine, Product } from '../types';
 import { CONFIDENCE_LABEL, SOURCE_LABEL, displayFileName, formatDate, formatRub } from '../lib/format';
 import { Modal } from './ui';
@@ -21,12 +22,14 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export function ExpenseView({
   expense: e,
   onClose,
+  onEdit,
   extra,
   lines,
   products,
 }: {
   expense: Expense;
   onClose: () => void;
+  onEdit?: (expense: Expense) => void;
   extra?: ReactNode;
   lines: ExpenseLine[];
   products: Product[];
@@ -37,10 +40,23 @@ export function ExpenseView({
   const reconciliation = documentReconciliation(e.amount, documentLines.map((line) => line.lineTotal));
   return (
     <Modal title={e.vendor || 'Расход'} subtitle={`Добавлен ${new Date(e.createdAt).toLocaleString('ru-RU')}`} onClose={onClose} width="max-w-lg">
-      {e.sourceHash && (
-        <button className="link px-5 py-2" onClick={() => downloadOriginal(e.sourceHash!, e.sourceFileName).catch((err) => setError(String(err)))}>
-          Скачать оригинал
-        </button>
+      {(e.sourceHash || onEdit) && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-2.5">
+          {onEdit && (
+            <button type="button" className="btn" onClick={() => onEdit(e)}>
+              Изменить
+            </button>
+          )}
+          {e.sourceHash && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => downloadOriginal(e.sourceHash!, e.sourceFileName).catch((err) => setError(describeError(err)))}
+            >
+              Скачать оригинал
+            </button>
+          )}
+        </div>
       )}
       {error && <div className="space-y-2 px-5 pb-3 text-sm">
         <p role="alert">{error}</p>
@@ -76,30 +92,61 @@ export function ExpenseView({
           {e.sourceType !== 'manual' && ` · уверенность распознавания: ${CONFIDENCE_LABEL[e.aiConfidence]}`}
         </Row>
       </dl>
-      <div className="px-5 py-3 text-sm">
+      <div className="border-t border-line px-5 py-4 text-sm">
         <h3 className="font-semibold">Позиции и распределение суммы</h3>
         <DocumentReconciliation result={reconciliation} />
-        {documentLines.map((l) => {
-            const p = products.find((x) => x.id === l.productId);
-            return (
-              <p key={l.id} className="border-b py-2">
-                {l.meta?.recognized && l.meta.recognized.rawName !== l.rawName && (
-                  <small>
-                    Распознано: {l.meta.recognized.rawName}
-                    <br />
-                  </small>
-                )}
-                {l.rawName} · {l.docQuantity} {l.docUnit} · {formatRub(l.lineTotal)}
-                {l.meta?.priceName && <small className="block">Для истории: {l.meta.priceName}</small>}
-                <br />
-                {l.meta?.category || 'Без категории'} · {p?.name || 'Уточнить товар'} · {l.baseQuantity} {p?.unit}
-                {p && l.baseQuantity && !inconsistentQuantity(l, p) ? ' · ' + formatRub(l.lineTotal / l.baseQuantity) + '/' + p.unit : ''} ·{' '}
-                {reconciliation.status !== 'exact' ? unreconciledPriceReason : (comparisonIssue(l, p, conflicts, e) || 'Сопоставима')} ·{' '}
-                {vatLabel(l.meta)} · {freightLabel(l.meta)} ·{' '}
-                {l.meta?.finalTotal ? 'итог после скидок проверен' : 'проверьте итог после скидок'}
-              </p>
-            );
-          })}
+        {documentLines.length === 0 ? (
+          <p className="mt-2 text-slate-500">В документе нет отдельных позиций.</p>
+        ) : (
+          <ul className="mt-3 space-y-2.5">
+            {documentLines.map((l) => {
+              const p = products.find((x) => x.id === l.productId);
+              const issue = reconciliation.status !== 'exact' ? unreconciledPriceReason : comparisonIssue(l, p, conflicts, e);
+              return (
+                <li key={l.id} className="rounded-lg border border-line p-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="min-w-0 font-semibold wrap-anywhere">{l.rawName}</div>
+                    <div className="num shrink-0 font-semibold">{formatRub(l.lineTotal)}</div>
+                  </div>
+                  {l.meta?.recognized && l.meta.recognized.rawName !== l.rawName && (
+                    <div className="mt-0.5 text-xs text-slate-500 wrap-anywhere">Распознано: {l.meta.recognized.rawName}</div>
+                  )}
+                  {l.meta?.priceName && (
+                    <div className="mt-0.5 text-xs text-slate-600 wrap-anywhere">Для истории цен: {l.meta.priceName}</div>
+                  )}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                    <span>{l.meta?.category || 'Без товарной категории'}</span>
+                    <span>·</span>
+                    <span className="font-medium text-ink">{p?.name || (l.meta?.service ? 'Услуга / не товар' : 'Товар не указан')}</span>
+                    {(l.docQuantity !== null || l.docUnit) && (
+                      <>
+                        <span>·</span>
+                        <span className="num">в счёте: {l.docQuantity ?? '—'} {l.docUnit}</span>
+                      </>
+                    )}
+                    {p && l.baseQuantity !== null && (
+                      <>
+                        <span>·</span>
+                        <span className="num">
+                          {l.baseQuantity} {p.unit}
+                          {!inconsistentQuantity(l, p) ? ` (${formatRub(l.lineTotal / l.baseQuantity)}/${p.unit})` : ''}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="price-status" data-tone={issue ? 'up' : 'down'}>
+                      {issue || 'Сопоставима'}
+                    </span>
+                    <span className="text-slate-500">
+                      {vatLabel(l.meta)} · {freightLabel(l.meta)} · {l.meta?.finalTotal ? 'итог после скидок проверен' : 'проверьте итог после скидок'}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
       {extra}
     </Modal>

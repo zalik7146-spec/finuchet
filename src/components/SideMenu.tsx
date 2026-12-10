@@ -6,6 +6,7 @@ export interface MenuEntry {
   href: string;
   active: boolean;
   count?: number;
+  countTitle?: string;
   Icon: (props: SVGProps<SVGSVGElement>) => ReactElement;
 }
 
@@ -22,9 +23,9 @@ export function SideMenu({ primary, secondary, onSelect, account, onSignOut, com
   const [disclosure, setDisclosure] = useState<boolean>();
   const expanded = disclosure ?? secondary.some((entry) => entry.active);
   const moreId = mobile ? 'mobile-more-sections' : 'desktop-more-sections';
-  const renderEntry = ({ label, href, active, Icon, count }: MenuEntry) => (
+  const renderEntry = ({ label, href, active, Icon, count, countTitle }: MenuEntry) => (
     <a key={label} href={href} className="site-nav-item" aria-current={active ? 'page' : undefined}
-      title={compact ? label : undefined}
+      title={compact ? (count && countTitle ? `${label} (${countTitle})` : label) : undefined}
       onClick={(event) => {
         if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault();
@@ -34,8 +35,8 @@ export function SideMenu({ primary, secondary, onSelect, account, onSignOut, com
       <Icon className="shrink-0" />
       <span className="site-nav-label">{label}</span>
       {!!count && (
-        <span className="site-nav-count" title={`Ожидают получения: ${count}`}>
-          <span className="sr-only">К получению:</span> {count}
+        <span className="site-nav-count" title={countTitle ?? `Ожидают внимания: ${count}`}>
+          <span className="sr-only">{countTitle ?? 'Ожидают внимания:'}</span> {count}
         </span>
       )}
     </a>
@@ -59,9 +60,9 @@ export function SideMenu({ primary, secondary, onSelect, account, onSignOut, com
         <div className="grid gap-1">{primary.map(renderEntry)}</div>
         <div className="mt-4 border-t border-line pt-3">
           <button type="button" className="site-nav-item" aria-expanded={expanded} aria-controls={moreId}
-            title={compact ? 'Ещё' : undefined} onClick={() => setDisclosure(!expanded)}>
+            title={compact ? 'Управление' : undefined} onClick={() => setDisclosure(!expanded)}>
             <IconMore className="shrink-0" />
-            <span className="site-nav-label">Ещё</span>
+            <span className="site-nav-label">Управление</span>
             <IconChevronDown className={`site-nav-chevron shrink-0 ${expanded ? 'rotate-180' : ''}`} />
           </button>
           <div className="site-submenu" id={moreId} hidden={!expanded}>

@@ -14,6 +14,22 @@ export function parseQuantity(s: string): number | null {
 
 export const quantityToInput = (n: number | null) => (n === null ? '' : String(n).replace('.', ','));
 
+/** «0,5», «1 000.25» → положительное число до 6 знаков после запятой; пусто или не число → null. */
+export function parseFactor(s: string): number | null {
+  const cleaned = s.replace(/[\s\u00a0]/g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,6})?$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** «10», «20,5», «0» → ставка НДС 0..100%; пусто или не число → null. */
+export function parseVatRate(s: string): number | null {
+  const cleaned = s.replace(/[\s\u00a0]/g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return validVatRate(n) ? n : null;
+}
+
 /** Цена за единицу по сумме строки; null, если количество не задано. */
 export function lineUnitPrice(l: DraftLine): number | null {
   const qty = parseQuantity(l.baseQuantity);
@@ -24,7 +40,16 @@ export function lineUnitPrice(l: DraftLine): number | null {
 
 /** Ошибки, без исправления которых позицию не сохранить. Нерешённая привязка к товару сюда не входит — см. lineWarning. */
 export function validateLine(l: DraftLine): string | null {
-  if (l.meta?.vatRate !== undefined && !validVatRate(l.meta.vatRate)) return 'Введите ставку НДС от 0 до 100%';
+  if (l.vatRateInput !== undefined) {
+    if (l.meta?.vat !== 'none' && l.vatRateInput.trim() !== '' && parseVatRate(l.vatRateInput) === null) {
+      return 'Введите ставку НДС от 0 до 100%';
+    }
+  } else if (l.meta?.vatRate !== undefined && !validVatRate(l.meta.vatRate)) {
+    return 'Введите ставку НДС от 0 до 100%';
+  }
+  if (l.factorInput !== undefined && l.factorInput.trim() !== '' && parseFactor(l.factorInput) === null) {
+    return 'Введите положительный коэффициент пересчёта';
+  }
   if (!l.rawName.trim()) return 'Укажите название позиции';
   if (!(parseAmount(l.lineTotal) >= 0)) return 'Укажите сумму позиции';
   return null;
@@ -67,10 +92,23 @@ export function newProductsToCreate(lineGroups: DraftLine[][], products: Product
 export function draftLinesToInput(lines: DraftLine[], idByName: Map<string, string>): ExpenseLineInput[] {
   return lines.map((l, position) => {
     const productId = l.notGoods ? null : (l.productId ?? (l.newProduct ? (idByName.get(key(l.newProduct.name)) ?? null) : null));
+    const vatRate =
+      l.meta?.vat === 'none'
+        ? undefined
+        : l.vatRateInput !== undefined
+          ? (parseVatRate(l.vatRateInput) ?? undefined)
+          : l.meta?.vatRate;
+    const factor = l.factorInput !== undefined ? (parseFactor(l.factorInput) ?? undefined) : l.meta?.factor;
     return {
       id: l.savedId,
       position,
-      meta: { ...l.meta, service: l.notGoods, confirmed: !!productId && (l.meta?.confirmed === true || !!l.newProduct?.name.trim()) },
+      meta: {
+        ...l.meta,
+        vatRate,
+        factor,
+        service: l.notGoods,
+        confirmed: !!productId && (l.meta?.confirmed === true || !!l.newProduct?.name.trim()),
+      },
       rawName: l.rawName.trim(),
       productId,
       docQuantity: parseQuantity(l.docQuantity),

@@ -554,6 +554,15 @@ export function createCloudStore(uid: string, email: string): DataStore {
       const { data } = check(await sb.from('expenses').select('id').eq('source_hash', hash).limit(1));
       return !!data?.length;
     },
+    async hasArchivedProductLines(productId) {
+      const { data, error } = await sb.rpc('product_has_archived_lines', { target_product: productId });
+      if (error) {
+        const code = (error as { code?: string }).code;
+        if (code === 'PGRST202' || code === '42883') return false;
+        throw error;
+      }
+      return Boolean(data);
+    },
     async addCategory(data) {
       check(
         await sb.from('categories').insert({

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { DraftLine, Product } from '../types';
-import { aliasUpdates, draftLinesToInput, lineUnitPrice, lineWarning, packingWarning, linesForSave, newProductsToCreate, validateLine } from './draftLines';
+import { aliasUpdates, draftLinesToInput, lineToDraft, lineUnitPrice, lineWarning, packingWarning, parseFactor, parseVatRate, linesForSave, newProductsToCreate, validateLine } from './draftLines';
 
 const flour: Product = { id: 'p1', name: 'Мука пшеничная в/с', unit: 'кг', aliases: [], createdAt: 0 };
 const dl = (over: Partial<DraftLine>): DraftLine => ({
@@ -106,4 +106,36 @@ test('предупреждение о фасовке переводит мл в 
   for (const patch of [{ rawName: 'Ящик 12 × 500 мл' }, { docUnit: 'л' }, { rawName: 'Набор 1 л + 500 мл' }, { notGoods: true }]) {
     expect(packingWarning({ ...bottle, ...patch }, 'л')).toBeNull();
   }
+});
+
+test('дробный коэффициент пересчёта и ставка НДС парсятся и валидируются строками', () => {
+  expect(parseFactor('0,5')).toBe(0.5);
+  expect(parseFactor('0.25')).toBe(0.25);
+  expect(parseFactor('0')).toBeNull();
+  expect(parseVatRate('0')).toBe(0);
+  expect(parseVatRate('20,5')).toBe(20.5);
+  expect(parseVatRate('101')).toBeNull();
+
+  expect(validateLine(dl({ factorInput: '0', vatRateInput: '10' }))).toBe('Введите положительный коэффициент пересчёта');
+  expect(validateLine(dl({ factorInput: '0,5', vatRateInput: '150' }))).toBe('Введите ставку НДС от 0 до 100%');
+  expect(validateLine(dl({ factorInput: '0,5', vatRateInput: '20' }))).toBeNull();
+
+  const [saved] = draftLinesToInput([dl({ factorInput: '0,5', vatRateInput: '10' })], new Map());
+  expect(saved.meta?.factor).toBe(0.5);
+  expect(saved.meta?.vatRate).toBe(10);
+
+  const restored = lineToDraft({
+    id: 'l1',
+    expenseId: 'e1',
+    position: 0,
+    rawName: 'Соль',
+    productId: 'p1',
+    docQuantity: 2,
+    docUnit: 'уп',
+    baseQuantity: 1,
+    lineTotal: 100,
+    meta: { factor: 0.5, vat: 'gross', vatRate: 10 },
+  });
+  expect(restored.meta?.factor).toBe(0.5);
+  expect(restored.meta?.vatRate).toBe(10);
 });

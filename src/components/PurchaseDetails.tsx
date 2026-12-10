@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { DataStore, PlannedPurchase, PlannedPurchaseInput, PurchaseComment } from '../types';
-import { isValidIsoDate, todayIso, toIso } from '../lib/format';
+import { documentDay, isValidIsoDate, toIso } from '../lib/format';
 import { purchaseKey, purchaseLabels } from '../lib/purchasePlanner';
 import { describeError } from '../lib/supabase';
 import type { PlannerActions } from './Planner';
@@ -74,8 +74,8 @@ export function PurchaseDetails({ item, groups, tags, store, run, onBack }: Plan
   }
 
   function setDate(offset: number) {
-    const date = new Date();
-    date.setDate(date.getDate() + offset);
+    const [y, m, d] = documentDay().split('-').map(Number);
+    const date = new Date(y, m - 1, d + offset);
     update('dueDate', toIso(date));
   }
 
@@ -121,7 +121,7 @@ export function PurchaseDetails({ item, groups, tags, store, run, onBack }: Plan
                 <input className="field max-sm:text-base" type="date" value={dueDate} onChange={(event) => update('dueDate', event.target.value)} />
               </Label>
               <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Быстрый выбор даты заказа">
-                <button type="button" className="btn !h-8 !px-2.5 !text-xs" aria-pressed={dueDate === todayIso()} onClick={() => setDate(0)}>Сегодня</button>
+                <button type="button" className="btn !h-8 !px-2.5 !text-xs" aria-pressed={dueDate === documentDay()} onClick={() => setDate(0)}>Сегодня</button>
                 <button type="button" className="btn !h-8 !px-2.5 !text-xs" onClick={() => setDate(1)}>Завтра</button>
                 {dueDate && <button type="button" className="btn !h-8 !px-2.5 !text-xs" onClick={() => update('dueDate', '')}>Убрать дату</button>}
               </div>

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Category, Draft, DraftLine, Expense, ExpenseLine, Product } from '../types';
 import { splitExpense, type SplitPlan } from '../lib/splitExpense';
 import { matchingModel } from '../lib/modelIdentity';
@@ -18,11 +18,11 @@ function dupFields(d: Draft): DupFields | null {
   return { vendor: d.vendor, vendorInn: d.vendorInn, amount, date: d.date, documentNumber: d.documentNumber };
 }
 
-type Errors = Partial<Record<'vendor' | 'date' | 'amount' | 'categoryId', string>>;
+type Errors = Partial<Record<'vendor' | 'vendorInn' | 'date' | 'amount' | 'categoryId', string>>;
 
 function validate(d: Draft, categories: Category[]): Errors {
   const e: Errors = {};
-  if (d.vendorInn && !/^(?:\d{10}|\d{12})$/.test(d.vendorInn)) e.vendor = 'ИНН должен содержать 10 или 12 цифр';
+  if (d.vendorInn && !/^(?:\d{10}|\d{12})$/.test(d.vendorInn)) e.vendorInn = 'ИНН должен содержать 10 или 12 цифр';
   if (!d.vendor.trim()) e.vendor = 'Укажите контрагента';
   if (!isValidIsoDate(d.date)) e.date = 'Некорректная дата';
   const a = parseAmount(d.amount);
@@ -79,7 +79,7 @@ export function ReviewDialog({
   expenses: Expense[];
   savedLines: ExpenseLine[];
   /** Отметка «Получено» у сохранённого расхода (режим редактирования). */
-  onToggleReceived?: (id: string, received: boolean) => void;
+  onToggleReceived?: (id: string, received: boolean) => Promise<boolean> | void;
   onSave: (drafts: Draft[]) => Promise<void>;
   onClose: () => void;
 }) {
@@ -88,6 +88,18 @@ export function ReviewDialog({
   const [saving, setSaving] = useState(false);
   const [splitPlans, setSplitPlans] = useState<Record<string, SplitPlan>>({});
   const [viewing, setViewing] = useState<Expense | null>(null);
+  const receiptSyncId = useRef<string | null>(null);
+
+  useEffect(() => {
+    const syncId = receiptSyncId.current;
+    if (!syncId) return;
+    const updated = expenses.find((x) => x.id === syncId);
+    if (!updated?.version) return;
+    setDrafts((ds) =>
+      ds.map((d) => (d.id === syncId && d.expectedVersion !== updated.version ? { ...d, expectedVersion: updated.version } : d)),
+    );
+    receiptSyncId.current = null;
+  }, [expenses]);
 
   const patch = (key: string, p: Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...p } : d)));
   const remove = (key: string) => setDrafts((ds) => ds.filter((d) => d.key !== key));
@@ -261,11 +273,13 @@ export function ReviewDialog({
                   </Label>
                   <Label text="Подтверждённый ИНН" className="col-span-2 lg:col-span-3">
                     <input
-                      className="field"
+                      className="field num"
+                      data-state={state(err.vendorInn)}
                       value={d.vendorInn ?? ''}
                       maxLength={12}
-                      onChange={(e) => patch(d.key, { vendorInn: e.target.value.trim() })}
+                      onChange={(e) => patch(d.key, { vendorInn: e.target.value.replace(/\s+/g, '') })}
                     />
+                    {err.vendorInn && <span className="mt-1 block text-xs text-bad">{err.vendorInn}</span>}
                   </Label>
                   <Label text="Направление" className="col-span-2 lg:col-span-3">
                     <select
@@ -385,14 +399,30 @@ export function ReviewDialog({
                         <span className="font-semibold text-ok">Получено</span>{' '}
                         <span className="num text-slate-600">{new Date(saved.receivedAt).toLocaleDateString('ru-RU')}</span>
                         {saved.receivedByEmail && <span className="text-slate-500"> · {saved.receivedByEmail}</span>}{' '}
-                        <button className="link ml-2" onClick={() => onToggleReceived(saved.id, false)}>
+                        <button
+                          className="link ml-2"
+                          onClick={() => {
+                            receiptSyncId.current = saved.id;
+                            void Promise.resolve(onToggleReceived(saved.id, false)).then((ok) => {
+                              if (ok === false) receiptSyncId.current = null;
+                            });
+                          }}
+                        >
                           Снять отметку
                         </button>
                       </span>
                     ) : (
                       <span className="text-[13px]">
                         <span className="font-semibold text-warn">Ожидает получения</span>{' '}
-                        <button className="link ml-2" onClick={() => onToggleReceived(saved.id, true)}>
+                        <button
+                          className="link ml-2"
+                          onClick={() => {
+                            receiptSyncId.current = saved.id;
+                            void Promise.resolve(onToggleReceived(saved.id, true)).then((ok) => {
+                              if (ok === false) receiptSyncId.current = null;
+                            });
+                          }}
+                        >
                           Отметить «Получено»
                         </button>
                       </span>

@@ -94,6 +94,24 @@ interface ExtractedItem {
   lines?: ExtractedLine[];
 }
 
+export function serializeProductsForExtract(products: Product[], maxCount = 1500, maxBytes = 512 * 1024): string {
+  let limit = Math.min(products.length, maxCount);
+  const encoder = new TextEncoder();
+  while (limit > 0) {
+    const json = JSON.stringify(
+      products.slice(0, limit).map((p) => ({
+        id: p.id,
+        name: p.name,
+        unit: p.unit,
+        aliases: p.aliases.slice(0, 3),
+      })),
+    );
+    if (encoder.encode(json).length <= maxBytes) return json;
+    limit = Math.floor(limit * 0.85);
+  }
+  return '[]';
+}
+
 export async function extractExpenses(
   input: { file?: File; text?: string },
   categories: Category[],
@@ -104,7 +122,7 @@ export async function extractExpenses(
   if (input.file) body.append('file', input.file);
   if (input.text) body.append('text', input.text);
   body.append('categories', JSON.stringify(categories.map((c) => ({ id: c.id, name: c.name }))));
-  body.append('products', JSON.stringify(products.map((p) => ({ id: p.id, name: p.name, unit: p.unit, aliases: p.aliases.slice(0, 3) }))));
+  body.append('products', serializeProductsForExtract(products));
 
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 90_000);

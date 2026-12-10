@@ -19,14 +19,16 @@ export function Purchases({
   expenses,
   lines,
   products,
+  today,
   onReceived,
 }: {
   expenses: Expense[];
   lines: ExpenseLine[];
   products: Product[];
+  today?: string;
   onReceived: (e: Expense) => void;
 }) {
-  const waiting = useMemo(() => awaitingReceipt(expenses), [expenses]);
+  const waiting = useMemo(() => awaitingReceipt(expenses, today), [expenses, today]);
   const total = round2(waiting.reduce((s, w) => s + w.expense.amount, 0));
   const [viewing, setViewing] = useState<Expense | null>(null);
 

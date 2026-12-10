@@ -25,7 +25,17 @@ function Point({ p, unit, onOpen }: { p: PricePoint; unit: BaseUnit; onOpen: (ex
 }
 
 /** «В прошлый раз дешевле» под строкой счёта на экране проверки. */
-export function PriceHint({ insight, unit, onOpen }: { insight: PriceInsight; unit: BaseUnit; onOpen: (expenseId: string) => void }) {
+export function PriceHint({
+  insight,
+  unit,
+  preliminary = false,
+  onOpen,
+}: {
+  insight: PriceInsight;
+  unit: BaseUnit;
+  preliminary?: boolean;
+  onOpen: (expenseId: string) => void;
+}) {
   const { last, best90, deltaPct } = insight;
   if (!last) return <span className="text-xs text-slate-500">Первая сопоставимая цена</span>;
   if (deltaPct === null) return <span>Предыдущая цена 0 ₽ · процент не определён</span>;
@@ -39,6 +49,7 @@ export function PriceHint({ insight, unit, onOpen }: { insight: PriceInsight; un
           {rose ? `дороже на ${pctText}` : pct < 0 ? `дешевле на ${pctText}` : 'цена как раньше'}
         </span>
         : в прошлый раз <Point p={last} unit={unit} onOpen={onOpen} />
+        {preliminary && <span className="text-slate-500"> · предварительно, проверьте условия цены</span>}
       </div>
       {best90 && best90.expenseId !== last.expenseId && (
         <div>

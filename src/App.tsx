@@ -58,17 +58,30 @@ const PURCHASE_TABS = [
 ] as const;
 type PurchaseTab = (typeof PURCHASE_TABS)[number][0];
 
+function filterFromParams(query: URLSearchParams): Filter {
+  const presets = ['thisMonth', 'lastMonth', 'quarter', 'year', 'all', 'custom'] as const;
+  const rawPreset = query.get('period');
+  const preset = presets.find((p) => p === rawPreset) ?? 'thisMonth';
+  const from = query.get('from') ?? '';
+  const to = query.get('to') ?? '';
+  const cat = query.get('cat');
+  const categoryIds = cat ? cat.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const search = query.get('q') ?? '';
+  return { preset, from, to, categoryIds, search };
+}
+
 function navigationFromUrl(href = window.location.href) {
   const query = new URL(href).searchParams;
   const view = VIEWS.find(({ id }) => id === query.get('view'))?.id ?? 'dashboard';
   const tab = PURCHASE_TABS.find(([id]) => id === query.get('tab'))?.[0] ?? 'registry';
   const prices = query.get('priceView') === 'impact' ? 'impact' : 'history';
-  return { view, tab, prices } as const;
+  const filter = filterFromParams(query);
+  return { view, tab, prices, filter } as const;
 }
 
-type Navigation = ReturnType<typeof navigationFromUrl>;
+type Navigation = { view: View; tab: PurchaseTab; prices: 'impact' | 'history' };
 
-function navigationHref({ view, tab, prices }: Navigation) {
+function navigationHref({ view, tab, prices }: Navigation, filter?: Filter) {
   const url = new URL(window.location.href);
   if (view === 'dashboard') url.searchParams.delete('view');
   else url.searchParams.set('view', view);
@@ -76,6 +89,18 @@ function navigationHref({ view, tab, prices }: Navigation) {
   else url.searchParams.delete('tab');
   if (view === 'prices') url.searchParams.set('priceView', prices);
   else url.searchParams.delete('priceView');
+  if (filter) {
+    if (filter.preset === 'thisMonth') url.searchParams.delete('period');
+    else url.searchParams.set('period', filter.preset);
+    if (filter.preset === 'custom' && filter.from) url.searchParams.set('from', filter.from);
+    else url.searchParams.delete('from');
+    if (filter.preset === 'custom' && filter.to) url.searchParams.set('to', filter.to);
+    else url.searchParams.delete('to');
+    if (filter.categoryIds.length) url.searchParams.set('cat', filter.categoryIds.join(','));
+    else url.searchParams.delete('cat');
+    if (filter.search) url.searchParams.set('q', filter.search);
+    else url.searchParams.delete('q');
+  }
   return url.href;
 }
 
@@ -101,6 +126,7 @@ export default function App() {
   const [purchasesTab, setPurchasesTab] = useState<PurchaseTab>(() => navigationFromUrl().tab);
   const [navOpen, setNavOpen] = useState(false);
   const [intakeOpen, setIntakeOpen] = useState(false);
+  const [duplicatesForceOpen, setDuplicatesForceOpen] = useState(0);
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const [menuCompact, setMenuCompact] = useState(() => {
     try {
@@ -123,6 +149,7 @@ export default function App() {
       setView(current.view);
       if (current.view === 'purchases') setPurchasesTab(current.tab);
       if (current.view === 'prices') setPricesView(current.prices);
+      setFilter(current.filter);
       setNavOpen(false);
       setIntakeOpen(false);
     };
@@ -139,7 +166,18 @@ export default function App() {
     const section = VIEWS.find((entry) => entry.id === view);
     document.title = view === 'dashboard' ? 'Закупки' : `Закупки · ${section?.label ?? 'Обзор'}`;
   }, [view]);
-  const [filter, setFilter] = useState<Filter>({ preset: 'thisMonth', from: '', to: '', categoryIds: [], search: '' });
+  const [filter, setFilter] = useState<Filter>(() => navigationFromUrl().filter);
+  const updateFilter = useCallback(
+    (next: Filter | ((prev: Filter) => Filter)) => {
+      setFilter((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        const href = navigationHref({ view, tab: purchasesTab, prices: pricesView }, resolved);
+        if (href !== window.location.href) window.history.replaceState(null, '', href);
+        return resolved;
+      });
+    },
+    [view, purchasesTab, pricesView],
+  );
   const [today, setToday] = useState(documentDay);
   const now = useMemo(() => new Date(`${today}T12:00:00+03:00`), [today]);
   useEffect(() => {
@@ -320,9 +358,10 @@ export default function App() {
     const product = line.productId ? productsById.get(line.productId) : undefined;
     if (draft.id && priceWarnings.has(draft.id)) return null;
     if (!product || line.notGoods || !isValidIsoDate(draft.date)) return null;
-    if (!line.meta?.vat || !line.meta.freight || !line.meta.finalTotal) return null;
-    if (
-      comparisonIssue(
+    const price = lineUnitPrice(line);
+    if (price === null) return null;
+    const confirmed = Boolean(line.meta?.vat && line.meta.freight && line.meta.finalTotal) &&
+      !comparisonIssue(
         {
           id: line.key,
           expenseId: '',
@@ -336,17 +375,21 @@ export default function App() {
           meta: line.meta,
         },
         product,
-      )
-    )
-      return null;
-    const basis = priceBasis(line.meta);
-    const comparable = (pointsByProduct.get(product.id) ?? []).filter((p) => p.basis === basis);
-    const price = lineUnitPrice(line);
-    return price === null ? null : { product, insight: priceInsight(product.id, price, draft.date, comparable, draft.id) };
+      );
+    const productPoints = pointsByProduct.get(product.id) ?? [];
+    let comparable = productPoints;
+    if (confirmed) {
+      const basis = priceBasis(line.meta);
+      comparable = productPoints.filter((p) => p.basis === basis);
+    } else if (line.meta?.vat) {
+      comparable = productPoints.filter((p) => p.basis?.startsWith(line.meta!.vat!));
+      if (!comparable.length) comparable = productPoints;
+    }
+    return { product, preliminary: !confirmed, insight: priceInsight(product.id, price, draft.date, comparable, draft.id) };
   };
   const renderLineHint = (draft: Draft, line: DraftLine) => {
     const r = lineInsight(draft, line);
-    return r ? <PriceHint insight={r.insight} unit={r.product.unit} onOpen={setViewingId} /> : null;
+    return r ? <PriceHint insight={r.insight} unit={r.product.unit} preliminary={r.preliminary} onOpen={setViewingId} /> : null;
   };
   const countPriceRises = (draft: Draft, list: DraftLine[]) => list.filter((l) => (lineInsight(draft, l)?.insight.deltaPct ?? 0) > 0).length;
 
@@ -508,11 +551,12 @@ export default function App() {
   };
 
   const toggleReceived = (id: string, received: boolean) => {
-    if (store) run(() => store.setReceived(id, received), received ? 'Отмечено: получено.' : 'Отметка о получении снята.');
+    if (!store) return Promise.resolve(false);
+    return run(() => store.setReceived(id, received), received ? 'Отмечено: получено.' : 'Отметка о получении снята.');
   };
 
   const toggleCategory = (id: string) =>
-    setFilter((f) => ({ ...f, categoryIds: f.categoryIds.includes(id) ? f.categoryIds.filter((x) => x !== id) : [...f.categoryIds, id] }));
+    updateFilter((f) => ({ ...f, categoryIds: f.categoryIds.includes(id) ? f.categoryIds.filter((x) => x !== id) : [...f.categoryIds, id] }));
 
   const saveCategory = async (data: { id?: string; name: string; color: string; monthlyBudget: number | null }) => {
     if (!store) return false;
@@ -598,7 +642,7 @@ export default function App() {
 
   const navigate = (next: Partial<Navigation>, focusPage = true) => {
     const state = { view, tab: purchasesTab, prices: pricesView, ...next };
-    const href = navigationHref(state);
+    const href = navigationHref(state, filter);
     if (href !== window.location.href) window.history.pushState(null, '', href);
     setView(state.view);
     setPurchasesTab(state.tab);
@@ -612,10 +656,11 @@ export default function App() {
   };
   const openPurchases = (tab: PurchaseTab) => navigate({ view: 'purchases', tab });
   const openPrices = (prices: Navigation['prices']) => navigate({ view: 'prices', prices });
-  const title = view === 'dashboard' ? 'Изменения цен' : VIEWS.find((v) => v.id === view)!.label;
+  const title = VIEWS.find((v) => v.id === view)?.label ?? 'Обзор';
   const historyExport = view === 'prices' && pricesView === 'history';
   const showRegistryFilters = purchasesTab === 'registry' || purchasesTab === 'products';
   const showExport = view === 'dashboard' || view === 'prices' || (view === 'purchases' && showRegistryFilters);
+  const showGlobalAdd = view !== 'dashboard';
   const isEmpty = !loading && expenses.length === 0;
   const busy = review?.state === 'loading';
   const capture = (
@@ -641,16 +686,21 @@ export default function App() {
     onOpen: openExpense,
     onDelete: canManage ? setToDelete : undefined,
   };
+  const docAttentionCount = reviewDocuments.length + awaitingTotals.count;
+  const docAttentionTitle = [
+    reviewDocuments.length ? `На сверке: ${reviewDocuments.length}` : '',
+    awaitingTotals.count ? `К получению: ${awaitingTotals.count}` : '',
+  ].filter(Boolean).join(' · ');
   const menuEntries = VIEWS.filter(({ id }) => id !== 'archive' || canManage).map(({ id, label, Icon }) => ({
     label,
     Icon,
-    href: navigationHref({ view: id, tab: purchasesTab, prices: pricesView }),
+    href: navigationHref({ view: id, tab: purchasesTab, prices: pricesView }, filter),
     active: id === view,
-
+    ...(id === 'purchases' && docAttentionCount > 0 ? { count: docAttentionCount, countTitle: docAttentionTitle } : {}),
   }));
   const menuProps = {
-    primary: menuEntries.slice(0, 3),
-    secondary: menuEntries.slice(3),
+    primary: menuEntries.slice(0, 4),
+    secondary: menuEntries.slice(4),
     account: cloudEnabled ? user.email : user.name,
     onSignOut: cloudEnabled ? () => { void signOut().catch(fail); } : undefined,
     onSelect: (href: string) => {
@@ -691,15 +741,15 @@ export default function App() {
             <div className={view === 'purchases' ? 'min-w-28 flex-1' : 'min-w-0 flex-1'}>
               <h1 ref={pageHeading} tabIndex={-1} className="workspace-title">{title}</h1>
             </div>
-            {(showExport || view === 'purchases') && <div className="workspace-actions">
+            {(showExport || showGlobalAdd) && <div className="workspace-actions">
               {showExport && (
                 <button className="btn" onClick={exportExcel}
                   disabled={exporting || (historyExport ? !histories.length : !filteredExpenses.length)}
                   title={historyExport ? 'Вся история цен по позициям' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт за ${periodLabel(reportScope)}`}>
-                  {exporting ? 'Формируем…' : historyExport ? 'Скачать всю историю' : 'Скачать Excel'}
+                  {exporting ? 'Формируем…' : historyExport ? 'Скачать всю историю' : view === 'purchases' && purchasesTab === 'products' ? 'Скачать отчёт Excel' : 'Скачать Excel'}
                 </button>
               )}
-              {view === 'purchases' && <button className="btn btn-primary" onClick={() => setIntakeOpen(true)}
+              {showGlobalAdd && <button className="btn btn-primary" onClick={() => setIntakeOpen(true)}
                 disabled={!categories.length}>Добавить документ</button>}
             </div>}
           </div>
@@ -742,17 +792,28 @@ export default function App() {
                 </div>
               </div>
               <div id="purchase-panel" role="tabpanel" aria-labelledby={`purchase-tab-${purchasesTab}`} className="flex min-w-0 flex-col gap-4">
-                {showRegistryFilters && <FilterBar filter={filter} categories={categories} onChange={setFilter} />}
+                {showRegistryFilters && <FilterBar filter={filter} categories={categories} onChange={updateFilter} />}
                 {purchasesTab === 'review' ? (
-                  <DocumentReviewQueue items={reviewDocuments} loading={loading} today={today} onCompareDuplicates={() => openPurchases('registry')} onView={setViewingId} onEdit={openExpense} />
+                  <DocumentReviewQueue
+                    items={reviewDocuments}
+                    loading={loading}
+                    today={today}
+                    onCompareDuplicates={() => {
+                      setDuplicatesForceOpen((n) => n + 1);
+                      openPurchases('registry');
+                    }}
+                    onView={setViewingId}
+                    onEdit={openExpense}
+                  />
                 ) : purchasesTab === 'awaiting' ? (
-                  <Purchases products={products} lines={lines} expenses={expenses} onReceived={(e) => toggleReceived(e.id, true)} />
+                  <Purchases products={products} lines={lines} expenses={expenses} today={today} onReceived={(e) => toggleReceived(e.id, true)} />
                 ) : purchasesTab === 'products' ? (
                   <Products summaries={summaries} periodLabel={periodLabel(reportScope)} onOpen={setOpenProductId} />
                 ) : (
                   <>
                     <Duplicates
                       pairs={duplicatePairs}
+                      forceOpen={duplicatesForceOpen}
                       onView={setViewingId}
                       onDelete={canManage ? setToDelete : undefined}
                       onDismiss={(a, b) => {
@@ -779,7 +840,7 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  <FilterBar filter={filter} categories={categories} onChange={setFilter} />
+                  <FilterBar filter={filter} categories={categories} onChange={updateFilter} />
                   <PriceImpactReport
                     period={periodLabel(reportScope)}
                     estimates={invoicePrices.impacts}
@@ -809,17 +870,17 @@ export default function App() {
           ) : view === 'members' ? (
             <Members currentEmail={user.email} onNotify={notify} />
           ) : view === 'categories' ? (
-            <Categories categories={categories} expenses={expenses} onSave={saveCategory} onDelete={requestDeleteCategory} />
+            <Categories categories={categories} expenses={expenses} today={today} onSave={saveCategory} onDelete={requestDeleteCategory} />
           ) : (
             <>
               <div className="overview-controls">
                 {capture}
-                {!isEmpty && <FilterBar filter={filter} categories={categories} onChange={setFilter} overview />}
+                {!isEmpty && <FilterBar filter={filter} categories={categories} onChange={updateFilter} overview />}
               </div>
               {!loading && reviewDocuments.length > 0 && (
                 <a
                   className="card flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 text-sm hover:bg-slate-50"
-                  href={navigationHref({ view: 'purchases', tab: 'review', prices: pricesView })}
+                  href={navigationHref({ view: 'purchases', tab: 'review', prices: pricesView }, filter)}
                   onClick={(event) => {
                     if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                     event.preventDefault();
@@ -916,7 +977,7 @@ export default function App() {
           onConfirm={() => {
             const id = catToDelete.id;
             setCatToDelete(null);
-            setFilter((f) => ({ ...f, categoryIds: f.categoryIds.filter((x) => x !== id) }));
+            updateFilter((f) => ({ ...f, categoryIds: f.categoryIds.filter((x) => x !== id) }));
             if (store) run(() => store.deleteCategory(id), 'Направление удалено.');
           }}
         />
@@ -940,7 +1001,18 @@ export default function App() {
           onClose={() => setOpenProductId(null)}
         /></Suspense>
       )}
-      {viewing && <ExpenseView lines={lines} products={products} expense={viewing} onClose={() => setViewingId(null)} />}
+      {viewing && (
+        <ExpenseView
+          lines={lines}
+          products={products}
+          expense={viewing}
+          onEdit={(expense) => {
+            setViewingId(null);
+            openExpense(expense);
+          }}
+          onClose={() => setViewingId(null)}
+        />
+      )}
       <Toasts items={toasts} onDismiss={dismiss} />
     </div>
   );

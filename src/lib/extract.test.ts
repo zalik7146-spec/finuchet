@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { draftLinesToInput } from './draftLines';
-import { extractExpenses, validateFile } from './extract';
+import { extractExpenses, serializeProductsForExtract, validateFile } from './extract';
 
 test('черновик заполняет НДС построчно, сохраняет исправление и исходный результат', async () => {
   const conditions = [{ vat: 'gross', vatRate: 10 }, { vatRate: 0 }, { vat: 'none' }, {}];
@@ -32,4 +32,19 @@ test('временный файл Excel «~$…» отклоняется с по
 
 test('обычный .xlsx проходит', () => {
   expect(validateFile(new File(['x'], 'расчет тары.xlsx', { type: xlsx }))).toBeNull();
+});
+
+test('справочник товаров при распознавании ограничивается по количеству и объёму JSON', () => {
+  const many = Array.from({ length: 3000 }, (_, i) => ({
+    id: `id-${i}`,
+    name: `Товар номер ${i} с длинным названием для проверки ограничения`,
+    unit: 'кг' as const,
+    aliases: ['Алиас один', 'Алиас два', 'Алиас три', 'Алиас четыре'],
+    createdAt: 0,
+  }));
+  const serialized = serializeProductsForExtract(many);
+  const parsed = JSON.parse(serialized) as Array<{ aliases: string[] }>;
+  expect(parsed.length).toBeLessThanOrEqual(1500);
+  expect(parsed[0].aliases).toHaveLength(3);
+  expect(new TextEncoder().encode(serialized).length).toBeLessThanOrEqual(512 * 1024);
 });

@@ -133,6 +133,8 @@ export interface DraftLine {
   docUnit: string;
   baseQuantity: string;
   lineTotal: string;
+  factorInput?: string;
+  vatRateInput?: string;
 }
 
 /** Редактируемый черновик на экране проверки. */
@@ -229,6 +231,7 @@ export interface DataStore {
   listArchivedExpenses(page?: number): Promise<Expense[]>;
   listLedgerAudit(): Promise<LedgerAuditEntry[]>;
   hasOriginalReference(hash: string): Promise<boolean>;
+  hasArchivedProductLines(productId: string): Promise<boolean>;
   addCategory(data: { name: string; color: string; monthlyBudget: number | null }): Promise<void>;
   /** При переименовании обновляет и денормализованное название в расходах. */
   updateCategory(id: string, patch: { name?: string; color?: string; monthlyBudget?: number | null }): Promise<void>;

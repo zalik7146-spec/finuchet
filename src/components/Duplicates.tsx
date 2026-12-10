@@ -1,20 +1,25 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Expense } from '../types';
 import { formatDate, formatRub } from '../lib/format';
 
 /** Список подозрительных пар над реестром: открыть, удалить одну из записей или отметить «Не дубль». */
 export function Duplicates({
   pairs,
+  forceOpen,
   onView,
   onDelete,
   onDismiss,
 }: {
   pairs: Array<[Expense, Expense]>;
+  forceOpen?: number;
   onView: (id: string) => void;
   onDelete?: (e: Expense) => void;
   onDismiss: (a: Expense, b: Expense) => void;
 }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (forceOpen) setOpen(true);
+  }, [forceOpen]);
   if (!pairs.length) return null;
 
   const line = (e: Expense) => (

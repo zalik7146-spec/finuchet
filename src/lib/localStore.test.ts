@@ -54,3 +54,24 @@ test('сохранение плана покупок сохраняет преж
     plannedPurchases: [{ title: 'Мука', ordered: false }],
   });
 });
+
+test('hasArchivedProductLines определяет привязку товара к архивному документу', async () => {
+  installStorage();
+  const store = createLocalStore();
+  await store.init();
+  const category = await new Promise<string>((resolve) => store.subscribeCategories((categories) => resolve(categories[0].id), () => {}));
+  const product = await store.addProduct({ name: 'Тара архивная', unit: 'шт' });
+  await store.addExpenses([
+    exp({
+      id: undefined,
+      categoryId: category,
+      lines: [{ position: 0, rawName: 'Тара архивная', productId: product.id, docQuantity: 10, docUnit: 'шт', baseQuantity: 10, lineTotal: 100 }],
+    }),
+  ]);
+  const saved = await new Promise<ReturnType<typeof exp>>((resolve) => store.subscribeExpenses((expenses) => resolve(expenses[0]), () => {}));
+  expect(await store.hasArchivedProductLines(product.id)).toBe(false);
+  await store.setExpenseArchived(saved.id, true);
+  expect(await store.hasArchivedProductLines(product.id)).toBe(true);
+  await store.setExpenseArchived(saved.id, false);
+  expect(await store.hasArchivedProductLines(product.id)).toBe(false);
+});
