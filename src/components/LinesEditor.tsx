@@ -5,9 +5,19 @@ import { lineUnitPrice, lineWarning, packingWarning, parseFactor, parseQuantity,
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount } from '../lib/format';
+import { unitName } from '../lib/modelIdentity';
 import { VAT_LABEL, validVatRate, vatLabel } from '../lib/priceTerms';
 
 const key = (s: string) => s.trim().toLowerCase();
+
+function defaultBaseUnit(docUnit: string): BaseUnit {
+  const u = unitName(docUnit);
+  if (u === 'кг' || u === 'т' || u === 'г' || u === 'меш') return 'кг';
+  if (u === 'л' || u === 'мл' || u === 'бут' || u === 'вед') return 'л';
+  if (u === 'м') return 'м';
+  if (u === 'уп' || u === 'рул') return 'уп';
+  return 'шт';
+}
 
 const plural = (n: number, one: string, few: string, many: string) => {
   const m10 = n % 10;
@@ -106,7 +116,7 @@ export function LinesEditor({
   const setProductText = (l: DraftLine, text: string) => {
     const found = byName.get(key(text));
     if (found) patch(l.key, { meta: { ...l.meta, confirmed: true }, productId: found.id, newProduct: undefined, notGoods: false });
-    else patch(l.key, { productId: null, notGoods: false, newProduct: { name: text, unit: l.newProduct?.unit ?? 'кг' } });
+    else patch(l.key, { productId: null, notGoods: false, newProduct: { name: text, unit: l.newProduct?.unit ?? defaultBaseUnit(l.docUnit) } });
   };
 
   const lineAmounts = lines.map((line) => parseAmount(line.lineTotal));

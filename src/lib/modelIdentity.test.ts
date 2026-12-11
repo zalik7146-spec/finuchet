@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine, Product } from '../types';
 import { emptyLine } from './extract';
-import { applyCatalogMatch, comparisonIssue, conflictingModels, matchModelAndQuantity, matchingModel } from './modelIdentity';
+import { applyCatalogMatch, comparisonIssue, conflictingModels, inconsistentPackLineIds, matchModelAndQuantity, matchingModel, outlierPriceLineIds } from './modelIdentity';
 import { exp } from './test-helpers';
 
 const flour: Product = { id: 'flour', name: 'Мука пшеничная в/с', unit: 'кг', aliases: [], createdAt: 0 };
@@ -97,4 +97,43 @@ test('comparisonIssue допускает привязанный товар с co
   expect(comparisonIssue(unconvertedBag, flour)).toContain('фасовк');
   const conflict = { ...historical, rawName: 'Мука пшеничная 1 сорт', meta: { confirmed: false } };
   expect(comparisonIssue(conflict, flour)).toContain('Конфликт');
+});
+
+test('различает малое/основное филе, окорочок без кожи/на коже и консервы ж/б vs заморозку с/м', () => {
+  expect(conflictingModels(['Филе ЦБ (замороженное)', 'Филе ЦБ малое (замороженное)'])).toBe(true);
+  expect(conflictingModels(['Филе ЦБ замороженное', 'Филе ЦБ ФС ОФ (зам.)'])).toBe(false);
+  expect(conflictingModels(['Окорочок ЦБ бескостный (замороженный)', 'Филе окорочка ЦБ без кожи ФС ОФ (зам.)'])).toBe(true);
+  expect(conflictingModels(['Окорочок ЦБ бескостный без кожи (замороженный)', 'Филе окорочка ЦБ без кожи ФС ОФ (зам.)'])).toBe(false);
+  expect(conflictingModels(['Шампиньоны резаные "LUTIK" ж/б', 'Грибы шампиньоны рез с/м 10кг/кор'])).toBe(true);
+  expect(conflictingModels(['Шампиньоны быстрозамороженные', 'Грибы шампиньоны рез с/м 10кг/кор'])).toBe(false);
+});
+
+test('метрический пересчёт (т → кг, т.шт → шт) и защита от умножения при одинаковой единице', () => {
+  const salt: Product = { id: 'salt', name: 'Соль пищевая', unit: 'кг', aliases: [], createdAt: 0 };
+  const tonRow = { ...emptyLine(), rawName: 'Соль пищевая', docQuantity: '2', docUnit: 'тн', baseQuantity: '' };
+  const matchedTon = applyCatalogMatch(tonRow, vendor, undefined, [salt], [], documents);
+  expect(matchedTon.productId).toBe('salt');
+  expect(matchedTon.baseQuantity).toBe('2000');
+
+  const labelProduct: Product = { id: 'lbl', name: 'Этикетки', unit: 'шт', aliases: [], createdAt: 0 };
+  const labelRow = { ...emptyLine(), rawName: '70х201мм, Салат Оливье 180г', productId: 'lbl', docQuantity: '30750', docUnit: 'шт', baseQuantity: '5535' };
+  const matchedLabel = applyCatalogMatch(labelRow, vendor, undefined, [labelProduct], [], documents);
+  expect(matchedLabel.productId).toBe('lbl');
+  expect(matchedLabel.baseQuantity).toBe('30750');
+});
+
+test('outlierPriceLineIds и inconsistentPackLineIds ловят 1000× опечатки и разный пересчёт фасовки', () => {
+  const egg: Product = { id: 'egg', name: 'Меланж', unit: 'кг', aliases: [], createdAt: 0 };
+  const pRows: ExpenseLine[] = [
+    { ...historical, id: 'e1', expenseId: 'd1', productId: 'egg', rawName: 'Меланж', docQuantity: 1, docUnit: 'кг', baseQuantity: 1, lineTotal: 185000 },
+    { ...historical, id: 'e2', expenseId: 'd2', productId: 'egg', rawName: 'Меланж', docQuantity: 3000, docUnit: 'кг', baseQuantity: 3000, lineTotal: 576000 },
+  ];
+  expect([...outlierPriceLineIds(pRows, [egg])].sort()).toEqual(['e1', 'e2']);
+
+  const tomato: Product = { id: 'tom', name: 'Томаты', unit: 'кг', aliases: [], createdAt: 0 };
+  const tRows: ExpenseLine[] = [
+    { ...historical, id: 't1', expenseId: 'd1', productId: 'tom', rawName: 'Томаты 2,5кг (осн.пр.1,5кг)', docQuantity: 80, docUnit: 'шт', baseQuantity: 200, lineTotal: 41835.26, meta: { confirmed: false } },
+    { ...historical, id: 't2', expenseId: 'd2', productId: 'tom', rawName: 'Томаты 2,5кг (осн.пр.1,5кг)', docQuantity: 80, docUnit: 'шт', baseQuantity: 120, lineTotal: 41835.26, meta: { confirmed: false } },
+  ];
+  expect([...inconsistentPackLineIds(tRows, [tomato])].sort()).toEqual(['t1', 't2']);
 });

@@ -117,3 +117,26 @@ test('подтверждённое исправление OCR соединяет
   const incompatible = { ...updated, rawName: 'Мука пшеничная первый сорт' };
   expect(invoicePriceReport([base, incompatible], [old, latest], current).impacts).toHaveLength(0);
 });
+
+test('разные разделки курицы, разные пересчёты фасовки и 1000× выбросы не создают ложных скачков', () => {
+  const fillet = { id: 'fillet', name: 'Филе ЦБ замороженное', unit: 'кг' as const, aliases: [], createdAt: 0 };
+  const poultryLines = [
+    row('old', 100, 47000, { rawName: 'Филе ЦБ (замороженное)', productId: fillet.id, baseQuantity: 100 }),
+    row('next', 100, 27000, { rawName: 'Филе ЦБ малое (замороженное)', productId: fillet.id, baseQuantity: 100 }),
+  ];
+  expect(invoicePriceReport(poultryLines, [old, latest], current, [fillet]).impacts).toHaveLength(0);
+
+  const tomato = { id: 'tomato', name: 'Томаты', unit: 'кг' as const, aliases: [], createdAt: 0 };
+  const packLines = [
+    row('old', 80, 41835.26, { rawName: 'Томаты 2,5кг', docUnit: 'шт', productId: tomato.id, baseQuantity: 200 }),
+    row('next', 80, 41835.26, { rawName: 'Томаты 2,5кг', docUnit: 'шт', productId: tomato.id, baseQuantity: 120 }),
+  ];
+  expect(invoicePriceReport(packLines, [old, latest], current, [tomato]).impacts).toHaveLength(0);
+
+  const egg = { id: 'egg', name: 'Меланж', unit: 'кг' as const, aliases: [], createdAt: 0 };
+  const spikeLines = [
+    row('old', 1, 185000, { rawName: 'Меланж 10 кг', docUnit: 'кг', productId: egg.id, baseQuantity: 1 }),
+    row('next', 3000, 576000, { rawName: 'Меланж 10 кг', docUnit: 'кг', productId: egg.id, baseQuantity: 3000 }),
+  ];
+  expect(invoicePriceReport(spikeLines, [old, latest], current, [egg]).impacts).toHaveLength(0);
+});

@@ -58,3 +58,18 @@ test('после исправления суммы и привязки доку�
   const lines = [line('fixed')];
   expect(documentsForReview(expenses, lines, reconcileDocuments(expenses, lines))).toEqual([]);
 });
+
+test('1000× опечатка количества и разный пересчёт фасовки автоматически попадают в очередь сверки', () => {
+  const product = { id: 'item', name: 'Меланж', unit: 'кг' as const, aliases: [], createdAt: 0 };
+  const d1 = exp({ id: 'd1', amount: 185000 });
+  const d2 = exp({ id: 'd2', amount: 576000 });
+  const warnings = invoicePriceWarnings(
+    [
+      line('d1', { docQuantity: 1, baseQuantity: 1, lineTotal: 185000 }),
+      line('d2', { docQuantity: 3000, baseQuantity: 3000, lineTotal: 576000 }),
+    ],
+    [product],
+    [],
+  );
+  expect([...warnings.keys()].sort()).toEqual(['d1', 'd2']);
+});

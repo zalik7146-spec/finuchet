@@ -1,5 +1,15 @@
 import type { Expense, ExpenseLine, Product } from '../types';
-import { comparisonIssue, conflictingModels, conflictingProductIds, inconsistentQuantity, nameForPrice, technicalName, unitName } from './modelIdentity';
+import {
+  comparisonIssue,
+  conflictingModels,
+  conflictingProductIds,
+  inconsistentPackLineIds,
+  inconsistentQuantity,
+  nameForPrice,
+  outlierPriceLineIds,
+  technicalName,
+  unitName,
+} from './modelIdentity';
 import { priceQuantity, priceTotal } from './prices';
 import { poultryPriceGroup } from './poultryPrices';
 import { supplierKeyResolver } from './suppliers';
@@ -38,6 +48,8 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
   const documents = new Map(expenses.map(e => [e.id, e]));
   const catalog = new Map(products.map(p => [p.id, p]));
   const conflicts = conflictingProductIds(lines, products);
+  const packIssues = inconsistentPackLineIds(lines, products);
+  const outlierIssues = outlierPriceLineIds(lines, products);
   // Only an unambiguous exact catalogue name/alias can bridge legacy and confirmed rows.
   const owners = new Map<string, Set<string>>();
   for (const product of products) {
@@ -54,7 +66,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     const doc = documents.get(line.expenseId);
     const comparedName = nameForPrice(line);
     const raw = technicalName(comparedName);
-    if (!doc || doc.currency !== 'RUB' || !raw || priceExclusion(line, doc)) continue;
+    if (!doc || doc.currency !== 'RUB' || !raw || priceExclusion(line, doc) || packIssues.has(line.id) || outlierIssues.has(line.id)) continue;
     const rawUnit = unitName(line.docUnit);
     const serviceUnit = Object.hasOwn(serviceUnits, rawUnit) ? serviceUnits[rawUnit] : undefined;
     const docUnit = serviceUnit ?? (rawUnit === 'куб' ? 'м3' : rawUnit === 'тн' ? 'т' : rawUnit);

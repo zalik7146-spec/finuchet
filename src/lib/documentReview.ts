@@ -1,16 +1,18 @@
 import type { Expense, ExpenseLine, Product } from '../types';
 import type { reconcileDocuments } from './reconciliation';
 
-import { inconsistentQuantity } from './modelIdentity';
+import { inconsistentPackLineIds, inconsistentQuantity, outlierPriceLineIds } from './modelIdentity';
 
 export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], pairs: Array<[Expense, Expense]>) {
   const catalog = new Map(products.map(product => [product.id, product]));
+  const packIssues = inconsistentPackLineIds(lines, products);
+  const outlierIssues = outlierPriceLineIds(lines, products);
   const warnings = new Map<string, { duplicate?: boolean; quantity?: ExpenseLine }>();
   for (const pair of pairs) {
     for (const doc of pair) warnings.set(doc.id, { duplicate: true });
   }
   for (const line of lines) {
-    if (inconsistentQuantity(line, catalog.get(line.productId ?? ''))) {
+    if (inconsistentQuantity(line, catalog.get(line.productId ?? '')) || packIssues.has(line.id) || outlierIssues.has(line.id)) {
       warnings.set(line.expenseId, { ...warnings.get(line.expenseId), quantity: line });
     }
   }

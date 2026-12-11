@@ -1,5 +1,14 @@
 import type { BaseUnit, Expense, ExpenseLine, Product } from '../types';
-import { conflictingModels, conflictingProductIds, inconsistentQuantity, nameForPrice, technicalName, unitName } from './modelIdentity';
+import {
+  conflictingModels,
+  conflictingProductIds,
+  inconsistentPackLineIds,
+  inconsistentQuantity,
+  nameForPrice,
+  outlierPriceLineIds,
+  technicalName,
+  unitName,
+} from './modelIdentity';
 import { poultryPriceGroup } from './poultryPrices';
 import { priceBasis } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
@@ -17,6 +26,8 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
   const documents = new Map(expenses.map((e) => [e.id, e]));
   const catalog = new Map(products.map((p) => [p.id, p]));
   const conflicts = conflictingProductIds(lines, products);
+  const packIssues = inconsistentPackLineIds(lines, products);
+  const outlierIssues = outlierPriceLineIds(lines, products);
   const supplierKey = supplierKeyResolver(expenses);
   const groups = new Map<string, { product: Product; days: Map<string, PurchasePrice[]> }>();
   const eligibleIds = new Set<string>();
@@ -27,7 +38,8 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     if (!e) continue;
     const comparedName = nameForPrice(line);
     const name = technicalName(comparedName);
-    const unit = unitName(line.docUnit);
+    const rawUnit = unitName(line.docUnit);
+    const unit = rawUnit === 'куб' ? 'м3' : rawUnit;
     const docQuantity = line.docQuantity;
     const vendorId = supplierKey(e);
     let issue = priceExclusion(line, e);
@@ -41,7 +53,9 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
       linkedProduct &&
       !conflicts.has(linkedProduct.id) &&
       !conflictingModels([line.rawName, comparedName, linkedProduct.name, ...linkedProduct.aliases]) &&
-      !inconsistentQuantity(line, linkedProduct),
+      !inconsistentQuantity(line, linkedProduct) &&
+      !packIssues.has(line.id) &&
+      !outlierIssues.has(line.id),
     );
     const hasConvertedBase = Boolean(
       linkedProduct &&
@@ -64,8 +78,9 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     if (line.meta?.service) issue = 'Услуга';
     else if (e.currency !== 'RUB') issue = 'Валюта документа требует пересчёта';
     else if (!name) issue = 'Укажите наименование в накладной';
+    else if (packIssues.has(line.id) || outlierIssues.has(line.id)) issue = 'Аномальная цена или разный пересчёт фасовки — проверьте количество';
     else if (productSafe && linkedProduct && !catalogLinked) issue = 'Уточните пересчёт фасовки в единицу товара';
-    else if (!catalogLinked && !['кг', 'шт', 'л', 'м', 'уп'].includes(effectiveUnit)) issue = 'Уточните единицу для сравнения по накладным';
+    else if (!catalogLinked && !['кг', 'шт', 'л', 'м', 'уп', 'м2', 'м3', 'см2', 'т', 'г', 'мл'].includes(effectiveUnit)) issue = 'Уточните единицу для сравнения по накладным';
     else if (!priceQuantity(effectiveQuantity)) issue = 'Уточните количество в накладной';
     else if (!priceTotal(line.lineTotal) || Math.round(line.lineTotal * 100) === 0) issue = 'Для оценки нужна положительная сумма строки';
     else if (!vendorId) issue = 'Уточните поставщика';
@@ -74,10 +89,12 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
       continue;
     }
     const basis = priceBasis(line.meta);
-    const poultry = !catalogLinked ? poultryPriceGroup(name, e.vendor) : undefined;
-    const id = catalogLinked && linkedProduct
-      ? JSON.stringify([vendorId, 'product', linkedProduct.id, linkedProduct.unit, basis])
-      : JSON.stringify([vendorId, 'raw', poultry ? [poultry.name, poultry.condition, poultry.marking] : name, effectiveUnit, line.meta?.sku?.trim() ?? '', basis]);
+    const poultry = poultryPriceGroup(name, e.vendor);
+    const id = poultry
+      ? JSON.stringify([vendorId, 'raw', [poultry.name, poultry.condition, poultry.marking], effectiveUnit, line.meta?.sku?.trim() ?? '', basis])
+      : catalogLinked && linkedProduct
+        ? JSON.stringify([vendorId, 'product', linkedProduct.id, linkedProduct.unit, basis])
+        : JSON.stringify([vendorId, 'raw', name, effectiveUnit, line.meta?.sku?.trim() ?? '', basis]);
     const displayName = catalogLinked && linkedProduct
       ? linkedProduct.name
       : poultry
