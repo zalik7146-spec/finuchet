@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { AppUser, BaseUnit, Category, DataStore, Expense, ExpenseInput, ExpenseLine, ExpenseLineInput, LedgerAuditEntry, LedgerRole, Product } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
+import { mergeAliasList } from './draftLines';
 import { pairKey } from './duplicates';
 import { reloadQueue } from './reloadQueue';
 
@@ -516,6 +517,16 @@ export function createCloudStore(uid: string, email: string): DataStore {
           .update({ ...patch, ...(patch.name !== undefined ? { name: patch.name.trim() } : {}) })
           .eq('id', id),
       );
+      await productsFeed.reload();
+    },
+    async appendProductAliases(id, aliases) {
+      if (!aliases.length) return;
+      const { data } = check(await sb.from('products').select('name, aliases').eq('id', id).maybeSingle());
+      if (!data) return;
+      const row = data as { name: string; aliases: string[] | null };
+      const merged = mergeAliasList(row.name, row.aliases ?? [], aliases);
+      if (!merged) return;
+      check(await sb.from('products').update({ aliases: merged }).eq('id', id));
       await productsFeed.reload();
     },
     async deleteProduct(id) {

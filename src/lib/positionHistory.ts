@@ -1,8 +1,7 @@
 import type { Expense, ExpenseLine, Product } from '../types';
-import { comparisonIssue, conflictingProductIds, nameForPrice, technicalName, unitName } from './modelIdentity';
+import { comparisonIssue, conflictingModels, conflictingProductIds, inconsistentQuantity, nameForPrice, technicalName, unitName } from './modelIdentity';
 import { priceQuantity, priceTotal } from './prices';
 import { poultryPriceGroup } from './poultryPrices';
-import { freightLabel, priceBasis, vatLabel } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
 import { priceExclusion } from './priceExclusions';
 import { priceText } from './format';
@@ -63,25 +62,60 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     const namedIds = owners.get(raw);
     const namedId = namedIds?.size === 1 ? [...namedIds][0] : undefined;
     const product = !service ? catalog.get(line.productId ?? namedId ?? '') : undefined;
-    const verified = product && !comparisonIssue(line, product, conflicts);
-    const unit = verified ? product.unit : docUnit;
-    if (!unit || (!verified && !physicalUnits.has(unit) && !serviceUnit)) continue;
+    const verified = Boolean(product && !comparisonIssue(line, product, conflicts, doc));
+    const productSafe = Boolean(
+      product &&
+      !conflicts.has(product.id) &&
+      !conflictingModels([line.rawName, comparedName, product.name, ...product.aliases]) &&
+      !inconsistentQuantity(line, product),
+    );
+    const hasConvertedBase = Boolean(
+      product &&
+      priceQuantity(line.baseQuantity) &&
+      (
+        docUnit === product.unit ||
+        (line.meta?.factor !== undefined && Number.isFinite(line.meta.factor) && line.meta.factor > 0 &&
+          line.docQuantity !== null && Math.abs(line.docQuantity * line.meta.factor - line.baseQuantity) < 0.00051) ||
+        line.docQuantity === null ||
+        Math.round(line.baseQuantity * 1000) !== Math.round(line.docQuantity * 1000)
+      ),
+    );
     const sku = line.meta?.sku?.trim();
-    const linked = product && !conflicts.has(product.id) && (verified || (unit === product.unit && namedId === product.id && !sku));
+    const catalogLinked = Boolean(
+      productSafe && product && (
+        verified ||
+        (line.productId === product.id && (docUnit === product.unit || hasConvertedBase)) ||
+        (docUnit === product.unit && namedId === product.id && !sku)
+      ),
+    );
+    const unit = catalogLinked && product ? product.unit : docUnit;
+    if (!unit || (!catalogLinked && !physicalUnits.has(unit) && !serviceUnit)) continue;
     const poultry = !service ? poultryPriceGroup(raw, doc.vendor) : undefined;
-    const identity = poultry ? ['poultry', poultry.name, poultry.condition, poultry.marking, sku || '', sku ? supplierKey(doc) ?? doc.id : ''] : linked ? ['product', product.id] : ['raw', raw, sku || '', sku ? supplierKey(doc) ?? doc.id : ''];
-    const basis = priceBasis(line.meta);
-    const id = JSON.stringify([service, identity, unit, basis]);
-    const family = poultry?.marking ? JSON.stringify([poultry.name, poultry.condition, unit, basis, sku || '', sku ? supplierKey(doc) ?? doc.id : '']) : undefined;
+    const identity = poultry
+      ? ['poultry', poultry.name, poultry.condition, poultry.marking, sku || '', sku ? supplierKey(doc) ?? doc.id : '']
+      : catalogLinked && product
+        ? ['product', product.id]
+        : ['raw', raw, sku || '', sku ? supplierKey(doc) ?? doc.id : ''];
+    const taxBasis = line.meta?.vat === 'net' ? 'net' : 'payable';
+    const id = JSON.stringify([service, identity, unit, taxBasis]);
+    const family = poultry?.marking
+      ? JSON.stringify([poultry.name, poultry.condition, unit, taxBasis, sku || '', sku ? supplierKey(doc) ?? doc.id : ''])
+      : undefined;
     const terms = [
-      poultry?.condition, poultry?.marking, poultry?.review ? 'Требует уточнения' : '',
-      service ? 'Услуга' : '', sku && (!linked || poultry) ? sku + ' · ' + doc.vendor : '',
-      line.meta?.vat ? vatLabel(line.meta) : '',
-      line.meta?.freight ? freightLabel(line.meta) : '',
+      poultry?.condition,
+      poultry?.marking,
+      poultry?.review ? 'Требует уточнения' : '',
+      service ? 'Услуга' : '',
+      sku && (!catalogLinked || poultry) ? sku + ' · ' + doc.vendor : '',
+      taxBasis === 'net' ? 'До начисления НДС' : '',
     ].filter(Boolean).join(' · ');
-    const group = groups.get(id) ?? { name: poultry?.name ?? (linked ? product.name : comparedName.trim()), unit, terms, family, marking: poultry?.marking, batches: new Map<string, Batch>() };
+    const group = groups.get(id) ?? { name: poultry?.name ?? (catalogLinked && product ? product.name : comparedName.trim()), unit, terms, family, marking: poultry?.marking, batches: new Map<string, Batch>() };
     const batch = group.batches.get(doc.id) ?? { doc, cents: 0, millis: 0, complete: true, rawNames: new Set<string>() };
-    const quantity = verified ? line.baseQuantity : line.docQuantity;
+    const quantity = verified
+      ? line.baseQuantity
+      : catalogLinked && product
+        ? (docUnit === product.unit ? (line.baseQuantity ?? line.docQuantity) : line.baseQuantity)
+        : line.docQuantity;
     if (priceQuantity(quantity) && priceTotal(line.lineTotal) && Math.round(line.lineTotal * 100) > 0) {
       batch.millis += Math.round(quantity * 1000);
       batch.cents += Math.round(line.lineTotal * 100);

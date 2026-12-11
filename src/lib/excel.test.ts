@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine, Product } from '../types';
-import { buildPositionsRows } from './excel';
+import { buildPositionsRows, safeCellText } from './excel';
 import { exp } from './test-helpers';
 
 const flour: Product = { id: 'p1', name: 'Мука в/с', unit: 'кг', aliases: [], createdAt: 0 };
@@ -24,4 +24,19 @@ test('«не товар» — пустые товар, количество и �
 
 test('позиции расходов вне выборки не попадают', () => {
   expect(buildPositionsRows([exp({ id: 'e1' })], [line({ expenseId: 'other' })], [flour])).toEqual([]);
+});
+
+test('экранирует формульные префиксы в текстовых ячейках отчёта', () => {
+  expect(safeCellText('=HYPERLINK("http://evil")')).toBe("'=HYPERLINK(\"http://evil\")");
+  expect(safeCellText('+100')).toBe("'+100");
+  expect(safeCellText('-100')).toBe("'-100");
+  expect(safeCellText('@SUM(A1)')).toBe("'@SUM(A1)");
+  expect(safeCellText('ООО «Мельница»')).toBe('ООО «Мельница»');
+  const rows = buildPositionsRows(
+    [exp({ id: 'e1', vendor: '=CMD|calc', date: '2026-11-03' })],
+    [line({ rawName: '@IMPORT("x")' })],
+    [flour],
+  );
+  expect(rows[0][1]).toBe("'=CMD|calc");
+  expect(rows[0][4]).toBe("'@IMPORT(\"x\")");
 });

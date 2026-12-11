@@ -113,6 +113,17 @@ export function ProductCard({
     const reason = invoicePriceWarning(priceWarnings, line.expenseId) || comparisonIssue(line, product, conflicts, document);
     return document && reason ? [{ line, document, reason }] : [];
   });
+  const mergeConflict = Boolean(
+    target &&
+      target.unit === product.unit &&
+      conflictingModels([
+        product.name,
+        ...product.aliases,
+        target.name,
+        ...target.aliases,
+        ...lines.filter((l) => l.productId === product.id || l.productId === target.id).map((l) => l.rawName),
+      ]),
+  );
   const ids = new Set(expenses.map((e) => e.id));
   const modelPoints = points.filter((p) => p.productId === product.id);
   const company = priceImpacts(modelPoints, [product], ids);
@@ -511,19 +522,7 @@ export function ProductCard({
           </select>
           <button
             className="btn"
-            disabled={
-              hasArchivedLines ||
-              !target ||
-              busy ||
-              target.unit !== product.unit ||
-              conflictingModels([
-                product.name,
-                ...product.aliases,
-                target.name,
-                ...target.aliases,
-                ...lines.filter((l) => l.productId === product.id || l.productId === target.id).map((l) => l.rawName),
-              ])
-            }
+            disabled={hasArchivedLines || !target || busy || target.unit !== product.unit || mergeConflict}
             onClick={() => setConfirm('merge')}
           >
             Объединить
@@ -532,6 +531,11 @@ export function ProductCard({
         {target && target.unit !== product.unit && (
           <p className="mt-2 text-[13px] text-warn">
             Единицы разные ({product.unit} и {target.unit}) — цены за единицу после объединения будут несопоставимы.
+          </p>
+        )}
+        {mergeConflict && (
+          <p className="mt-2 text-[13px] text-warn">
+            Модели различаются по характеристикам — объединение запрещено.
           </p>
         )}
         <div className="mt-4 text-right">

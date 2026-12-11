@@ -75,3 +75,19 @@ test('hasArchivedProductLines определяет привязку товара
   await store.setExpenseArchived(saved.id, false);
   expect(await store.hasArchivedProductLines(product.id)).toBe(false);
 });
+
+test('appendProductAliases сохраняет алиасы без потери конкурентных добавлений и без дублей', async () => {
+  installStorage();
+  const first = createLocalStore();
+  const second = createLocalStore();
+  await Promise.all([first.init(), second.init()]);
+  const flour = await first.addProduct({ name: 'Мука в/с', unit: 'кг', aliases: ['Мука хлебопекарная'] });
+
+  await first.appendProductAliases(flour.id, ['МУКА ХЛЕБОПЕКАРНАЯ', 'Мука в/с', 'Мука мешок 50 кг']);
+  await second.appendProductAliases(flour.id, ['Мука мешок 50 кг', 'Мука высший сорт']);
+
+  const saved = await new Promise<string[]>((resolve) =>
+    first.subscribeProducts((products) => resolve(products[0].aliases), () => {}),
+  );
+  expect(saved).toEqual(['Мука хлебопекарная', 'Мука мешок 50 кг', 'Мука высший сорт']);
+});

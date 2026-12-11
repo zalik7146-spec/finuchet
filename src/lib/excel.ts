@@ -10,10 +10,16 @@ import { allocateDocuments } from './allocation';
 import type { Worksheet } from 'exceljs';
 import type { Category, Expense, ExpenseLine, Filter, Product } from '../types';
 import { periodLabel, periodRange, sumAmounts, timeline, totalsByCategory } from './filters';
-import { CONFIDENCE_LABEL, SOURCE_LABEL, documentDay, formatBucket, toIso } from './format';
+import { CONFIDENCE_LABEL, SOURCE_LABEL, documentDay, formatBucket } from './format';
 
 const RUB = '#,##0.00 "₽"';
 const REGISTRY = 'Детальный реестр';
+const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
+
+export function safeCellText(value: string | null | undefined): string {
+  if (!value) return '';
+  return FORMULA_TRIGGER.test(value) ? `'${value}` : value;
+}
 
 function styleHeader(ws: Worksheet) {
   const row = ws.getRow(1);
@@ -69,12 +75,12 @@ export function buildPositionsRows(expenses: Expense[], lines: ExpenseLine[], pr
       const qty = p && l.baseQuantity ? l.baseQuantity : '';
       return [
         isoToUtcDate(e.date),
-        e.vendor,
-        e.documentNumber,
-        p?.name ?? '',
-        l.rawName,
+        safeCellText(e.vendor),
+        safeCellText(e.documentNumber),
+        safeCellText(p?.name),
+        safeCellText(l.rawName),
         qty,
-        p && qty !== '' ? p.unit : '',
+        safeCellText(p && qty !== '' ? p.unit : ''),
         l.lineTotal,
         typeof qty === 'number' && !warnings.has(e.id) ? Math.round((l.lineTotal / qty) * 100) / 100 : '',
       ];
@@ -119,15 +125,15 @@ export async function downloadExcel(
   for (const e of sorted) {
     registry.addRow([
       isoToUtcDate(e.date),
-      e.vendor,
-      e.description,
-      e.documentNumber,
-      e.categoryName,
+      safeCellText(e.vendor),
+      safeCellText(e.description),
+      safeCellText(e.documentNumber),
+      safeCellText(e.categoryName),
       e.amount,
       SOURCE_LABEL[e.sourceType],
       e.sourceType === 'manual' ? '—' : CONFIDENCE_LABEL[e.aiConfidence],
       e.isPurchase ? 'да' : '',
-      e.isPurchase && e.receivedAt ? isoToUtcDate(toIso(new Date(e.receivedAt))) : e.isPurchase ? 'ожидает' : '',
+      e.isPurchase && e.receivedAt ? isoToUtcDate(documentDay(new Date(e.receivedAt))) : e.isPurchase ? 'ожидает' : '',
     ]);
   }
   const regTotal = registry.addRow(['Итого', '', '', '', '', { formula: `SUM(F${firstRow}:F${lastRow})`, result: total }]);
@@ -152,7 +158,7 @@ export async function downloadExcel(
   totals.forEach((t, i) => {
     const r = i + 2;
     summary.addRow([
-      t.name,
+      safeCellText(t.name),
       { formula: `COUNTIF(${catRange},A${r})`, result: t.count },
       { formula: `SUMIF(${catRange},A${r},${sumRange})`, result: t.total },
       { formula: `IF(C$${sumTotalRow}=0,0,C${r}/C$${sumTotalRow})`, result: t.share },
@@ -228,18 +234,18 @@ export async function downloadExcel(
   ]);
   for (const { product, current, previous, percent, amount } of impacts)
     effect.addRow([
-      product.name,
-      current.rawName,
-      current.vendor,
+      safeCellText(product.name),
+      safeCellText(current.rawName),
+      safeCellText(current.vendor),
       current.date,
-      current.documentNumber,
-      current.docUnit,
+      safeCellText(current.documentNumber),
+      safeCellText(current.docUnit),
       current.quantity,
       current.unitPrice,
-      previous.rawName,
-      previous.vendor,
+      safeCellText(previous.rawName),
+      safeCellText(previous.vendor),
       previous.date,
-      previous.documentNumber,
+      safeCellText(previous.documentNumber),
       previous.unitPrice,
       percent,
       amount,
@@ -250,13 +256,13 @@ export async function downloadExcel(
   invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽', 'Условия цены', 'Проверить в текущей строке', 'Проверить в базе']);
   for (const { product, current, previous, baselineRows, percent, amount, termsUnconfirmed, termsToReview } of invoicePrices.impacts) {
     invoiceEffect.addRow([
-      current.rawName, current.vendor, current.date, current.documentNumber, product.unit,
+      safeCellText(current.rawName), safeCellText(current.vendor), current.date, safeCellText(current.documentNumber), safeCellText(product.unit),
       current.quantity, current.totalCents / 100, current.unitPrice, previous.date,
-      [...new Set(baselineRows.map((row) => row.documentNumber || row.expenseId))].join(', '), previous.unitPrice, percent, amount,
+      safeCellText([...new Set(baselineRows.map((row) => row.documentNumber || row.expenseId))].join(', ')), previous.unitPrice, percent, amount,
       termsUnconfirmed ? 'Уточнить НДС, доставку или скидку' : 'Условия указаны',
-      termsToReview.find(({ point }) => point.lineId === current.lineId)?.issues.join(', '),
-      termsToReview.filter(({ point }) => point.lineId !== current.lineId)
-        .map(({ point, issues }) => `${point.documentNumber || point.date}: ${issues.join(', ')}`).join(' / '),
+      safeCellText(termsToReview.find(({ point }) => point.lineId === current.lineId)?.issues.join(', ')),
+      safeCellText(termsToReview.filter(({ point }) => point.lineId !== current.lineId)
+        .map(({ point, issues }) => `${point.documentNumber || point.date}: ${issues.join(', ')}`).join(' / ')),
     ]);
   }
   styleHeader(invoiceEffect);
@@ -278,13 +284,13 @@ export async function downloadExcel(
   ]);
   for (const { document: doc, line: l, product, confirmedIssue, estimateIssue, confirmedCompared, estimateCompared } of covered) {
     coverage.addRow([
-      doc.documentNumber,
-      l.rawName,
-      doc.vendor,
-      product?.name,
+      safeCellText(doc.documentNumber),
+      safeCellText(l.rawName),
+      safeCellText(doc.vendor),
+      safeCellText(product?.name),
       coverageStatus(confirmedIssue, confirmedCompared),
       l.lineTotal,
-      l.docUnit,
+      safeCellText(l.docUnit),
       l.docQuantity,
       l.meta?.finalTotal ? 'да' : 'уточнить',
       vatLabel(l.meta),
@@ -309,7 +315,7 @@ export async function downloadExcel(
   const allocation = wb.addWorksheet('Распределение');
   allocation.addRow(['Документ', 'Направление бюджета', 'Строка', 'Товарная категория', 'Сумма']);
   for (const r of allocateDocuments(expenses, lines))
-    allocation.addRow([r.expense.documentNumber, r.expense.categoryName, r.name, r.category, r.cents / 100]);
+    allocation.addRow([safeCellText(r.expense.documentNumber), safeCellText(r.expense.categoryName), safeCellText(r.name), safeCellText(r.category), r.cents / 100]);
   styleHeader(allocation);
   autoWidth(allocation, [5]);
   const reconciliationSheet = wb.addWorksheet('Сверка документов');
@@ -317,7 +323,7 @@ export async function downloadExcel(
   for (const expense of sorted) {
     const result = reconciliations.get(expense.id)!;
     reconciliationSheet.addRow([
-      isoToUtcDate(expense.date), expense.documentNumber, expense.vendor,
+      isoToUtcDate(expense.date), safeCellText(expense.documentNumber), safeCellText(expense.vendor),
       result.amountCents / 100, result.lineCents / 100, result.differenceCents / 100, reconciliationLabel[result.status],
     ]);
   }
@@ -337,7 +343,7 @@ export async function downloadPriceHistory(series: PositionHistory[]) {
   ws.addRow(['Позиция', 'Условия', 'Единица', 'Дата', 'Заявка №', 'Поставщик', 'Цена, ₽/ед.', 'Изменение, ₽/ед.', 'Изменение, %']);
   for (const s of series) {
     for (const p of [...s.history].reverse()) {
-      ws.addRow([s.name, s.terms, s.unit, isoToUtcDate(p.doc.date), p.doc.documentNumber, p.doc.vendor,
+      ws.addRow([safeCellText(s.name), safeCellText(s.terms), safeCellText(s.unit), isoToUtcDate(p.doc.date), safeCellText(p.doc.documentNumber), safeCellText(p.doc.vendor),
         p.price, p.delta, p.percent === null ? null : p.percent / 100]);
     }
   }

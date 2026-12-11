@@ -1,6 +1,7 @@
 import { lineSplitSuffix } from './splitExpense';
 import type { Category, DataStore, Expense, ExpenseLine, ExpenseLineInput, NewInvoiceProduct, Product } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
+import { mergeAliasList } from './draftLines';
 import { pairKey } from './duplicates';
 
 const KEY = 'finuchet-demo-v1';
@@ -293,6 +294,14 @@ export function createLocalStore(): DataStore {
       }
       commit({ ...state, products: state.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
     },
+    async appendProductAliases(id, aliases) {
+      if (!aliases.length) return;
+      const current = state.products.find((p) => p.id === id);
+      if (!current) return;
+      const merged = mergeAliasList(current.name, current.aliases, aliases);
+      if (!merged) return;
+      commit({ ...state, products: state.products.map((p) => (p.id === id ? { ...p, aliases: merged } : p)) });
+    },
     async deleteProduct(id) {
       const used = state.lines.filter((l) => l.productId === id).length;
       if (used) throw new Error(`Товар используется в позициях (${used}) — объедините его с другим товаром вместо удаления.`);
@@ -392,6 +401,7 @@ export function createLocalStore(): DataStore {
     setReceived: write(store.setReceived),
     addProduct: write(store.addProduct),
     updateProduct: write(store.updateProduct),
+    appendProductAliases: write(store.appendProductAliases),
     deleteProduct: write(store.deleteProduct),
     splitModel: write(store.splitModel),
     undoSplit: write(store.undoSplit),

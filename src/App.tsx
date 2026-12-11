@@ -494,10 +494,7 @@ export default function App() {
     const updates = aliasUpdates(confirmedLineGroups, products);
     if (updates.size > 0) {
       await Promise.allSettled(
-        [...updates.entries()].map(([productId, added]) => {
-          const existing = productsById.get(productId);
-          return existing ? store.updateProduct(productId, { aliases: [...existing.aliases, ...added] }) : Promise.resolve();
-        }),
+        [...updates.entries()].map(([productId, added]) => store.appendProductAliases(productId, added)),
       );
     }
     if (hash && file) {

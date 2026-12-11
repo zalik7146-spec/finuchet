@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { boundedWorkbook } from './workbookArchive';
 
+const MAX_COLS = 100;
 const pad = (n: number) => String(n).padStart(2, '0');
 const formatDate = (d: Date) => `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}`;
 
@@ -44,7 +45,8 @@ export async function xlsxToText(
     ws.eachRow({ includeEmpty: false }, (row) => {
       if (rows >= limits.maxRows || chars >= limits.maxChars) return;
       const cells: string[] = [];
-      row.eachCell({ includeEmpty: true }, (cell) => {
+      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        if (colNumber > MAX_COLS) return;
         // У объединённых ячеек значение хранится только в главной — остальные пропускаем
         cells.push(cell.isMerged && cell.master !== cell ? '' : cellText(cell).trim());
       });

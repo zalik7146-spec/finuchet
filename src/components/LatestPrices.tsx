@@ -5,7 +5,7 @@ import { HistoryChart, PriceChange, priceDirection } from './PriceReport';
 import { Modal } from './ui';
 
 const filters = { all: 'Все', up: 'Подорожали', down: 'Подешевели' } as const;
-const pageSize = 3;
+const pageSize = 5;
 
 export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistory }: {
   series: PositionHistory[];
@@ -22,11 +22,11 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
     if (index < 0) return [];
     const point = position.history[index];
     return [{ position, point, previous: position.history[index - 1], movement: priceDirection(point.delta) }];
-  }).sort((a, b) => {
-    const isChange = (movement: typeof a.movement) => movement === 'up' || movement === 'down';
-    return Number(isChange(b.movement)) - Number(isChange(a.movement)) ||
-      b.point.doc.date.localeCompare(a.point.doc.date) || b.point.doc.createdAt - a.point.doc.createdAt;
-  }), [series, documentIds]);
+  }).sort((a, b) =>
+    b.point.doc.date.localeCompare(a.point.doc.date) ||
+    b.point.doc.createdAt - a.point.doc.createdAt ||
+    a.position.name.localeCompare(b.position.name, 'ru'),
+  ), [series, documentIds]);
   const counts = { all: rows.length, up: 0, down: 0 };
   const nameCounts = new Map<string, number>();
   for (const { movement, position } of rows) {

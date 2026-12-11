@@ -105,3 +105,12 @@ test('лимит объёма срабатывает на обычной кни�
   const buf = await book((wb) => wb.addWorksheet('Счёт').addRow(['Мука', 10]));
   await expect(xlsxToText(buf, { maxRows: 10, maxChars: 1000, maxUnpackedBytes: 1200 })).rejects.toThrow('xlsx_limit');
 });
+
+test('широкие разреженные столбцы за пределами лимита не раздувают строку', async () => {
+  const buf = await book((wb) => {
+    const ws = wb.addWorksheet('Счёт');
+    ws.getCell(1, 1).value = 'Мука';
+    ws.getCell(1, 200).value = 'Хвост';
+  });
+  expect(await xlsxToText(buf)).toBe('# Лист: Счёт\nМука');
+});

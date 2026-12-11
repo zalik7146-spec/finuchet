@@ -124,7 +124,7 @@ export function ExpenseView({
                         <span className="num">в счёте: {l.docQuantity ?? '—'} {l.docUnit}</span>
                       </>
                     )}
-                    {p && l.baseQuantity !== null && (
+                    {p && l.baseQuantity !== null && l.baseQuantity > 0 && (
                       <>
                         <span>·</span>
                         <span className="num">

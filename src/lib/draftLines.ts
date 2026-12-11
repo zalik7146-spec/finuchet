@@ -134,6 +134,20 @@ export function aliasUpdates(inputs: ExpenseLineInput[][], products: Product[]):
   return out;
 }
 
+/** Объединяет существующие и новые алиасы без регистрозависимых дублей и в пределах лимита БД. */
+export function mergeAliasList(productName: string, existing: string[], incoming: string[], maxCount = 500): string[] | null {
+  const taken = new Set([key(productName), ...existing.map(key)]);
+  const added: string[] = [];
+  for (const raw of incoming) {
+    const cleaned = raw.trim();
+    const k = key(cleaned);
+    if (!k || taken.has(k) || existing.length + added.length >= maxCount) continue;
+    taken.add(k);
+    added.push(cleaned);
+  }
+  return added.length ? [...existing, ...added] : null;
+}
+
 /** Сохранённая позиция → строка черновика (при открытии расхода на редактирование). */
 export function lineToDraft(l: ExpenseLine): DraftLine {
   return {

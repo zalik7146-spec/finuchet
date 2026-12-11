@@ -219,6 +219,7 @@ export interface DataStore {
   subscribeLines(cb: (items: ExpenseLine[]) => void, onError: (e: unknown) => void): () => void;
   addProduct(p: { name: string; unit: BaseUnit; aliases?: string[] }): Promise<Product>;
   updateProduct(id: string, patch: { name?: string; unit?: BaseUnit; aliases?: string[] }): Promise<void>;
+  appendProductAliases(id: string, aliases: string[]): Promise<void>;
   deleteProduct(id: string): Promise<void>;
   /** Переносит позиции и алиасы товара fromId в intoId и удаляет fromId. */
   mergeProducts(fromId: string, intoId: string): Promise<void>;

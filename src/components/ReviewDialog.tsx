@@ -86,6 +86,7 @@ export function ReviewDialog({
   const [drafts, setDrafts] = useState<Draft[]>(initial);
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [splitPlans, setSplitPlans] = useState<Record<string, SplitPlan>>({});
   const [viewing, setViewing] = useState<Expense | null>(null);
   const receiptSyncId = useRef<string | null>(null);
@@ -128,12 +129,15 @@ export function ReviewDialog({
   const attention = drafts.filter((d) => d.sourceType !== 'manual' && d.aiConfidence !== 'high').length;
 
   const save = async () => {
+    if (savingRef.current) return;
     setShowErrors(true);
     if (hasErrors || !drafts.length || drafts.some((draft, i) => splitPlans[draft.key] && !splits[i])) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       await onSave(drafts.flatMap((draft, i) => splits[i] ?? [draft]));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

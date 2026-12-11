@@ -132,3 +132,37 @@ test('trim lines in one document stay independent by marking including unlabeled
   expect(new Map(trims.map(s => [s.marking, s.history[0].price]))).toEqual(new Map([['ОФ',395],['ФБ',375],['Без маркировки',395]]));
   expect(trims.every(s => s.history[0].delta === null)).toBe(true);
 });
+
+test('свежие сканы по товару из справочника сразу группируются с прошлыми ценами и фасовкой даже с частичными условиями', () => {
+  const flour: Product = { id: 'flour', name: 'Мука пшеничная в/с', unit: 'кг', aliases: [], createdAt: 0 };
+  const rows = [
+    line('a', 100, 2170, { rawName: 'Мука пшеничная хлебопекарная в/с', productId: 'flour', baseQuantity: 100 }),
+    line('d', 10, 12000, {
+      rawName: 'Мука «KOLOS» в/с мешок 50 кг',
+      productId: 'flour',
+      docUnit: 'меш',
+      baseQuantity: 500,
+      meta: { vat: 'gross', vatRate: 10, confirmed: false },
+    }),
+  ];
+  const series = positionHistories(rows, docs, [flour]);
+  expect(series).toHaveLength(1);
+  expect(series[0].name).toBe('Мука пшеничная в/с');
+  expect(series[0].unit).toBe('кг');
+  expect(series[0].history.map(p => [p.doc.id, p.price, p.delta])).toEqual([
+    ['a', 21.7, null],
+    ['d', 24, 2.3],
+  ]);
+});
+
+test('непересчитанная тара или конфликт модели не смешиваются с серией товара из справочника', () => {
+  const flour: Product = { id: 'flour', name: 'Мука пшеничная в/с', unit: 'кг', aliases: [], createdAt: 0 };
+  const rows = [
+    line('a', 100, 2170, { rawName: 'Мука пшеничная в/с', productId: 'flour', baseQuantity: 100 }),
+    line('b', 10, 5000, { rawName: 'Мука пшеничная в/с мешок', productId: 'flour', docUnit: 'меш', baseQuantity: 10 }),
+    line('c', 50, 1000, { rawName: 'Мука пшеничная 1 сорт', productId: 'flour', baseQuantity: 50 }),
+  ];
+  const series = positionHistories(rows, docs, [flour]);
+  expect(series.map(s => s.name)).toEqual(['Мука пшеничная 1 сорт', 'Мука пшеничная в/с']);
+  expect(series.every(s => s.history.length === 1)).toBe(true);
+});
