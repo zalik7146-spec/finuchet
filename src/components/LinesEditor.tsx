@@ -5,7 +5,7 @@ import { lineUnitPrice, lineWarning, packingWarning, parseFactor, parseQuantity,
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount } from '../lib/format';
-import { FREIGHT_LABEL, freightLabel, priceTermsIssues, VAT_LABEL, validVatRate, vatLabel } from '../lib/priceTerms';
+import { VAT_LABEL, validVatRate, vatLabel } from '../lib/priceTerms';
 
 const key = (s: string) => s.trim().toLowerCase();
 
@@ -46,8 +46,6 @@ export function LinesEditor({
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkVat, setBulkVat] = useState<PriceTerms['vat'] | ''>('');
   const [bulkVatRate, setBulkVatRate] = useState('');
-  const [bulkFreight, setBulkFreight] = useState<PriceTerms['freight'] | ''>('');
-  const [bulkFinalTotal, setBulkFinalTotal] = useState(false);
   const byId = new Map(products.map((p) => [p.id, p]));
   const byName = new Map(products.map((p) => [key(p.name), p]));
 
@@ -74,12 +72,34 @@ export function LinesEditor({
           ...l.meta,
           vat: nextVat,
           vatRate: nextRate,
-          freight: bulkFreight || l.meta?.freight,
-          finalTotal: bulkFinalTotal || l.meta?.finalTotal,
         },
       };
     }));
     setBulkOpen(false);
+  };
+
+  const distributeDifference = () => {
+    if (!reconciliation || reconciliation.status !== 'short' || reconciliation.lineCents <= 0) return;
+    const positive = lines.map((l, index) => {
+      const amountVal = parseAmount(l.lineTotal);
+      return { index, cents: Number.isFinite(amountVal) && amountVal > 0 ? Math.round(amountVal * 100) : 0 };
+    });
+    const baseSum = positive.reduce((s, x) => s + x.cents, 0);
+    if (baseSum <= 0) return;
+    const targetCents = reconciliation.amountCents;
+    const shares = positive.map((p) => {
+      if (p.cents <= 0) return { ...p, floor: p.cents, rem: -1 };
+      const exact = (p.cents * targetCents) / baseSum;
+      const floor = Math.floor(exact);
+      return { ...p, floor, rem: exact - floor };
+    });
+    let leftover = targetCents - shares.reduce((s, x) => s + x.floor, 0);
+    for (const share of [...shares].filter((x) => x.cents > 0).sort((a, b) => b.rem - a.rem || a.index - b.index)) {
+      if (leftover <= 0) break;
+      share.floor += 1;
+      leftover -= 1;
+    }
+    onChange(lines.map((l, i) => (shares[i].cents > 0 ? { ...l, lineTotal: (shares[i].floor / 100).toFixed(2).replace('.', ',') } : l)));
   };
 
   /** Ввод в поле «Товар»: точное совпадение — товар из справочника, иначе новый товар с этим названием. */
@@ -141,14 +161,14 @@ export function LinesEditor({
         )}
         {lines.filter((l) => !l.notGoods).length > 1 && (
           <button type="button" className="link ml-auto !text-xs" aria-expanded={bulkOpen} onClick={() => setBulkOpen((v) => !v)}>
-            {bulkOpen ? 'Скрыть массовые условия' : 'Условия для всех строк'}
+            {bulkOpen ? 'Скрыть НДС для всех' : 'НДС для всех строк'}
           </button>
         )}
       </div>
 
       {bulkOpen && lines.filter((l) => !l.notGoods).length > 1 && (
         <div className="mb-3 rounded-lg border border-line bg-slate-50/80 p-3 text-xs">
-          <p className="font-semibold text-ink">Применить ко всем товарным строкам документа</p>
+          <p className="font-semibold text-ink">Применить НДС ко всем товарным строкам</p>
           <div className="mt-2 flex flex-wrap items-end gap-3">
             <label>
               НДС в сумме строки
@@ -177,21 +197,10 @@ export function LinesEditor({
                 />
               </label>
             )}
-            <label>
-              Доставка
-              <select className="field mt-1 !h-8" value={bulkFreight} onChange={(e) => setBulkFreight((e.target.value || '') as PriceTerms['freight'] | '')}>
-                <option value="">Не менять</option>
-                {Object.entries(FREIGHT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-              </select>
-            </label>
-            <label className="flex min-h-8 cursor-pointer items-center gap-1.5">
-              <input type="checkbox" className="accent-accent" checked={bulkFinalTotal} onChange={(e) => setBulkFinalTotal(e.target.checked)} />
-              Итог проверен со скидками
-            </label>
             <button
               type="button"
               className="btn !h-8 !px-3 !text-xs"
-              disabled={!bulkVat && !bulkVatRate.trim() && !bulkFreight && !bulkFinalTotal}
+              disabled={!bulkVat && !bulkVatRate.trim()}
               onClick={applyBulkTerms}
             >
               Применить к товарам
@@ -200,7 +209,12 @@ export function LinesEditor({
         </div>
       )}
 
-      {amount > 0 && reconciliation && <DocumentReconciliation result={reconciliation} />}
+      {amount > 0 && reconciliation && (
+        <DocumentReconciliation
+          result={reconciliation}
+          onDistribute={reconciliation.status === 'short' && reconciliation.lineCents > 0 ? distributeDifference : undefined}
+        />
+      )}
       {issues.length > 0 && (
         <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px]">
           <h3 className="font-semibold text-warn">Проверьте позиции</h3>
@@ -250,7 +264,6 @@ export function LinesEditor({
               const candidate = !l.productId && !l.notGoods ? suggest(l) : undefined;
               const product = l.productId ? (byId.get(l.productId) ?? null) : null;
               const unit: BaseUnit | null = product?.unit ?? l.newProduct?.unit ?? null;
-              const missingTerms = priceTermsIssues(l.meta);
               const focusTerms = !!focusLineId && l.savedId === focusLineId;
               const price = l.notGoods ? null : lineUnitPrice(l);
               const error = showErrors ? validateLine(l) : null;
@@ -261,7 +274,9 @@ export function LinesEditor({
               const factorText = l.factorInput ?? (l.meta?.factor === undefined ? '' : String(l.meta.factor).replace('.', ','));
               const vatSummary = l.meta?.vat === 'none' ? 'Без НДС' : validVatRate(l.meta?.vatRate)
                 ? `НДС ${l.meta!.vatRate!.toLocaleString('ru-RU')}%`
-                : 'НДС не указан';
+                : l.meta?.vat
+                  ? VAT_LABEL[l.meta.vat]
+                  : 'Параметры позиции';
               return (
                 <tbody key={l.key} className="border-b border-line last:border-b-0 hover:bg-slate-50/50">
                   <tr>
@@ -323,10 +338,7 @@ export function LinesEditor({
                         id={`${l.key}-lineTotal`}
                         aria-label="Сумма позиции по документу"
                         value={l.lineTotal}
-                        onChange={(e) => patch(l.key, {
-                          lineTotal: e.target.value,
-                          meta: parseAmount(e.target.value) === parseAmount(l.lineTotal) ? l.meta : { ...l.meta, finalTotal: undefined },
-                        })}
+                        onChange={(e) => patch(l.key, { lineTotal: e.target.value })}
                       />
                     </td>
                     <td className="num px-3 pt-2 text-right text-[13px] whitespace-nowrap">
@@ -410,25 +422,12 @@ export function LinesEditor({
                   <tr>
                     <td colSpan={6} className="px-3 pb-2.5 text-xs">
                       <details open={focusTerms || undefined}>
-                        <summary className="cursor-pointer font-medium text-slate-700" data-dialog-initial-focus={focusTerms ? '' : undefined}>
+                        <summary className="cursor-pointer font-medium text-slate-600" data-dialog-initial-focus={focusTerms ? '' : undefined}>
                           {vatSummary}
-                          {!l.notGoods && (
-                            <>
-                              {' · '}
-                              {missingTerms.length
-                                ? <span className="text-warn">уточнить {missingTerms.join(', ')}</span>
-                                : <span className="text-ok">условия подтверждены</span>}
-                            </>
-                          )}
                         </summary>
                         {l.meta?.recognized?.priceTerms && (
                           <p className="mt-2 text-slate-600">
-                            Из распознавания, проверьте по источнику. {[
-                              l.meta.recognized.priceTerms.vat && vatLabel(l.meta.recognized.priceTerms),
-                              l.meta.recognized.priceTerms.freight && freightLabel(l.meta.recognized.priceTerms),
-                              l.meta.recognized.priceTerms.discount === 'applied' && 'указана скидка',
-                              l.meta.recognized.priceTerms.discount === 'none' && 'указано отсутствие скидки',
-                            ].filter(Boolean).join(' · ')}
+                            Из распознавания: {vatLabel(l.meta.recognized.priceTerms)}
                           </p>
                         )}
                         <div className="my-2 flex flex-wrap items-end gap-3">
@@ -449,7 +448,7 @@ export function LinesEditor({
                                 });
                               }}
                             >
-                              <option value="">Уточнить</option>
+                              <option value="">По умолчанию (итог счёта)</option>
                               {Object.entries(VAT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
                             </select>
                           </label>
@@ -519,17 +518,6 @@ export function LinesEditor({
                                   }}
                                 />
                               </label>
-                              <label>
-                                Доставка
-                                <select
-                                  className="field mt-1 !h-8"
-                                  value={l.meta?.freight ?? ''}
-                                  onChange={(e) => patch(l.key, { meta: { ...l.meta, freight: (e.target.value || undefined) as PriceTerms['freight'] } })}
-                                >
-                                  <option value="">Уточнить</option>
-                                  {Object.entries(FREIGHT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-                                </select>
-                              </label>
                               {(['sku', 'category'] as const).map((k) => (
                                 <label key={k}>
                                   {k === 'sku' ? 'Артикул поставщика' : 'Товарная категория'}
@@ -563,15 +551,6 @@ export function LinesEditor({
                                   Модель проверена
                                 </label>
                               )}
-                              <label className="flex min-h-8 cursor-pointer items-center gap-1.5">
-                                <input
-                                  type="checkbox"
-                                  className="accent-accent"
-                                  checked={!!l.meta?.finalTotal}
-                                  onChange={(e) => patch(l.key, { meta: { ...l.meta, finalTotal: e.target.checked } })}
-                                />
-                                Итог строки проверен с учётом скидок
-                              </label>
                             </>
                           )}
                         </div>

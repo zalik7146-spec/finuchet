@@ -17,14 +17,10 @@ export interface PriceTerms {
   /** База суммы строки. «none» — в документе явно указано «без НДС». */
   vat?: 'gross' | 'net' | 'none';
   vatRate?: number;
-  freight?: 'included' | 'excluded' | 'none';
-  finalTotal?: boolean;
 }
 
-/** Условия из OCR требуют отдельной проверки человеком. */
-export interface RecognizedPriceTerms extends Omit<PriceTerms, 'finalTotal'> {
-  discount?: 'applied' | 'none';
-}
+/** Условия из OCR. */
+export type RecognizedPriceTerms = PriceTerms;
 
 /** Строка документа. Услуги помечаются явно, у товара может не быть привязки. */
 export interface LineMeta extends PriceTerms {

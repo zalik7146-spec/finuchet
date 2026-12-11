@@ -3,7 +3,7 @@ import { findDuplicatePairs } from './duplicates';
 import type { PositionHistory } from './positionHistory';
 import { invoicePriceReport } from './invoicePrices';
 import { coverageStatus, priceCoverage } from './priceCoverage';
-import { freightLabel, vatLabel } from './priceTerms';
+import { vatLabel } from './priceTerms';
 import { summarizePriceImpacts, type PriceImpact } from './prices';
 import { reconcileDocuments, reconciliationLabel } from './reconciliation';
 import { allocateDocuments } from './allocation';
@@ -111,6 +111,7 @@ export async function downloadExcel(
     lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact' && !warnings.has(line.expenseId)),
     expenses,
     new Set(expenses.map(({ id }) => id)),
+    products,
   );
   const covered = priceCoverage(expenses, lines, products, invoicePrices, impacts, reconciliations, undefined, warnings);
 
@@ -253,16 +254,12 @@ export async function downloadExcel(
   styleHeader(effect);
   autoWidth(effect, [15]);
   const invoiceEffect = wb.addWorksheet('Оценка цен по накладным');
-  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽', 'Условия цены', 'Проверить в текущей строке', 'Проверить в базе']);
-  for (const { product, current, previous, baselineRows, percent, amount, termsUnconfirmed, termsToReview } of invoicePrices.impacts) {
+  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽']);
+  for (const { product, current, previous, baselineRows, percent, amount } of invoicePrices.impacts) {
     invoiceEffect.addRow([
       safeCellText(current.rawName), safeCellText(current.vendor), current.date, safeCellText(current.documentNumber), safeCellText(product.unit),
       current.quantity, current.totalCents / 100, current.unitPrice, previous.date,
       safeCellText([...new Set(baselineRows.map((row) => row.documentNumber || row.expenseId))].join(', ')), previous.unitPrice, percent, amount,
-      termsUnconfirmed ? 'Уточнить НДС, доставку или скидку' : 'Условия указаны',
-      safeCellText(termsToReview.find(({ point }) => point.lineId === current.lineId)?.issues.join(', ')),
-      safeCellText(termsToReview.filter(({ point }) => point.lineId !== current.lineId)
-        .map(({ point, issues }) => `${point.documentNumber || point.date}: ${issues.join(', ')}`).join(' / ')),
     ]);
   }
   styleHeader(invoiceEffect);
@@ -277,10 +274,8 @@ export async function downloadExcel(
     'Сумма',
     'Ед. поставщика',
     'Количество',
-    'Сумма после скидок',
     'База НДС',
-    'Доставка',
-    'Оценка по накладным',
+    'По поставщикам',
   ]);
   for (const { document: doc, line: l, product, confirmedIssue, estimateIssue, confirmedCompared, estimateCompared } of covered) {
     coverage.addRow([
@@ -292,9 +287,7 @@ export async function downloadExcel(
       l.lineTotal,
       safeCellText(l.docUnit),
       l.docQuantity,
-      l.meta?.finalTotal ? 'да' : 'уточнить',
       vatLabel(l.meta),
-      freightLabel(l.meta),
       coverageStatus(estimateIssue, estimateCompared),
     ]);
   }

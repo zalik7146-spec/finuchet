@@ -29,7 +29,6 @@ export function PriceComparison({ change, onClose, onOpenDocument }: {
             </p>
             <p>
               {priceBasisLabel(p.basis)}
-              {!baseline && ' · после скидок'}
             </p>
             {onOpenDocument && (baseline && i === 0 ? baseline : [p]).map((source) => (
               <button className="link block text-left text-sm" key={source.lineId ?? source.expenseId} onClick={() => onOpenDocument(source.expenseId)}>

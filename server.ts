@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { finalConfidence, type Confidence } from './server/confidence';
 import { xlsxToText } from './server/xlsx';
-import { linesMismatch, sanitizeLines } from './server/lines';
+import { linesMismatch, reconcileVatLines, sanitizeLines } from './server/lines';
 import { documentDay, isValidIsoDate } from './src/lib/format';
 import { validAmount } from './src/lib/money';
 import { shortenVendor } from './server/vendor';
@@ -168,7 +168,6 @@ function buildSystemInstruction(categories: CategoryRef[], products: ProductRef[
     '- lineTotal — сумма строки С НДС. Если в документе цены без НДС, а НДС указан итогом, добавь НДС к строке по её ставке (если ставка указана у строки), иначе пропорционально сумме строки; тогда confidence не выше medium.',
     '- Для каждой позиции, включая услуги, прочитай ставку из её ячейки «НДС», «Ставка НДС» или «Налоговая ставка». Скопируй значение ставки в vatMark дословно (например «10%», «0%», «без НДС»). Число без знака % бери только из колонки ставки. Используй общую ставку для нескольких строк лишь когда документ явно указывает, что она действует для всех этих строк. При разных ставках сопоставляй по строкам. Денежная сумма НДС, итог по группе ставок и цена без НДС не являются ставкой. Если ставка отсутствует, противоречива или неразборчива, пропусти vatMark. Не вычисляй её и не подставляй по товару или дате.',
     '- vatBasis описывает именно сохранённую сумму lineTotal: gross — включая налог, net — до начисления налога, none — операция явно без НДС. Ставка 0% не означает «без НДС». Если база неясна или НДС распределён пропорционально, пропусти vatBasis.',
-    '- freightBasis: included — доставка явно входит в сумму строки, excluded — явно оплачивается отдельно, none — явно указано отсутствие расходов на доставку. discountBasis: applied — lineTotal явно после скидки, none — явно указано отсутствие скидки. Пропускай поля условий, если в источнике они отсутствуют или неоднозначны.',
     '- Сумма lineTotal по всем строкам должна совпадать с amount.',
     '- notGoods — true для услуг, доставки, работ, аренды, возвратной тары. Страхование, упаковка и отслеживание конкретного груза также являются услугами, даже если в накладной стоит «шт». Отдельно проданный упаковочный материал — товар.',
     '- productId — id товара из справочника ниже, если это тот же товар (с учётом сокращений, сорта, фасовки и других названий); иначе пустая строка.',
@@ -197,7 +196,7 @@ function sanitizeItems(raw: unknown, categories: CategoryRef[], productIds: Set<
       const vendor = str(o.vendor, 120);
       const raw = str(o.confidence, 10);
       const modelConfidence: Confidence = raw === 'high' || raw === 'medium' ? raw : 'low';
-      const lines = sanitizeLines(o.lines, productIds);
+      const lines = reconcileVatLines(sanitizeLines(o.lines, productIds), amount);
       return {
         lines,
         vendor: shortenVendor(vendor),
@@ -331,8 +330,6 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
                     suggestedUnit: { type: Type.STRING },
                     vatBasis: { type: Type.STRING, enum: ['gross', 'net', 'none'] },
                     vatMark: { type: Type.STRING, description: 'Дословное значение из ячейки ставки этой позиции или явно общей для всех строк ставки.' },
-                    freightBasis: { type: Type.STRING, enum: ['included', 'excluded', 'none'] },
-                    discountBasis: { type: Type.STRING, enum: ['applied', 'none'] },
                   },
                 },
               },

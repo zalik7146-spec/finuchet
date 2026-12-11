@@ -14,7 +14,7 @@ import { Duplicates } from './components/Duplicates';
 import { DocumentReviewQueue } from './components/DocumentReviewQueue';
 import { documentsForReview, invoicePriceWarnings } from './lib/documentReview';
 import { findDuplicatePairs } from './lib/duplicates';
-import { aliasUpdates, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate, parseQuantity } from './lib/draftLines';
+import { aliasUpdates, draftLinesToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate, parseQuantity } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
 import { positionHistories } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
@@ -191,6 +191,7 @@ export default function App() {
   const [toDelete, setToDelete] = useState<Expense | null>(null);
   const [catToDelete, setCatToDelete] = useState<Category | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [autoLinking, setAutoLinking] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const extractToken = useRef(0);
 
@@ -326,8 +327,8 @@ export default function App() {
   const impacts = useMemo(() => priceImpacts(points, products, currentIds), [points, products, currentIds]);
   const histories = useMemo(() => positionHistories(reconciledLines, actualExpenses, products), [reconciledLines, actualExpenses, products]);
   const invoicePrices = useMemo(
-    () => invoicePriceReport(reconciledLines, actualExpenses, currentIds),
-    [reconciledLines, actualExpenses, currentIds],
+    () => invoicePriceReport(reconciledLines, actualExpenses, currentIds, products),
+    [reconciledLines, actualExpenses, currentIds, products],
   );
   const coverage = useMemo(
     () => priceCoverage(filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, priceWarnings),
@@ -358,36 +359,15 @@ export default function App() {
     if (!product || line.notGoods || !isValidIsoDate(draft.date)) return null;
     const price = lineUnitPrice(line);
     if (price === null) return null;
-    const confirmed = Boolean(line.meta?.vat && line.meta.freight && line.meta.finalTotal) &&
-      !comparisonIssue(
-        {
-          id: line.key,
-          expenseId: '',
-          position: 0,
-          rawName: line.rawName,
-          productId: line.productId,
-          docUnit: line.docUnit,
-          docQuantity: parseQuantity(line.docQuantity),
-          baseQuantity: parseQuantity(line.baseQuantity),
-          lineTotal: parseAmount(line.lineTotal),
-          meta: line.meta,
-        },
-        product,
-      );
     const productPoints = pointsByProduct.get(product.id) ?? [];
-    let comparable = productPoints;
-    if (confirmed) {
-      const basis = priceBasis(line.meta);
-      comparable = productPoints.filter((p) => p.basis === basis);
-    } else if (line.meta?.vat) {
-      comparable = productPoints.filter((p) => p.basis?.startsWith(line.meta!.vat!));
-      if (!comparable.length) comparable = productPoints;
-    }
-    return { product, preliminary: !confirmed, insight: priceInsight(product.id, price, draft.date, comparable, draft.id) };
+    const basis = priceBasis(line.meta);
+    let comparable = productPoints.filter((p) => p.basis === basis);
+    if (!comparable.length) comparable = productPoints;
+    return { product, insight: priceInsight(product.id, price, draft.date, comparable, draft.id) };
   };
   const renderLineHint = (draft: Draft, line: DraftLine) => {
     const r = lineInsight(draft, line);
-    return r ? <PriceHint insight={r.insight} unit={r.product.unit} preliminary={r.preliminary} onOpen={setViewingId} /> : null;
+    return r ? <PriceHint insight={r.insight} unit={r.product.unit} onOpen={setViewingId} /> : null;
   };
   const countPriceRises = (draft: Draft, list: DraftLine[]) => list.filter((l) => (lineInsight(draft, l)?.insight.deltaPct ?? 0) > 0).length;
 
@@ -513,6 +493,45 @@ export default function App() {
       editing ? 'Изменения сохранены.' : drafts.length === 1 ? 'Расход сохранён в базу.' : `Сохранено расходов: ${drafts.length}.`,
     );
     if (ok) setReview(null);
+  };
+
+  const autoLinkUnlinkedDocuments = async () => {
+    if (!store || autoLinking) return;
+    setAutoLinking(true);
+    try {
+      const idByName = new Map(products.map((p) => [p.name.trim().toLowerCase(), p.id]));
+      let updatedDocs = 0;
+      let linkedLines = 0;
+      for (const item of reviewDocuments) {
+        if (!item.unlinkedLines.length) continue;
+        const doc = item.expense;
+        const docLines = lines.filter((l) => l.expenseId === doc.id).sort((a, b) => a.position - b.position);
+        const draftLines = docLines.map(lineToDraft);
+        let changed = 0;
+        const mapped = draftLines.map((dl) => {
+          if (dl.notGoods || dl.productId) return dl;
+          const next = applyCatalogMatch(dl, doc.vendor, doc.vendorInn, products, lines, expenses);
+          if (next.productId) {
+            changed++;
+            return next;
+          }
+          return dl;
+        });
+        if (!changed) continue;
+        await store.updateExpense(doc.id, { lines: draftLinesToInput(mapped, idByName) }, {
+          expectedLines: docLines,
+          expectedVersion: doc.version,
+        });
+        updatedDocs++;
+        linkedLines += changed;
+      }
+      if (updatedDocs) notify('ok', `Привязано позиций: ${linkedLines} в ${updatedDocs} докум.`);
+      else notify('ok', 'Совпадений в текущем справочнике не найдено — откройте документ и укажите новый товар.');
+    } catch (e) {
+      fail(e);
+    } finally {
+      setAutoLinking(false);
+    }
   };
 
   const openExpense = (e: Expense, focusLineId?: string) =>
@@ -808,6 +827,8 @@ export default function App() {
                     }}
                     onView={setViewingId}
                     onEdit={openExpense}
+                    onAutoLink={autoLinkUnlinkedDocuments}
+                    autoLinking={autoLinking}
                   />
                 ) : purchasesTab === 'awaiting' ? (
                   <Purchases products={products} lines={lines} expenses={expenses} today={today} onReceived={(e) => toggleReceived(e.id, true)} />

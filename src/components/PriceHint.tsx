@@ -28,7 +28,6 @@ function Point({ p, unit, onOpen }: { p: PricePoint; unit: BaseUnit; onOpen: (ex
 export function PriceHint({
   insight,
   unit,
-  preliminary = false,
   onOpen,
 }: {
   insight: PriceInsight;
@@ -49,7 +48,6 @@ export function PriceHint({
           {rose ? `дороже на ${pctText}` : pct < 0 ? `дешевле на ${pctText}` : 'цена как раньше'}
         </span>
         : в прошлый раз <Point p={last} unit={unit} onOpen={onOpen} />
-        {preliminary && <span className="text-slate-500"> · предварительно, проверьте условия цены</span>}
       </div>
       {best90 && best90.expenseId !== last.expenseId && (
         <div>

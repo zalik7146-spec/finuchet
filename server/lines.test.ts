@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { linesMismatch, sanitizeLines } from './lines';
+import { linesMismatch, reconcileVatLines, sanitizeLines } from './lines';
 
 const ids = new Set(['p-flour']);
 const line = (over: Record<string, unknown>) => ({
@@ -58,7 +58,7 @@ test('распознанные условия сохраняются как по
     line({ vatBasis: 'gross', vatMark: '0%', freightBasis: 'none', discountBasis: 'applied', finalTotal: true }),
     line({ vatBasis: 'unknown', vatRate: '0', freightBasis: 'unknown', discountBasis: 'unknown' }),
   ], ids);
-  expect(recognized.priceTerms).toEqual({ vat: 'gross', vatRate: 0, freight: 'none', discount: 'applied' });
+  expect(recognized.priceTerms).toEqual({ vat: 'gross', vatRate: 0 });
   expect(unknown.priceTerms).toBeUndefined();
 });
 
@@ -86,4 +86,27 @@ test('linesMismatch: расхождение 1,50 ₽ — да, 0,40 ₽ — не
 
 test('linesMismatch: без строк — нет расхождения', () => {
   expect(linesMismatch([], 100)).toBe(false);
+});
+
+test('reconcileVatLines: распределяет стандартный НДС 22% и 5% до копейки и не трогает не-НДС расхождение', () => {
+  const vat22 = sanitizeLines([
+    line({ rawName: 'Аргон', lineTotal: 4800 }),
+    line({ rawName: 'Смесь', lineTotal: 64900 }),
+  ], ids);
+  const res22 = reconcileVatLines(vat22, 85034);
+  expect(res22.map((l) => [l.lineTotal, l.priceTerms])).toEqual([
+    [5856, { vat: 'gross', vatRate: 22 }],
+    [79178, { vat: 'gross', vatRate: 22 }],
+  ]);
+
+  const vat5 = sanitizeLines([
+    line({ rawName: 'А', lineTotal: 100000 }),
+    line({ rawName: 'Б', lineTotal: 63098.4 }),
+  ], ids);
+  const res5 = reconcileVatLines(vat5, 171253.32);
+  expect(Math.round(res5.reduce((s, l) => s + l.lineTotal * 100, 0))).toBe(17125332);
+  expect(res5[0].priceTerms).toEqual({ vat: 'gross', vatRate: 5 });
+
+  const mismatch = sanitizeLines([line({ lineTotal: 351932 })], ids);
+  expect(reconcileVatLines(mismatch, 110600)).toEqual(mismatch);
 });

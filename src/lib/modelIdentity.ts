@@ -1,5 +1,4 @@
 import { parseQuantity, quantityToInput } from './draftLines';
-import { priceTermsIssues } from './priceTerms';
 import { priceExclusion } from './priceExclusions';
 import { supplierKeyResolver } from './suppliers';
 import type { BaseUnit, DraftLine, Expense, ExpenseLine, Product } from '../types';
@@ -149,6 +148,19 @@ function findUniqueProductByName(products: Product[], raw: string): Product | un
   return matched.length === 1 ? matched[0] : undefined;
 }
 
+const nameWords = (raw: string) => technicalName(raw).match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+
+function findFuzzyProductByWords(products: Product[], raw: string, history: ExpenseLine[]): Product | undefined {
+  const rawWords = new Set(nameWords(raw));
+  if (!rawWords.size) return undefined;
+  const matched = products.filter((p) => {
+    const words = nameWords(p.name);
+    if (!words.length || !words.every((w) => rawWords.has(w))) return false;
+    return !conflictingModels([raw, p.name, ...p.aliases, ...history.filter((l) => l.productId === p.id).map((l) => l.rawName)]);
+  });
+  return matched.length === 1 ? matched[0] : undefined;
+}
+
 /** Применяет точное совпадение модели или неконфликтующую подсказку ИИ к строке распознанного документа. */
 export function applyCatalogMatch(
   line: DraftLine,
@@ -181,7 +193,8 @@ export function applyCatalogMatch(
     (line.productId ? byId.get(line.productId) : undefined) ??
     findUniqueProductByName(products, line.rawName) ??
     (line.newProduct?.name.trim() ? findUniqueProductByName(products, line.newProduct.name) : undefined) ??
-    (historyIds.size === 1 ? byId.get([...historyIds][0]) : undefined);
+    (historyIds.size === 1 ? byId.get([...historyIds][0]) : undefined) ??
+    findFuzzyProductByWords(products, line.rawName, history);
 
   const docQty = parseQuantity(line.docQuantity);
   const baseQty = parseQuantity(line.baseQuantity);
@@ -254,16 +267,17 @@ export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?
   if (inconsistentQuantity(line, product)) return 'Расходится количество в одной единице измерения';
   if (product && (conflicts?.has(product.id) || conflictingModels([line.rawName, nameForPrice(line), product.name, ...product.aliases])))
     return 'Конфликт характеристик — разделите товар';
-  if (!product || !line.meta?.confirmed) return 'Уточнить товар';
-  if (!line.baseQuantity || line.baseQuantity < 0 || !Number.isFinite(line.baseQuantity)
-    || !line.docQuantity || line.docQuantity < 0 || !Number.isFinite(line.docQuantity)) return 'Уточнить количество';
+  if (!product) return 'Уточнить товар';
+  if (!line.baseQuantity || line.baseQuantity <= 0 || !Number.isFinite(line.baseQuantity)) return 'Уточнить количество';
   const unit = unitName(line.docUnit);
-  if (unit !== product.unit || line.docQuantity !== line.baseQuantity) {
-    const factor = line.meta.factor;
-    if (!factor || factor < 0 || !Number.isFinite(factor) || !unit || Math.abs(line.docQuantity * factor - line.baseQuantity) >= 0.00051)
-      return 'Подтвердить коэффициент пересчёта';
+  if (unit && unit !== product.unit) {
+    const factor = line.meta?.factor;
+    const hasValidFactor =
+      factor !== undefined && Number.isFinite(factor) && factor > 0 &&
+      line.docQuantity !== null && Math.abs(line.docQuantity * factor - line.baseQuantity) < 0.00051;
+    const hasConvertedQuantity =
+      line.docQuantity === null || Math.round(line.docQuantity * 1000) !== Math.round(line.baseQuantity * 1000);
+    if (!hasValidFactor && !hasConvertedQuantity) return 'Уточнить пересчёт фасовки';
   }
-  const terms = priceTermsIssues(line.meta);
-  if (terms.length) return 'Проверьте ' + terms.join(', ');
   return null;
 }

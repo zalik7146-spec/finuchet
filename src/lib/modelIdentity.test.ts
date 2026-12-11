@@ -10,7 +10,7 @@ const name = 'Мука пшеничная хлебопекарная «KOLOS» �
 const historical: ExpenseLine = {
   id: 'old', expenseId: 'old', position: 0, rawName: name, productId: flour.id,
   docQuantity: 21080, docUnit: 'кг', baseQuantity: 21080, lineTotal: 578000,
-  meta: { confirmed: true, vat: 'gross', vatRate: 20, freight: 'included', finalTotal: true },
+  meta: { confirmed: true, vat: 'gross', vatRate: 20 },
 };
 const draft = { ...emptyLine(), rawName: name, docQuantity: '21080', docUnit: 'кг', baseQuantity: '21080' };
 const documents = [exp({ id: 'old', vendor }), exp({ id: 'another', vendor: 'Другая мельница' })];
@@ -80,4 +80,21 @@ test('applyCatalogMatch: действительно новый товар сох
   expect(matched.productId).toBeNull();
   expect(matched.newProduct).toEqual({ name: 'Соль пищевая', unit: 'кг' });
   expect(matched.baseQuantity).toBe('100');
+});
+
+test('applyCatalogMatch: похожие слова справочника находят товар без дублирования («Куркума молотая» → «Куркума»)', () => {
+  const turmeric: Product = { id: 'turm', name: 'Куркума', unit: 'кг', aliases: [], createdAt: 0 };
+  const row = { ...emptyLine(), rawName: 'Куркума молотая', productId: null, docQuantity: '1', docUnit: 'мешок (25 кг)', baseQuantity: '25' };
+  const matched = applyCatalogMatch(row, vendor, undefined, [turmeric, flour], [], documents);
+  expect(matched.productId).toBe('turm');
+  expect(matched.newProduct).toBeUndefined();
+});
+
+test('comparisonIssue допускает привязанный товар с confirmed: false и пересчётом фасовки, но блокирует непересчитанную тару', () => {
+  const unconfirmedConverted = { ...historical, docUnit: 'меш', docQuantity: 10, baseQuantity: 500, meta: { confirmed: false } };
+  expect(comparisonIssue(unconfirmedConverted, flour)).toBeNull();
+  const unconvertedBag = { ...historical, docUnit: 'меш', docQuantity: 10, baseQuantity: 10, meta: { confirmed: false } };
+  expect(comparisonIssue(unconvertedBag, flour)).toContain('фасовк');
+  const conflict = { ...historical, rawName: 'Мука пшеничная 1 сорт', meta: { confirmed: false } };
+  expect(comparisonIssue(conflict, flour)).toContain('Конфликт');
 });

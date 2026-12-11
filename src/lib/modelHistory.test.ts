@@ -15,7 +15,7 @@ const row = (id: string, quantity: number, price: number): ExpenseLine => ({
   docUnit: 'кг',
   baseQuantity: quantity,
   lineTotal: quantity * price,
-  meta: { confirmed: true, finalTotal: true, vat: 'gross', vatRate: 20, freight: 'excluded' },
+  meta: { confirmed: true, vat: 'gross', vatRate: 20 },
 });
 const docs = ['2026-10-31', '2026-11-10', '2026-11-20'].map((date, i) => exp({ id: String(i), date, vendor: i === 1 ? 'Б' : 'А' }));
 test('две базы для 600 кг и ретроспективный пересчёт', () => {
@@ -35,17 +35,17 @@ test('реальная мука и снижение на 53% в той же мо
     expect(priceImpacts(pricePoints([row('0', 100, prior), row('2', qty, price)], docs), [flour], new Set(['2']))[0].amount).toBe(expected);
   }
 });
-test('фасовка и база НДС', () => {
+test('фасовка и база НДС до начисления', () => {
   const model: Product = { ...flour, unit: 'шт' };
-  const a = { ...row('0', 500, 5), docUnit: 'кор.', docQuantity: 1 };
-  expect(comparisonIssue(a, model)).toContain('коэффициент');
-  a.meta = { ...a.meta, factor: 500 };
+  const unconverted = { ...row('0', 1, 5), docUnit: 'кор.', docQuantity: 1 };
+  expect(comparisonIssue(unconverted, model)).toContain('фасовк');
+  const a = { ...row('0', 500, 5), docUnit: 'кор.', docQuantity: 1, meta: { ...unconverted.meta, factor: 500 } };
   expect(comparisonIssue(a, model)).toBeNull();
   const b = { ...row('2', 100, 5), docUnit: 'шт' };
   expect(priceImpacts(pricePoints([a, b], docs), [model], new Set(['2']))[0].amount).toBe(0);
   const differentRate = { ...b, meta: { ...b.meta, vatRate: 10 } };
-  expect(priceImpacts(pricePoints([a, differentRate], docs), [model], new Set(['2']))).toEqual([]);
-  b.meta = { ...b.meta, freight: 'included' };
+  expect(priceImpacts(pricePoints([a, differentRate], docs), [model], new Set(['2']))[0].amount).toBe(0);
+  b.meta = { ...b.meta, vat: 'net' };
   expect(priceImpacts(pricePoints([a, b], docs), [model], new Set(['2']))).toEqual([]);
 });
 test('размеры, суффиксы и конфликтующие псевдонимы', () => {
@@ -84,11 +84,10 @@ test('одно название без ИНН даёт одну группу, р
   );
   expect(totalsByVendor(rows, 10)).toHaveLength(3);
 });
-test('единицы поставщика и неизвестная база расходов требуют подтверждения', () => {
+test('непересчитанная тара поставщика требует коэффициента, а совпадающая единица проходит без лишних полей', () => {
   const l = row('0', 5, 25);
-  expect(comparisonIssue({ ...l, docUnit: 'л' }, flour)).toContain('коэффициент');
-  expect(comparisonIssue({ ...l, meta: { confirmed: true } }, flour)).toContain('НДС');
-  expect(comparisonIssue({ ...l, meta: { ...l.meta, vatRate: undefined } }, flour)).toContain('ставку НДС');
+  expect(comparisonIssue({ ...l, docUnit: 'л' }, flour)).toContain('фасовк');
+  expect(comparisonIssue({ ...l, meta: {} }, flour)).toBeNull();
   expect(comparisonIssue({ ...l, docUnit: 'килограмм' }, flour)).toBeNull();
 });
 

@@ -1,7 +1,7 @@
 import type { BaseUnit, Expense, ExpenseLine, Product } from '../types';
-import { nameForPrice, technicalName, unitName } from './modelIdentity';
+import { conflictingModels, conflictingProductIds, inconsistentQuantity, nameForPrice, technicalName, unitName } from './modelIdentity';
 import { poultryPriceGroup } from './poultryPrices';
-import { priceBasis, priceTermsIssues } from './priceTerms';
+import { priceBasis } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
 import { priceExclusion } from './priceExclusions';
 import { comparePrices, priceQuantity, priceTotal, type PriceImpact, type PurchasePrice } from './prices';
@@ -12,14 +12,15 @@ export interface InvoicePriceImpact extends PriceImpact {
   termsToReview: { point: PurchasePrice; issues: string[] }[];
 }
 
-/** История цен в единицах накладной. Не выводит НДС, скидку или фасовку из отсутствующих данных. */
-export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], currentIds: Set<string>) {
+/** История цен по поставщикам с группировкой по привязанному товару справочника или наименованию строки. */
+export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], currentIds: Set<string>, products: Product[] = []) {
   const documents = new Map(expenses.map((e) => [e.id, e]));
+  const catalog = new Map(products.map((p) => [p.id, p]));
+  const conflicts = conflictingProductIds(lines, products);
   const supplierKey = supplierKeyResolver(expenses);
   const groups = new Map<string, { product: Product; days: Map<string, PurchasePrice[]> }>();
   const eligibleIds = new Set<string>();
   const exclusions = new Map<string, string>();
-  const termsByLine = new Map<string, string[]>();
   let currentEligibleCount = 0;
   for (const line of lines) {
     const e = documents.get(line.expenseId);
@@ -34,28 +35,60 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
       exclusions.set(line.id, issue);
       continue;
     }
+
+    const linkedProduct = line.productId ? catalog.get(line.productId) : undefined;
+    const productSafe = Boolean(
+      linkedProduct &&
+      !conflicts.has(linkedProduct.id) &&
+      !conflictingModels([line.rawName, comparedName, linkedProduct.name, ...linkedProduct.aliases]) &&
+      !inconsistentQuantity(line, linkedProduct),
+    );
+    const hasConvertedBase = Boolean(
+      linkedProduct &&
+      priceQuantity(line.baseQuantity) &&
+      (
+        unit === linkedProduct.unit ||
+        (line.meta?.factor !== undefined && Number.isFinite(line.meta.factor) && line.meta.factor > 0 &&
+          docQuantity !== null && Math.abs(docQuantity * line.meta.factor - line.baseQuantity) < 0.00051) ||
+        docQuantity === null ||
+        Math.round(line.baseQuantity * 1000) !== Math.round(docQuantity * 1000)
+      ),
+    );
+    const catalogLinked = Boolean(productSafe && linkedProduct && (unit === linkedProduct.unit || hasConvertedBase));
+    const effectiveUnit = catalogLinked && linkedProduct ? linkedProduct.unit : unit;
+    const effectiveQuantity =
+      catalogLinked && linkedProduct
+        ? (unit === linkedProduct.unit ? (line.baseQuantity ?? docQuantity) : line.baseQuantity)
+        : docQuantity;
+
     if (line.meta?.service) issue = 'Услуга';
     else if (e.currency !== 'RUB') issue = 'Валюта документа требует пересчёта';
     else if (!name) issue = 'Укажите наименование в накладной';
-    else if (!['кг', 'шт', 'л', 'м'].includes(unit)) issue = 'Уточните единицу для сравнения по накладным';
-    else if (!priceQuantity(docQuantity)) issue = 'Уточните количество в накладной';
+    else if (productSafe && linkedProduct && !catalogLinked) issue = 'Уточните пересчёт фасовки в единицу товара';
+    else if (!catalogLinked && !['кг', 'шт', 'л', 'м', 'уп'].includes(effectiveUnit)) issue = 'Уточните единицу для сравнения по накладным';
+    else if (!priceQuantity(effectiveQuantity)) issue = 'Уточните количество в накладной';
     else if (!priceTotal(line.lineTotal) || Math.round(line.lineTotal * 100) === 0) issue = 'Для оценки нужна положительная сумма строки';
     else if (!vendorId) issue = 'Уточните поставщика';
-    if (issue || !vendorId || docQuantity === null) {
+    if (issue || !vendorId || effectiveQuantity === null) {
       if (issue) exclusions.set(line.id, issue);
       continue;
     }
     const basis = priceBasis(line.meta);
-    const poultry = poultryPriceGroup(name, e.vendor);
-    const item = poultry ? [poultry.name, poultry.condition, poultry.marking] : name;
-    const displayName = poultry ? [poultry.name, poultry.condition, poultry.marking].filter(Boolean).join(' · ') : comparedName.trim();
-    const id = JSON.stringify([vendorId, item, unit, line.meta?.sku?.trim() ?? '', basis]);
+    const poultry = !catalogLinked ? poultryPriceGroup(name, e.vendor) : undefined;
+    const id = catalogLinked && linkedProduct
+      ? JSON.stringify([vendorId, 'product', linkedProduct.id, linkedProduct.unit, basis])
+      : JSON.stringify([vendorId, 'raw', poultry ? [poultry.name, poultry.condition, poultry.marking] : name, effectiveUnit, line.meta?.sku?.trim() ?? '', basis]);
+    const displayName = catalogLinked && linkedProduct
+      ? linkedProduct.name
+      : poultry
+        ? [poultry.name, poultry.condition, poultry.marking].filter(Boolean).join(' · ')
+        : comparedName.trim();
     const group = groups.get(id) ?? {
-      product: { id, name: displayName, unit: unit as BaseUnit, aliases: [], createdAt: 0 },
+      product: catalogLinked && linkedProduct ? linkedProduct : { id, name: displayName, unit: effectiveUnit as BaseUnit, aliases: [], createdAt: 0 },
       days: new Map<string, PurchasePrice[]>(),
     };
     const day = group.days.get(e.date) ?? [];
-    const quantity = Math.round(docQuantity * 1000) / 1000;
+    const quantity = Math.round(effectiveQuantity * 1000) / 1000;
     const totalCents = Math.round(line.lineTotal * 100);
     day.push({
       lineId: line.id, rawName: line.rawName, docUnit: line.docUnit, docQuantity: line.docQuantity,
@@ -64,7 +97,6 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     });
     eligibleIds.add(line.id);
     if (currentIds.has(e.id)) currentEligibleCount++;
-    termsByLine.set(line.id, priceTermsIssues(line.meta));
     group.days.set(e.date, day);
     groups.set(id, group);
   }
@@ -77,15 +109,11 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
       if (previous) {
         for (const current of rows) {
           if (!currentIds.has(current.expenseId)) continue;
-          const termsToReview = [current, ...baselineRows].flatMap((point) => {
-            const issues = termsByLine.get(point.lineId!) ?? [];
-            return issues.length ? [{ point, issues }] : [];
-          });
           impacts.push({
             ...comparePrices(product, current, previous),
             baselineRows,
-            termsUnconfirmed: termsToReview.length > 0,
-            termsToReview,
+            termsUnconfirmed: false,
+            termsToReview: [],
           });
         }
       }

@@ -55,10 +55,6 @@ export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedL
     const id = str(o.productId, 80);
     const unit = str(o.suggestedUnit, 5);
     const priceTerms = readVat(o.vatMark, o.vatBasis);
-    if (!notGoods) {
-      if (o.freightBasis === 'included' || o.freightBasis === 'excluded' || o.freightBasis === 'none') priceTerms.freight = o.freightBasis;
-      if (o.discountBasis === 'applied' || o.discountBasis === 'none') priceTerms.discount = o.discountBasis;
-    }
     out.push({
       rawName,
       docQuantity: positive(o.docQuantity, 3),
@@ -80,4 +76,44 @@ export function linesMismatch(lines: SanitizedLine[], amount: number): boolean {
   if (!lines.length) return false;
   const sum = lines.reduce((cents, line) => cents + toCents(line.lineTotal), 0);
   return Math.abs(sum - toCents(amount)) > 100;
+}
+
+const STANDARD_VAT_RATES = [5, 7, 10, 20, 22] as const;
+
+/** Если итог документа отличается от суммы строк ровно на стандартную ставку НДС, распределяет НДС по строкам до копейки. */
+export function reconcileVatLines(lines: SanitizedLine[], amount: number): SanitizedLine[] {
+  if (!lines.length || !validAmount(amount, 1)) return lines;
+  if (lines.some((l) => l.priceTerms?.vat === 'gross')) return lines;
+  const amountCents = toCents(amount);
+  const lineCents = lines.map((l) => toCents(l.lineTotal));
+  const sumCents = lineCents.reduce((s, c) => s + c, 0);
+  if (sumCents <= 0 || sumCents >= amountCents) return lines;
+
+  const matchedRate = STANDARD_VAT_RATES.find((rate) => {
+    const ratio = amountCents / sumCents;
+    const expected = 1 + rate / 100;
+    return (
+      Math.abs(ratio - expected) <= 0.0025 &&
+      Math.abs(Math.round(sumCents * expected) - amountCents) <= Math.max(200, lines.length * 2)
+    );
+  });
+  if (matchedRate === undefined) return lines;
+
+  const shares = lineCents.map((cents, index) => {
+    const exact = (cents * amountCents) / sumCents;
+    const floor = Math.floor(exact);
+    return { index, floor, rem: exact - floor };
+  });
+  let leftover = amountCents - shares.reduce((s, x) => s + x.floor, 0);
+  for (const share of [...shares].sort((a, b) => b.rem - a.rem || a.index - b.index)) {
+    if (leftover <= 0) break;
+    share.floor += 1;
+    leftover -= 1;
+  }
+
+  return lines.map((l, i) => ({
+    ...l,
+    lineTotal: shares[i].floor / 100,
+    priceTerms: { ...l.priceTerms, vat: 'gross', vatRate: matchedRate },
+  }));
 }

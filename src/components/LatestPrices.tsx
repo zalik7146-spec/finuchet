@@ -69,9 +69,17 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
                   {position.terms && (nameCounts.get(position.name) ?? 0) > 1 && <span className="block wrap-anywhere text-xs text-slate-600">{position.terms}</span>}
                 </span>
                 <span className="latest-price-values text-left tabular-nums">
-                  {previous && <span className="text-sm text-slate-600">{priceText(previous.price)} → </span>}
-                  <strong className="text-base sm:text-lg">{priceText(point.price)}</strong>
-                  <span className="ml-1 text-sm text-slate-600">₽/{position.unit}</span>
+                  <span>
+                    {previous && <span className="text-sm text-slate-600">{priceText(previous.price)} → </span>}
+                    <strong className="text-base sm:text-lg">{priceText(point.price)}</strong>
+                    <span className="ml-1 text-sm text-slate-600">₽/{position.unit}</span>
+                  </span>
+                  {previous && (
+                    <span className="block text-xs text-slate-500">
+                      было {formatDate(previous.doc.date)}
+                      {previous.doc.vendor && previous.doc.vendor !== point.doc.vendor ? ` · ${previous.doc.vendor}` : ''}
+                    </span>
+                  )}
                 </span>
                 <span className="latest-price-status text-left text-sm">
                   <PriceChange point={point} unit={position.unit} compact />

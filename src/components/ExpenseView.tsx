@@ -7,7 +7,7 @@ import { CONFIDENCE_LABEL, SOURCE_LABEL, displayFileName, formatDate, formatRub 
 import { Modal } from './ui';
 import { documentReconciliation, unreconciledPriceReason } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
-import { freightLabel, vatLabel } from '../lib/priceTerms';
+import { vatLabel } from '../lib/priceTerms';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -136,11 +136,11 @@ export function ExpenseView({
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="price-status" data-tone={issue ? 'up' : 'down'}>
-                      {issue || 'Сопоставима'}
+                      {issue || 'Участвует в ценах'}
                     </span>
-                    <span className="text-slate-500">
-                      {vatLabel(l.meta)} · {freightLabel(l.meta)} · {l.meta?.finalTotal ? 'итог после скидок проверен' : 'проверьте итог после скидок'}
-                    </span>
+                    {(l.meta?.vat || l.meta?.vatRate !== undefined) && (
+                      <span className="text-slate-500">{vatLabel(l.meta)}</span>
+                    )}
                   </div>
                 </li>
               );
