@@ -70,7 +70,7 @@ function filterFromParams(query: URLSearchParams): Filter {
   const cat = query.get('cat');
   const categoryIds = cat ? cat.split(',').map((s) => s.trim()).filter(Boolean) : [];
   const search = query.get('q') ?? '';
-  return { preset, from, to, categoryIds, search };
+  return { preset, from: isValidIsoDate(from) ? from : '', to: isValidIsoDate(to) ? to : '', categoryIds, search };
 }
 
 function navigationFromUrl(href = window.location.href) {

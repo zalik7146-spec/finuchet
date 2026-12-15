@@ -95,7 +95,7 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
                 <span className="latest-price-status text-left text-sm">
                   <PriceChange point={point} unit={position.unit} compact amount />
                 </span>
-                <span className="latest-price-chevron grid size-8 place-items-center rounded-lg bg-blue-50 text-lg text-accent" aria-hidden="true">›</span>
+                <span className="latest-price-chevron grid place-items-center rounded-lg bg-blue-50 text-lg text-accent" aria-hidden="true">›</span>
               </button>
             </li>
           ))}

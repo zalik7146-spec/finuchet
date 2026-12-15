@@ -208,7 +208,7 @@ textarea.field {
 .workspace-title:focus, .workspace-content:focus { outline: none; }
 .workspace-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workspace-content { display: flex; flex-direction: column; gap: 16px; padding-block: 8px 32px; }
-.mobile-menu-trigger { min-width: 42px; padding-inline: 9px; }
+.mobile-menu-trigger { min-width: 44px; padding-inline: 9px; }
 .skip-navigation {
   position: fixed;
   z-index: 40;
@@ -311,6 +311,7 @@ textarea.field {
 }
 .report-filter-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   align-content: center;
 }
@@ -372,6 +373,7 @@ textarea.field {
 .latest-price-row:hover { background: #f7f9ff; }
 .latest-price-values { overflow-wrap: anywhere; }
 .latest-price-status { overflow-wrap: anywhere; }
+.latest-price-chevron { width: 32px; height: 32px; }
 .overview-shortcut {
   display: flex;
   min-width: 0;
@@ -454,8 +456,7 @@ textarea.field {
 
 @media (max-width: 640px) {
   .field { font-size: 16px; }
-  .btn { min-height: 40px; }
-  .workspace-actions .btn { min-height: 40px; padding-inline: 9px; font-size: 13px; }
+  .workspace-actions .btn { padding-inline: 9px; font-size: 13px; }
   .receipt-row { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 10px; }
   .receipt-row > div:first-child { grid-column: 1 / -1; }
   .receipt-row > :last-child { grid-column: 1 / -1; }
@@ -511,8 +512,11 @@ textarea.field {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .skeleton {
-    animation: none;
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -571,15 +575,15 @@ textarea.field {
   .invoice-delete { position: absolute; top:23px; right:0; width:44px; height:44px; }
   .invoice-unit-price { grid-column: 1/-1; text-align:left; line-height:1.55; }
   .invoice-entry .field { height: 44px; font-size: 16px; padding: 0 7px; }
-  .invoice-facts button, .invoice-facts select, .invoice-settings summary, .invoice-tax button { min-height: 42px; }
+  .invoice-facts button, .invoice-facts select, .invoice-settings summary, .invoice-tax button { min-height: 44px; }
   .invoice-settings summary { padding-top:12px; font-size:14px; }
 }
 
 .monitor-dashboard { container: monitor / inline-size; }
 .monitor-top { display:grid; grid-template-columns: minmax(0, 1fr); align-items:start; gap:16px; }
 .latest-filter-row .btn { font-size:14px; padding-inline:12px; }
-.latest-price-status .price-status { font-size:14px; font-weight:650; line-height:1.55; }
-.latest-price-status .price-status[data-tone] > :last-child { font-size:13px; font-weight:550; }
+.latest-price-status .price-status { font-size:clamp(14px, .875rem, 19px); font-weight:650; line-height:1.55; }
+.latest-price-status .price-status[data-tone] > :last-child { font-size:clamp(13px, .8125rem, 17px); font-weight:550; }
 .monitor-spend li button { min-height:28px; text-align:left; font-size:13px; }
 @container monitor (min-width: 1070px) {
   .monitor-top { grid-template-columns:minmax(0,1.8fr) minmax(355px,1fr); }
@@ -587,13 +591,40 @@ textarea.field {
   .monitor-spend .recharts-tooltip-wrapper { max-width:min(360px,100%); }
 }
 @container monitor (max-width: 610px) {
+  .latest-list h2 { overflow-wrap: anywhere; }
   .latest-list select { max-width:none; }
   .latest-filter-row { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:6px; }
-  .latest-filter-row .btn { height:42px; padding-inline:6px; font-size:14px; }
+  .latest-filter-row .btn { min-height:44px; padding-inline:6px; font-size:14px; }
   .latest-price-grid.latest-price-row { grid-template-columns:minmax(0,1.2fr) minmax(0,.62fr) 32px; }
-  .latest-price-status .price-status { font-size:13px; }
+  .latest-price-status .price-status { font-size:clamp(14px, .875rem, 18px); }
 }
 @container monitor (max-width: 325px) {
   .latest-filter-row .btn { font-size:13px; }
   .latest-price-grid { padding-inline:12px; }
+}
+
+/* Не сжимаем область нажатия рядом с цифрами и ссылками в накладных. */
+@media (max-width: 999px), (pointer: coarse) {
+  .btn, .field, .monitor-spend li button, .invoice-issue button,
+  .report-filter-fields [role="menuitemradio"], .filter-category-options label,
+  .monitor-dashboard summary, .skip-navigation, .app-workspace .link,
+  dialog .link, dialog label:has(> input[type="checkbox"]) { min-height: 44px; }
+  .btn, .invoice-delete { min-width: 44px; }
+  .workspace-content { padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+  .workspace-header { padding-top: env(safe-area-inset-top); }
+  dialog footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  :is(button, a, summary):active:not(:disabled) { opacity: .8; }
+  :is(button, a, input, select, summary) { scroll-margin-block: 86px 14px; }
+}
+dialog > div { max-height: min(96dvh, 100%); }
+dialog > .h-dvh { max-height: 100%; }
+dialog > div > :is(header, footer) { overflow-wrap: anywhere; }
+dialog > div > header { max-height: 32dvh; overflow-y: auto; }
+dialog > div > footer { max-height: 40dvh; overflow-y: auto; }
+@media (max-height: 480px) {
+  dialog[open] { padding-block: 0; align-items: stretch; }
+  dialog > div { max-height: 100%; }
+  dialog > div > :is(header, footer) { padding-block: 6px; }
+  dialog > div > header h2 { font-size: clamp(16px, 1.1rem, 22px); }
+  .workspace-header { position: static; }
 }
