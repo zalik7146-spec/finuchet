@@ -78,20 +78,21 @@ test('налоговая ставка принадлежит строке, пр�
   ]);
 });
 
-test('linesMismatch: расхождение 1,50 ₽ — да, 0,40 ₽ — нет', () => {
+test('linesMismatch: даже копейка требует сверки', () => {
   const ls = sanitizeLines([line({ lineTotal: 13750 }), line({ rawName: 'Доставка', lineTotal: 1200, notGoods: true })], ids);
   expect(linesMismatch(ls, 14951.5)).toBe(true);
-  expect(linesMismatch(ls, 14950.4)).toBe(false);
+  expect(linesMismatch(ls, 14950.01)).toBe(true);
+  expect(linesMismatch(ls, 14950)).toBe(false);
 });
 
 test('linesMismatch: без строк — нет расхождения', () => {
   expect(linesMismatch([], 100)).toBe(false);
 });
 
-test('reconcileVatLines: распределяет стандартный НДС 22% и 5% до копейки и не трогает не-НДС расхождение', () => {
+test('reconcileVatLines: начисляет только явно указанный налог на сумму до НДС, если итог совпал', () => {
   const vat22 = sanitizeLines([
-    line({ rawName: 'Аргон', lineTotal: 4800 }),
-    line({ rawName: 'Смесь', lineTotal: 64900 }),
+    line({ rawName: 'Аргон', lineTotal: 4800, vatBasis: 'net', vatMark: '22%' }),
+    line({ rawName: 'Смесь', lineTotal: 64900, vatBasis: 'net', vatMark: '22%' }),
   ], ids);
   const res22 = reconcileVatLines(vat22, 85034);
   expect(res22.map((l) => [l.lineTotal, l.priceTerms])).toEqual([
@@ -100,8 +101,8 @@ test('reconcileVatLines: распределяет стандартный НДС 
   ]);
 
   const vat5 = sanitizeLines([
-    line({ rawName: 'А', lineTotal: 100000 }),
-    line({ rawName: 'Б', lineTotal: 63098.4 }),
+    line({ rawName: 'А', lineTotal: 100000, vatBasis: 'net', vatMark: '5%' }),
+    line({ rawName: 'Б', lineTotal: 63098.4, vatBasis: 'net', vatMark: '5%' }),
   ], ids);
   const res5 = reconcileVatLines(vat5, 171253.32);
   expect(Math.round(res5.reduce((s, l) => s + l.lineTotal * 100, 0))).toBe(17125332);

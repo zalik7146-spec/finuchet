@@ -282,7 +282,7 @@ const EXPENSE_COLUMNS: Record<Exclude<keyof ExpenseInput, 'lines'>, string> = {
 };
 
 const toExpenseRow = ({ lines: _lines, ...e }: Partial<ExpenseInput>) =>
-  Object.fromEntries(Object.entries(e).map(([k, v]) => [EXPENSE_COLUMNS[k as Exclude<keyof ExpenseInput, 'lines'>], v]));
+  Object.fromEntries(Object.entries(e).filter(([k]) => Object.hasOwn(EXPENSE_COLUMNS, k)).map(([k, v]) => [EXPENSE_COLUMNS[k as Exclude<keyof ExpenseInput, 'lines'>], v]));
 
 const PAGE = 1000;
 

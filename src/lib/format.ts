@@ -8,6 +8,27 @@ export const priceText = (n: number) => Math.abs(n) > 0 && Math.abs(n) < 0.01
   ? n.toLocaleString('ru-RU', { maximumSignificantDigits: 2 })
   : money.format(n);
 
+export const unitRub = (price: number) => priceText(price) + ' ₽';
+export const changeText = (percent: number, signed = true) => {
+  const magnitude = Math.abs(percent);
+  const number = magnitude > 0 && magnitude < 0.1
+    ? magnitude.toLocaleString('ru-RU', { maximumSignificantDigits: 2 })
+    : magnitude.toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+  return (signed && percent !== 0 ? (percent > 0 ? '+' : '−') : '') + number + '%';
+};
+
+/** В рублёвом расчёте малые разницы могут быть существенны на большом объёме. */
+export function comparedPriceText(price: number, other: number) {
+  const normal = (n: number) => n.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const label = normal(price);
+  if ((price > 0 && price < 0.0001) || (price !== other && label === normal(other))) {
+    const precise = (n: number) => n.toLocaleString('ru-RU', { maximumSignificantDigits: 12, minimumSignificantDigits: 2 });
+    if (price !== other && precise(price) === precise(other)) return price.toString().replace('.', ',');
+    return price === other ? priceText(price) : precise(price);
+  }
+  return label;
+}
+
 export const formatRub = (n: number) => `${money.format(n)} ₽`;
 export const formatSignedRub = (n: number) => (n > 0 ? '+' : '') + formatRub(n);
 export const formatRubShort = (n: number) => moneyShort.format(n);
@@ -31,9 +52,16 @@ export const isValidIsoDate = (s: string) => {
   return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
 };
 
+/** Убираем только разделители тысяч. Два вставленных числа не должны склеиваться. */
+export function decimalInput(input: string) {
+  const text = input.trim();
+  if (!/^(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[.,]\d+)?$/u.test(text)) return '';
+  return text.replace(/[ \u00a0\u202f]/gu, '').replace(',', '.');
+}
+
 /** «4 500,50» → 4500.5; NaN, если не число. */
 export const parseAmount = (s: string) => {
-  const cleaned = s.replace(/[\s ₽]/g, '').replace(',', '.');
+  const cleaned = decimalInput(s.trim().replace(/₽$/u, ''));
   if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return NaN;
   const amount = Number(cleaned);
   return validAmount(amount) ? toCents(amount) / 100 : NaN;

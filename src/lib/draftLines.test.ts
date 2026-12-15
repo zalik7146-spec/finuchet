@@ -22,6 +22,7 @@ test('цена за единицу считается по базовому ко
 test('без количества цены нет', () => {
   expect(lineUnitPrice(dl({ baseQuantity: '' }))).toBeNull();
   expect(lineUnitPrice(dl({ baseQuantity: '0' }))).toBeNull();
+  expect(lineUnitPrice(dl({ baseQuantity: '100000', lineTotal:'1' }))).toBe(0.00001);
 });
 
 test('строка товара без товара не блокирует сохранение, но предупреждает', () => {
@@ -115,6 +116,10 @@ test('дробный коэффициент пересчёта и ставка �
   expect(parseVatRate('0')).toBe(0);
   expect(parseVatRate('20,5')).toBe(20.5);
   expect(parseVatRate('101')).toBeNull();
+  expect(parseVatRate(' 10 % ')).toBe(10);
+  expect(parseVatRate('1 0')).toBeNull();
+  expect(parseFactor('1 2')).toBeNull();
+  expect(lineUnitPrice(dl({baseQuantity:'5 0'}))).toBeNull();
 
   expect(validateLine(dl({ factorInput: '0', vatRateInput: '10' }))).toBe('Введите положительный коэффициент пересчёта');
   expect(validateLine(dl({ factorInput: '0,5', vatRateInput: '150' }))).toBe('Введите ставку НДС от 0 до 100%');

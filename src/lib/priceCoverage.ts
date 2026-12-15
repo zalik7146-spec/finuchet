@@ -20,13 +20,13 @@ export function priceCoverage(
   const documents = new Map(expenses.map((expense) => [expense.id, expense]));
   const catalog = new Map(products.map((product) => [product.id, product]));
   const estimated = new Set(estimate.impacts.map(({ current }) => current.lineId));
-  const compared = new Set(confirmed.map(({ current }) => current.lineId));
+  const compared = new Set(confirmed.flatMap(({ current }) => current.lineIds ?? [current.lineId]));
   return lines.flatMap((line) => {
     const document = documents.get(line.expenseId);
     if (!document) return [];
     const product = catalog.get(line.productId ?? '');
     const reconciliation = reconciliations.get(document.id)?.status !== 'exact' ? unreconciledPriceReason : null;
-    const hold = invoicePriceWarning(warnings, document.id);
+    const hold = invoicePriceWarning(warnings, document.id, line.id);
     const estimateIssue = reconciliation || hold || (estimate.eligibleIds.has(line.id) ? null : estimate.exclusions.get(line.id) ?? 'Строка не допущена к оценке');
     const confirmedIssue = reconciliation || hold || comparisonIssue(line, product, conflicts, document);
     return [{

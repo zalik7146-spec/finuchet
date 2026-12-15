@@ -348,11 +348,16 @@ export function createLocalStore(): DataStore {
       state = load();
       const move = state.moves.find((m) => m.id === op);
       if (!move || move.undone) return;
+      checkActiveLines(move.rows);
       if (
-        move.rows.some((l) => !state.lines.some((x) => x.id === l.id && x.productId === move.dest)) ||
-        move.after.some((p) => JSON.stringify(p.aliases) !== JSON.stringify(state.products.find((x) => x.id === p.id)?.aliases))
+        move.rows.some((l) => {
+          const current = state.lines.find((x) => x.id === l.id);
+          const expected = { ...l, productId: move.dest, meta: { ...l.meta, confirmed: true } };
+          return JSON.stringify(current) !== JSON.stringify(expected);
+        }) ||
+        move.after.some((p) => JSON.stringify(p) !== JSON.stringify(state.products.find((x) => x.id === p.id)))
       )
-        throw new Error('Привязки уже изменились');
+        throw new Error('После переноса изменились строки или карточки. Сверьте данные перед отменой.');
       commit({
         ...state,
         lines: state.lines.map((l) => move.rows.find((r) => r.id === l.id) ?? l),

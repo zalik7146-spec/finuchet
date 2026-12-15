@@ -5,6 +5,7 @@ import { positionHistories } from './positionHistory';
 import { invoicePriceReport } from './invoicePrices';
 import { pricePoints } from './prices';
 import { allocateDocuments } from './allocation';
+import { invoicePriceWarnings } from './documentReview';
 
 const docs = [
   exp({ id: 'a', date: '2026-09-01' }),
@@ -27,6 +28,42 @@ test('each document is a point, including the same day, weighted duplicate rows,
   ]);
   const edited = positionHistories(rows.filter(l => l.expenseId !== 'c'), docs, [])[1];
   expect(edited.history.map(p => p.doc.id)).toEqual(['a', 'b', 'd']);
+});
+
+test('точный старый синоним и карточка товара дают общий график и одинаковое сравнение у поставщика', () => {
+  const flour: Product = { id:'f', name:'Мука пшеничная в/с', unit:'кг', aliases:['Мука в/с'], createdAt:0 };
+  const rows = [
+    line('a',100,2500,{rawName:'Мука в/с'}),
+    line('d',2,2800,{rawName:'Мука пшеничная в/с мешок 50 кг',productId:'f',docUnit:'меш',baseQuantity:100}),
+  ];
+  const documents = docs.map(doc => ({...doc, vendor:'Проверка'}));
+  const series = positionHistories(rows,documents,[flour]);
+  expect(series).toHaveLength(1);
+  expect(series[0].history[1]).toMatchObject({delta:3,percent:12});
+  const report = invoicePriceReport(rows,documents,new Set(['d']),[flour]);
+  expect(report.impacts).toHaveLength(1);
+  expect(report.impacts[0]).toMatchObject({amount:300,percent:12});
+  for (const patch of [{docUnit:'шт'},{meta:{sku:'99'}},{meta:{vat:'net' as const}}]) {
+    const changed = [{...rows[0],...patch},rows[1]];
+    expect(positionHistories(changed,documents,[flour])).toHaveLength(2);
+    expect(invoicePriceReport(changed,documents,new Set(['d']),[flour]).impacts).toHaveLength(0);
+  }
+  const altered = [{...rows[0],docQuantity:0.1}, rows[1]];
+  expect([...invoicePriceWarnings(altered,[flour],[],documents).keys()]).toEqual(['a','d']);
+  expect(positionHistories(altered,documents,[flour])).toHaveLength(0);
+  expect(invoicePriceReport(altered,documents,new Set(['d']),[flour]).impacts).toHaveLength(0);
+  const ambiguous = [flour,{...flour,id:'g',name:'Мука в/с другой марки'}];
+  expect(positionHistories(rows,documents,ambiguous)).toHaveLength(2);
+  expect(invoicePriceReport(rows,documents,new Set(['d']),ambiguous).impacts).toHaveLength(0);
+});
+
+test('цены за штуку с разным весом различимы и в тексте списка', () => {
+  const product: Product = { id:'p', name:'Какао', unit:'шт', aliases:[], createdAt:0 };
+  const rows = [line('a',1,20,{rawName:'Какао 250 г'}),line('b',1,30,{rawName:'Какао 500 г'})]
+    .map(l => ({...l,docUnit:'шт',productId:'p',baseQuantity:1}));
+  const groups = positionHistories(rows,docs,[product]);
+  expect(groups.map(g => g.terms).sort()).toEqual(['0,25 кг','0,5 кг']);
+  expect(groups.every(g => g.history[0].delta === null)).toBe(true);
 });
 
 test('services in legacy invoices connect to explicit service units, with incomplete documents excluded', () => {

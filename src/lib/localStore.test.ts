@@ -91,3 +91,23 @@ test('appendProductAliases сохраняет алиасы без потери �
   );
   expect(saved).toEqual(['Мука хлебопекарная', 'Мука мешок 50 кг', 'Мука высший сорт']);
 });
+
+test('отмена переноса привязок не откатывает более позднее исправление количества и суммы', async () => {
+  installStorage();
+  const store = createLocalStore();
+  await store.init();
+  const product = await store.addProduct({name:'Мука',unit:'кг'});
+  const categoryId = await new Promise<string>(resolve => store.subscribeCategories(c => resolve(c[0].id), () => {}));
+  const line = {id:'item',rawName:'Мука пшеничная',position:0,productId:product.id, docUnit:'кг',docQuantity:10,baseQuantity:10,lineTotal:100};
+  await store.addExpenses([{...exp({categoryId}),lines:[line]}]);
+  const read = () => new Promise<import('../types').ExpenseLine>(resolve => store.subscribeLines(l => resolve(l[0]), () => {}));
+  const move = {op:'a',src:product.id,dest:'m',title:'Мука высшего сорта',ids:['item']};
+  await store.splitModel(move);
+  await store.undoSplit(move.op);
+  expect((await read()).productId).toBe(product.id);
+  await store.splitModel({...move,op:'b'});
+  const edited = await read();
+  await store.updateExpense(edited.expenseId, {amount:200,lines:[{...edited, lineTotal:200, baseQuantity:20, docQuantity:20}]});
+  await expect(store.undoSplit('b')).rejects.toThrow(/изменились/);
+  expect(await read()).toMatchObject({productId:'m',lineTotal:200,baseQuantity:20});
+});

@@ -16,22 +16,46 @@ export interface SanitizedLine {
   notGoods: boolean;
   suggestedName: string;
   suggestedUnit: BaseUnit | '';
+  sku?: string;
   priceTerms?: RecognizedPriceTerms;
+  printedTotal?: number;
+  printedTerms?: RecognizedPriceTerms;
+  unitPrice?: number;
+  reviewPrice?: string;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-const positive = (v: unknown, digits: number) => {
-  const n = Number(v);
-  if (!Number.isFinite(n) || n <= 0) return null;
+/** Не допускаем преобразований true, null и пустых ячеек в суммы или количества. */
+export const numericField = (v: unknown, digits: number, allowZero = false) => {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (!allowZero && !v)) return null;
   const k = 10 ** digits;
-  return Math.round(n * k) / k;
+  const scaled = Math.round(v * k);
+  return Number.isSafeInteger(scaled) && scaled / k === v ? v : null;
 };
+
+function checkUnitPrice(o: Record<string, unknown>, qty: number | null, unit: number | null, total: number, terms: RecognizedPriceTerms) {
+  if (unit === null || !qty || !total) return;
+  const netPrice = o.unitPriceBasis === 'net';
+  const grossPrice = o.unitPriceBasis === 'gross';
+  const rate = terms.vatRate;
+  let amount = qty * unit;
+  // Если цена указана до налога, сравниваем с суммой на той же основе.
+  if (netPrice && terms.vat === 'gross' && rate !== undefined) amount *= 1 + rate / 100;
+  if (grossPrice && terms.vat === 'net' && rate !== undefined) amount /= 1 + rate / 100;
+  const gap = Math.abs(toCents(amount) - toCents(total));
+  // Цена за единицу может быть округлена до копеек. Это не оправдывает ошибку в разряде.
+  const rounding = Math.max(1, Math.ceil(qty * 0.5 * (netPrice ? 1 + (rate ?? 0) / 100 : 1)));
+  if (gap <= rounding && (gap <= 1 || gap <= toCents(total) * 0.01)) return;
+  const ratio = amount / total;
+  if (ratio >= 5 || ratio <= 0.2 || (o.hasDiscount !== true && (netPrice || grossPrice || terms.vat === 'none')))
+    return 'Цена за единицу × количество расходятся с суммой строки';
+}
 
 /** Разбирает только отметку ставки, отдельно от суммы налога и базы строки. */
 function readVat(mark: unknown, basis: unknown): RecognizedPriceTerms {
   const value = str(mark, 100).toLowerCase().replace(/\s+/g, ' ').trim();
   const exempt = /^(?:без ндс|без налога \(ндс\)|(?:ндс )?не облагается(?: ндс)?|не подлежит обложению ндс)[.]?$/.test(value);
-  if (exempt) return basis === 'gross' || basis === 'net' ? {} : { vat: 'none' };
+  if (exempt || (basis === 'none' && !value)) return basis === 'gross' || basis === 'net' ? {} : { vat: 'none' };
   const terms: RecognizedPriceTerms = {};
   if (basis === 'gross' || basis === 'net') terms.vat = basis;
   const match = /^(?:(?:налоговая ставка|ставка(?: ндс)?|ндс)\s*[:=]?\s*)?(\d{1,3}(?:[.,]\d{1,2})?)\s*%?$/.exec(value);
@@ -46,74 +70,59 @@ function readVat(mark: unknown, basis: unknown): RecognizedPriceTerms {
 export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedLine[] {
   if (!Array.isArray(raw)) return [];
   const out: SanitizedLine[] = [];
-  for (const item of raw.slice(0, 200)) {
+  for (const item of raw) {
     const o = (item ?? {}) as Record<string, unknown>;
     const rawName = str(o.rawName, 300);
-    const lineTotal = Math.round(Number(o.lineTotal) * 100) / 100;
-    if (!rawName || !validAmount(lineTotal)) continue;
+    const lineTotal = numericField(o.lineTotal, 2, true);
+    if (!rawName || rawName !== String(o.rawName).trim() || lineTotal === null || !validAmount(lineTotal)) continue;
+    const docQuantity = numericField(o.docQuantity, 3);
+    const unitPrice = numericField(o.unitPrice, 8);
     const notGoods = o.notGoods === true;
     const id = str(o.productId, 80);
     const unit = str(o.suggestedUnit, 5);
+    const sku = notGoods ? '' : str(o.sku, 80);
     const priceTerms = readVat(o.vatMark, o.vatBasis);
+    const reviewPrice = checkUnitPrice(o, docQuantity, unitPrice, lineTotal, priceTerms);
     out.push({
       rawName,
-      docQuantity: positive(o.docQuantity, 3),
+      docQuantity,
+      ...(unitPrice !== null && { unitPrice }),
+      ...(reviewPrice && { reviewPrice }),
       docUnit: str(o.docUnit, 20),
-      baseQuantity: positive(o.baseQuantity, 3),
+      baseQuantity: numericField(o.baseQuantity, 3),
       lineTotal,
       productId: !notGoods && productIds.has(id) ? id : null,
       notGoods,
       suggestedName: notGoods ? '' : str(o.suggestedName, 120),
       suggestedUnit: !notGoods && UNITS.has(unit) ? (unit as BaseUnit) : '',
+      ...(sku && { sku }),
       ...(Object.keys(priceTerms).length ? { priceTerms } : {}),
     });
   }
   return out;
 }
 
-/** Сумма строк расходится с итогом документа больше чем на 1 ₽. */
+/** Сумма строк расходится с итогом документа хотя бы на копейку. */
 export function linesMismatch(lines: SanitizedLine[], amount: number): boolean {
   if (!lines.length) return false;
   const sum = lines.reduce((cents, line) => cents + toCents(line.lineTotal), 0);
-  return Math.abs(sum - toCents(amount)) > 100;
+  return sum !== toCents(amount);
 }
 
-const STANDARD_VAT_RATES = [5, 7, 10, 20, 22] as const;
-
-/** Если итог документа отличается от суммы строк ровно на стандартную ставку НДС, распределяет НДС по строкам до копейки. */
+/** Считаем только по явной ставке каждой строки. Никогда не закрываем расхождение распределением. */
 export function reconcileVatLines(lines: SanitizedLine[], amount: number): SanitizedLine[] {
-  if (!lines.length || !validAmount(amount, 1)) return lines;
-  if (lines.some((l) => l.priceTerms?.vat === 'gross')) return lines;
-  const amountCents = toCents(amount);
-  const lineCents = lines.map((l) => toCents(l.lineTotal));
-  const sumCents = lineCents.reduce((s, c) => s + c, 0);
-  if (sumCents <= 0 || sumCents >= amountCents) return lines;
-
-  const matchedRate = STANDARD_VAT_RATES.find((rate) => {
-    const ratio = amountCents / sumCents;
-    const expected = 1 + rate / 100;
-    return (
-      Math.abs(ratio - expected) <= 0.0025 &&
-      Math.abs(Math.round(sumCents * expected) - amountCents) <= Math.max(200, lines.length * 2)
-    );
+  if (!lines.length || !validAmount(amount, 1) || !linesMismatch(lines, amount)) return lines;
+  if (lines.some(l => !l.priceTerms?.vat || (l.priceTerms.vat === 'net' && !validVatRate(l.priceTerms.vatRate)))) return lines;
+  const changed = lines.map(l => {
+    if (l.priceTerms?.vat !== 'net') return l;
+    const cents = BigInt(toCents(l.lineTotal));
+    const rate = BigInt(Math.round(l.priceTerms.vatRate! * 100));
+    const tax = (cents * rate + 5000n) / 10000n;
+    return {
+      ...l, printedTotal: l.lineTotal, printedTerms: l.priceTerms,
+      lineTotal: Number(cents + tax) / 100,
+      priceTerms: { ...l.priceTerms, vat: 'gross' as const },
+    };
   });
-  if (matchedRate === undefined) return lines;
-
-  const shares = lineCents.map((cents, index) => {
-    const exact = (cents * amountCents) / sumCents;
-    const floor = Math.floor(exact);
-    return { index, floor, rem: exact - floor };
-  });
-  let leftover = amountCents - shares.reduce((s, x) => s + x.floor, 0);
-  for (const share of [...shares].sort((a, b) => b.rem - a.rem || a.index - b.index)) {
-    if (leftover <= 0) break;
-    share.floor += 1;
-    leftover -= 1;
-  }
-
-  return lines.map((l, i) => ({
-    ...l,
-    lineTotal: shares[i].floor / 100,
-    priceTerms: { ...l.priceTerms, vat: 'gross', vatRate: matchedRate },
-  }));
+  return linesMismatch(changed, amount) ? lines : changed;
 }

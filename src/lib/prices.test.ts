@@ -28,7 +28,7 @@ const pt = (over: Partial<PricePoint>): PricePoint => ({
 
 test('pricePoints: цена за базовую единицу с поставщиком и документом расхода', () => {
   const points = pricePoints([line({})], [exp({ id: 'e1', vendor: 'Мельница №1', date: '2026-11-03', documentNumber: '512' })]);
-  expect(points).toEqual([{ ...pt({ expenseId: 'e1' }), vendorId: 'name:мельница №1', quantity: 500, totalCents: 1375000 }]);
+  expect(points).toMatchObject([{ ...pt({ expenseId: 'e1' }), vendorId: 'name:мельница №1', quantity: 500, totalCents: 1375000, basis: 'payable', lineIds: ['l'] }]);
 });
 
 test('pricePoints: строки без товара и без количества не дают точек', () => {
@@ -167,10 +167,10 @@ test('нулевая цена, счета одного дня и неполна�
     ...expenses.map((e) => line({ expenseId: e.id, lineTotal: e.id === 'b' ? 0 : 250 })),
     line({ expenseId: 'bad', baseQuantity: null }),
   ], expenses);
-  expect(points.map((p) => p.expenseId)).toEqual(['a', 'b', 'next']);
+  expect(points.map((p) => p.expenseId)).toEqual(['a', 'next']);
   const impacts = priceImpacts(points, [product('flour')], new Set(expenses.map((e) => e.id)));
   expect(impacts).toHaveLength(1);
-  expect(impacts[0]).toMatchObject({ previous: { expenseId: 'b' }, current: { expenseId: 'next' }, amount: 250, percent: null });
+  expect(impacts[0]).toMatchObject({ previous: { expenseId: 'a' }, current: { expenseId: 'next' }, amount: 0, percent: 0 });
 });
 
 test('одинаковые цены дают нулевой эффект, один документ не даёт сравнения', () => {

@@ -110,12 +110,13 @@ test('неизвестная фасовка, услуги, бесплатные 
 test('подтверждённое исправление OCR соединяет историю муки и сохраняет исходную строку', () => {
   const correct = 'Мука пшеничная хлебопекарная «KOLOS» высший сорт';
   const scanned = 'Мука пшенич«Kная хлебопекарная OLOS» высший сорт';
-  const base = row('old', 10, 260, { rawName: correct });
-  const updated = row('next', 10, 265, { rawName: scanned, productId: 'flour', meta: { confirmed: true, priceName: correct } });
-  const report = invoicePriceReport([base, updated], [old, latest], current);
+  const products = [{ id: 'flour', name: correct, unit: 'кг' as const, aliases: [], createdAt: 0 }];
+  const base = row('old', 10, 260, { rawName: correct, productId: 'flour', baseQuantity: 10 });
+  const updated = row('next', 10, 265, { rawName: scanned, productId: 'flour', baseQuantity: 10, meta: { confirmed: true, priceName: correct } });
+  const report = invoicePriceReport([base, updated], [old, latest], current, products);
   expect(report.impacts[0]).toMatchObject({ amount: 5, current: { rawName: scanned } });
   const incompatible = { ...updated, rawName: 'Мука пшеничная первый сорт' };
-  expect(invoicePriceReport([base, incompatible], [old, latest], current).impacts).toHaveLength(0);
+  expect(invoicePriceReport([base, incompatible], [old, latest], current, products).impacts).toHaveLength(0);
 });
 
 test('разные разделки курицы, разные пересчёты фасовки и 1000× выбросы не создают ложных скачков', () => {

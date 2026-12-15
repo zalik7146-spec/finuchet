@@ -10,11 +10,13 @@ export function FilterBar({
   categories,
   onChange,
   overview = false,
+  period = periodLabel(filter),
 }: {
   filter: Filter;
   categories: Category[];
   onChange: (f: Filter) => void;
   overview?: boolean;
+  period?: string;
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -28,7 +30,11 @@ export function FilterBar({
     const close = (e: MouseEvent) => {
       if (!periodMenu.current?.contains(e.target as Node)) setPeriodOpen(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setPeriodOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setPeriodOpen(false);
+      periodMenu.current?.querySelector('button')?.focus();
+    };
     window.addEventListener('mousedown', close);
     window.addEventListener('keydown', esc);
     return () => {
@@ -42,7 +48,11 @@ export function FilterBar({
     const close = (e: MouseEvent) => {
       if (!menu.current?.contains(e.target as Node)) setOpen(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      menu.current?.querySelector('button')?.focus();
+    };
     window.addEventListener('mousedown', close);
     window.addEventListener('keydown', esc);
     return () => {
@@ -59,6 +69,12 @@ export function FilterBar({
 
   const selected = filter.categoryIds.length;
   const active = selected > 0 || filter.search.trim() !== '';
+  const canReset = active || filter.preset !== 'thisMonth';
+  const invalidRange = filter.preset === 'custom' && !!filter.from && !!filter.to && filter.from > filter.to;
+  const focusPeriod = (last = false) => {
+    const entries = periodMenu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
+    if (entries?.length) entries[last ? entries.length - 1 : 0].focus();
+  };
 
   const fields = (
     <div id={fieldId} data-expanded={mobileExpanded}
@@ -66,16 +82,33 @@ export function FilterBar({
       <div className="relative min-w-0" ref={periodMenu}>
         {overview && <span className="overview-filter-label">Период</span>}
         <button className={overview ? 'btn w-full justify-between px-2.5' : 'btn gap-2'} aria-expanded={periodOpen} aria-haspopup="true"
-          title={overview ? periodLabel(filter) : undefined} onClick={() => setPeriodOpen((o) => !o)}>
+          title={period} onClick={() => setPeriodOpen((o) => !o)}
+          onKeyDown={e => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            e.preventDefault();
+            setOpen(false);
+            setPeriodOpen(true);
+            requestAnimationFrame(() => focusPeriod(e.key === 'ArrowUp'));
+          }}>
           {!overview && <IconCalendar className="filter-calendar text-slate-500" />}
           <span className="truncate">
-            {overview && filter.preset === 'custom' && (filter.from || filter.to) ? periodLabel(filter) : PRESET_LABEL[filter.preset]}
+            {overview && filter.preset === 'custom' && (filter.from || filter.to) ? period : PRESET_LABEL[filter.preset]}
           </span>
-          {!overview && <span className="filter-period-detail num hidden text-xs font-normal text-slate-500 sm:inline">{periodLabel(filter)}</span>}
+          {!overview && <span className="filter-period-detail num hidden text-xs font-normal text-slate-500 sm:inline">{period}</span>}
           <IconChevronDown className="shrink-0 text-slate-500" />
         </button>
         {periodOpen && (
-          <div className="card absolute top-full left-0 z-25 mt-1 w-64 max-w-[calc(100vw-3rem)] p-1.5 shadow-sm" role="menu" aria-label="Период">
+          <div className="card absolute top-full left-0 z-25 mt-1 w-72 max-w-[calc(100vw-4rem)] p-1.5 shadow-sm" role="menu" aria-label="Период"
+            onKeyDown={e => {
+              const target = e.target as HTMLElement;
+              if (target.getAttribute('role') !== 'menuitemradio' || !['ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
+              e.preventDefault();
+              if (e.key === 'Home' || e.key === 'End') return focusPeriod(e.key === 'End');
+              const down = e.key === 'ArrowDown';
+              const next = down ? target.nextElementSibling : target.previousElementSibling;
+              if (next instanceof HTMLButtonElement) next.focus();
+              else focusPeriod(!down);
+            }}>
             {PRESETS.map((p) => (
               <button
                 key={p}
@@ -83,7 +116,10 @@ export function FilterBar({
                 aria-checked={filter.preset === p}
                 onClick={() => {
                   onChange({ ...filter, preset: p });
-                  if (p !== 'custom') setPeriodOpen(false);
+                  if (p !== 'custom') {
+                    setPeriodOpen(false);
+                    periodMenu.current?.querySelector('button')?.focus();
+                  }
                 }}
                 className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-sm hover:bg-slate-50 ${filter.preset === p ? 'font-semibold text-ink' : 'text-slate-600'}`}
               >
@@ -92,7 +128,7 @@ export function FilterBar({
               </button>
             ))}
             {filter.preset === 'custom' && (
-              <div className="mt-1 grid grid-cols-2 gap-1.5 border-t border-line px-1 pt-2 pb-1">
+              <div className="mt-1 grid gap-1.5 border-t border-line px-1 pt-2 pb-1 min-[480px]:grid-cols-2">
                 <input type="date" aria-label="Дата от" className="field num !h-8 !px-1.5 text-xs" value={filter.from} max={filter.to || undefined} onChange={(e) => onChange({ ...filter, from: e.target.value })} />
                 <input type="date" aria-label="Дата до" className="field num !h-8 !px-1.5 text-xs" value={filter.to} min={filter.from || undefined} onChange={(e) => onChange({ ...filter, to: e.target.value })} />
               </div>
@@ -121,20 +157,21 @@ export function FilterBar({
       </div>
 
       <label className={overview ? 'min-w-0' : 'min-w-0 flex-[1_1_13rem]'}>
-        {overview && <span className="overview-filter-label">Поставщик</span>}
+        {overview && <span className="overview-filter-label">Поиск</span>}
         <input
           type="search"
           className="field"
-          placeholder={overview ? 'Все поставщики' : 'Поиск по контрагенту'}
-          aria-label="Поиск по контрагенту"
+          placeholder="Поставщик, ИНН или документ"
+          aria-label="Поставщик, ИНН или документ"
           value={filter.search}
           onChange={(e) => onChange({ ...filter, search: e.target.value })}
         />
       </label>
 
-      {(active || overview) && (
-        <button className={overview ? 'btn justify-self-end border-transparent bg-transparent' : 'btn'} disabled={!active}
-          onClick={() => onChange({ ...filter, categoryIds: [], search: '' })}>
+      {(canReset || overview) && (
+        <button className={overview ? 'btn justify-self-end border-transparent bg-transparent' : 'btn'} disabled={!canReset}
+          title="Текущий месяц, все направления, без поиска"
+          onClick={() => onChange({ preset: 'thisMonth', from: '', to: '', categoryIds: [], search: '' })}>
           Сбросить
         </button>
       )}
@@ -149,6 +186,7 @@ export function FilterBar({
         <IconChevronDown className={mobileExpanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
       </button>
       {fields}
+      {invalidRange && <p role="alert" className="px-3 pb-3 text-sm text-bad">Дата начала позже даты окончания. Проверьте период.</p>}
     </div>
   );
 }

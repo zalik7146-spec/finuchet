@@ -4,7 +4,7 @@ import { BASE_UNITS, type BaseUnit, type Expense, type ExpenseLine, type DataSto
 import { comparisonIssue, conflictingModels, conflictingProductIds } from '../lib/modelIdentity';
 import { pricePoints, priceImpacts, type PurchasePrice, type PricePoint } from '../lib/prices';
 import { PALETTE } from '../lib/defaults';
-import { formatDate, formatRub } from '../lib/format';
+import { changeText, comparedPriceText, formatDate, formatRub, unitRub } from '../lib/format';
 import { PriceComparison } from './PriceComparison';
 import { supplierDisplayName } from '../lib/suppliers';
 import { describeError } from '../lib/supabase';
@@ -56,14 +56,14 @@ export function ProductCard({
   const series = useMemo(() => {
     const vendors = new Map<string, (PurchasePrice & { t: number })[]>();
     for (const p of history) {
-      const key = p.vendorId ?? p.vendor;
+      const key = JSON.stringify([p.vendorId ?? p.vendor, p.variant, p.basis]);
       const list = vendors.get(key) ?? [];
       list.push({ ...p, t: toTime(p.date) });
       vendors.set(key, list);
     }
     return [...vendors].map(([key, data], i) => ({
       key,
-      vendor: supplierDisplayName(data[0].vendor),
+      vendor: [supplierDisplayName(data[0].vendor), data[0].variant && data[0].rawName, data[0].basis === 'net' && 'До начисления НДС'].filter(Boolean).join(' · '),
       color: PALETTE[i % PALETTE.length],
       data,
     }));
@@ -110,7 +110,7 @@ export function ProductCard({
   const conflicts = useMemo(() => conflictingProductIds(lines, products), [lines, products]);
   const unresolved = rows.flatMap((line) => {
     const document = docs.get(line.expenseId);
-    const reason = invoicePriceWarning(priceWarnings, line.expenseId) || comparisonIssue(line, product, conflicts, document);
+    const reason = invoicePriceWarning(priceWarnings, line.expenseId, line.id) || comparisonIssue(line, product, conflicts, document);
     return document && reason ? [{ line, document, reason }] : [];
   });
   const mergeConflict = Boolean(
@@ -144,7 +144,7 @@ export function ProductCard({
     const reconciliations = reconcileDocuments(expenses, lines);
     const eligible = revised.filter(
       (l) =>
-        !priceWarnings.has(l.expenseId) &&
+        !invoicePriceWarning(priceWarnings, l.expenseId, l.id) &&
         reconciliations.get(l.expenseId)?.status === 'exact' &&
         !comparisonIssue(
           l,
@@ -154,7 +154,7 @@ export function ProductCard({
     );
     const expenseIds = new Set(expenses.map((e) => e.id));
     const before = priceImpacts(points, catalog, expenseIds),
-      after = priceImpacts(pricePoints(eligible, expenses), catalog, expenseIds);
+      after = priceImpacts(pricePoints(eligible, expenses, catalog), catalog, expenseIds);
     return catalog.map((p) => ({
       name: p.name,
       before: before.filter((r) => r.product.id === p.id).reduce((v, r) => v + r.amount, 0),
@@ -207,9 +207,11 @@ export function ProductCard({
                       return (
                         <div className="card px-3 py-2 text-xs">
                           <div className="num font-semibold">
-                            {formatRub(p.unitPrice)}/{product.unit}
+                            {unitRub(p.unitPrice)}/{product.unit}
                           </div>
                           <div className="text-slate-600">{p.vendor}</div>
+                          {p.variant && <div>{p.rawName}</div>}
+                          {p.basis === 'net' && <div>До начисления НДС</div>}
                           <div className="num text-slate-500">
                             {formatDate(p.date)}
                             {p.documentNumber && ` · № ${p.documentNumber}`}
@@ -256,8 +258,10 @@ export function ProductCard({
                     <td className="py-1.5">
                       {p.vendor}
                       {p.documentNumber && <span className="text-slate-500"> · № {p.documentNumber}</span>}
+                      {p.variant && <div className="text-xs text-slate-600">{p.rawName}</div>}
+                      {p.basis === 'net' && <div className="text-xs text-slate-600">До начисления НДС</div>}
                     </td>
-                    <td className="num py-1.5 text-right">{formatRub(p.unitPrice)}</td>
+                    <td className="num py-1.5 text-right">{unitRub(p.unitPrice)}</td>
                     <td className="py-1.5 text-right">
                       <button className="link" onClick={() => onOpenExpense(p.expenseId)}>
                         Открыть
@@ -294,7 +298,7 @@ export function ProductCard({
             {modelPoints.map((p) => (
               <details key={p.lineId ?? p.expenseId} className="rounded-lg border border-line px-3 py-2">
                 <summary className="cursor-pointer font-medium">
-                  {formatDate(p.date)} · {p.rawName} · {p.vendor} · <span className="num">{formatRub(p.unitPrice)}/{product.unit}</span>
+                  {formatDate(p.date)} · {p.rawName || product.name} · {p.vendor} · <span className="num">{unitRub(p.unitPrice)}/{product.unit}</span>
                 </summary>
                 <div className="mt-2 space-y-1.5 border-t border-line pt-2 text-xs text-slate-700">
                   {(
@@ -309,9 +313,9 @@ export function ProductCard({
                         <span className="font-semibold text-ink">{String(label)}:</span>{' '}
                         {row ? (
                           <>
-                            {row.previous.rawName} · {row.previous.vendor} · № {row.previous.documentNumber} · {formatDate(row.previous.date)} ·{' '}
+                            {row.previous.rawName || product.name} · {row.previous.vendor} · № {row.previous.documentNumber} · {formatDate(row.previous.date)} ·{' '}
                             <span className="num">
-                              {formatRub(row.previous.unitPrice)} → {formatRub(p.unitPrice)} × {p.quantity} {product.unit} · {row.percent?.toFixed(2) ?? '—'}%
+                              ({comparedPriceText(p.unitPrice, row.previous.unitPrice)} − {comparedPriceText(row.previous.unitPrice,p.unitPrice)}) × {p.quantity} {product.unit} · {row.percent === null ? '—' : changeText(row.percent)}
                               · {formatRub(row.amount)}
                             </span>{' '}
                             <button className="link" onClick={() => setComparison(row)}>
@@ -352,7 +356,7 @@ export function ProductCard({
                         {l.docQuantity != null && ` · ${l.docQuantity} ${l.docUnit}`}
                         {' · '}
                         <span className="num">
-                          {l.baseQuantity && !priceWarnings.has(l.expenseId) ? formatRub(l.lineTotal / l.baseQuantity) + '/' + product.unit : 'Цена неизвестна'}
+                          {l.baseQuantity && !invoicePriceWarning(priceWarnings, l.expenseId, l.id) ? unitRub(l.lineTotal / l.baseQuantity) + '/' + product.unit : 'Цена неизвестна'}
                         </span>
                       </span>
                     </label>

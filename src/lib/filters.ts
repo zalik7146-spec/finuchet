@@ -59,7 +59,7 @@ export function applyFilter(expenses: Expense[], f: Filter, now = new Date()): E
       if (from && e.date < from) return false;
       if (to && e.date > to) return false;
       if (cats.size && !cats.has(e.categoryId)) return false;
-      if (q && !`${e.vendor} ${e.description} ${e.documentNumber}`.toLowerCase().includes(q)
+      if (q && !`${e.vendor} ${e.vendorInn ?? ''} ${e.description} ${e.documentNumber}`.toLowerCase().includes(q)
         && !(vendorQuery && supplierName(e.vendor).includes(vendorQuery))) return false;
       return true;
     })

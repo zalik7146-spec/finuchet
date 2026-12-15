@@ -12,15 +12,20 @@ import { IconArchive, IconCategories, IconMembers, IconMenu, IconOverview, IconR
 import { SideMenu } from './components/SideMenu';
 import { Duplicates } from './components/Duplicates';
 import { DocumentReviewQueue } from './components/DocumentReviewQueue';
-import { documentsForReview, invoicePriceWarnings } from './lib/documentReview';
-import { findDuplicatePairs } from './lib/duplicates';
+import { documentsForReview, invoicePriceWarning, invoicePriceWarnings } from './lib/documentReview';
+import { checkImport, findDuplicatePairs } from './lib/duplicates';
 import { aliasUpdates, draftLinesToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate, parseQuantity } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
-import { positionHistories } from './lib/positionHistory';
+import { positionHistories, type PositionHistory } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
 import { priceCoverage } from './lib/priceCoverage';
 import { priceBasis } from './lib/priceTerms';
-import { applyCatalogMatch, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
+import { supplierKeyResolver } from './lib/suppliers';
+import { quantityIssue } from './lib/packaging';
+import { priceExclusion } from './lib/priceExclusions';
+import { applyCatalogMatch, priceVariant, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
+import { itemClassifier } from './lib/itemCategories';
+import { createLinePrefill, createLineRefresh } from './lib/recognitionCatalog';
 import { reconcileDocuments } from './lib/reconciliation';
 import { fileDigest, stageOriginal, syncOriginal } from './lib/originals';
 import { LedgerArchive } from './components/LedgerArchive';
@@ -65,7 +70,7 @@ function filterFromParams(query: URLSearchParams): Filter {
   const cat = query.get('cat');
   const categoryIds = cat ? cat.split(',').map((s) => s.trim()).filter(Boolean) : [];
   const search = query.get('q') ?? '';
-  return { preset, from, to, categoryIds, search };
+  return { preset, from: isValidIsoDate(from) ? from : '', to: isValidIsoDate(to) ? to : '', categoryIds, search };
 }
 
 function navigationFromUrl(href = window.location.href) {
@@ -109,6 +114,39 @@ type Review = { state: 'loading'; source: string; token: number } | { state: 're
 export default function App() {
   const [user, setUser] = useState<AppUser | null>(cloudEnabled ? null : DEMO_USER);
   const [authReady, setAuthReady] = useState(!cloudEnabled);
+  useEffect(() => {
+    if (!cloudEnabled) return;
+    return watchAuth((u) => {
+      setUser(u);
+      setAuthReady(true);
+    });
+  }, []);
+
+  if (configError) {
+    return (
+      <main className="flex min-h-full items-center justify-center p-6">
+        <div className="card w-full max-w-md p-8" role="alert">
+          <div className="text-lg font-bold">Закупки</div>
+          <h1 className="mt-6 text-xl font-bold">Ошибка в настройках подключения</h1>
+          <p className="mt-3 text-sm text-slate-600">{configError}</p>
+          <p className="mt-3 text-sm text-slate-500">Исправьте значение в переменных окружения и пересоберите приложение.</p>
+        </div>
+      </main>
+    );
+  }
+  if (!authReady) {
+    return (
+      <div className="flex min-h-full items-center justify-center">
+        <div className="skeleton h-10 w-56" aria-label="Загрузка" />
+      </div>
+    );
+  }
+  if (!user) return <Login />;
+  // A new session must not inherit the previous user's draft, document, or subscriptions.
+  return <Ledger key={user.uid} user={user} />;
+}
+
+function Ledger({ user }: { user: AppUser }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [dismissals, setDismissals] = useState<Set<string>>(new Set());
@@ -191,9 +229,15 @@ export default function App() {
   const [toDelete, setToDelete] = useState<Expense | null>(null);
   const [catToDelete, setCatToDelete] = useState<Category | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [historySelection, setHistorySelection] = useState<PositionHistory[]>();
   const [autoLinking, setAutoLinking] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const extractToken = useRef(0);
+  const pendingExtract = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    extractToken.current++;
+    pendingExtract.current?.abort();
+  }, []);
 
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   const notify = useCallback(
@@ -205,14 +249,6 @@ export default function App() {
     [dismiss],
   );
   const fail = useCallback((e: unknown) => notify('error', describeError(e)), [notify]);
-
-  useEffect(() => {
-    if (!cloudEnabled) return;
-    return watchAuth((u) => {
-      setUser(u);
-      setAuthReady(true);
-    });
-  }, []);
 
   const store: DataStore | null = useMemo(() => (user ? (cloudEnabled ? createCloudStore(user.uid, user.email) : createLocalStore()) : null), [user]);
 
@@ -288,16 +324,22 @@ export default function App() {
   const futureExpenses = useMemo(() => registryExpenses.filter((e) => e.date > today), [registryExpenses, today]);
   const duplicatePairs = useMemo(() => findDuplicatePairs(expenses, dismissals), [expenses, dismissals]);
   const reconciliations = useMemo(() => reconcileDocuments(expenses, lines), [expenses, lines]);
-  const priceWarnings = useMemo(() => invoicePriceWarnings(lines, products, duplicatePairs), [lines, products, duplicatePairs]);
+  const actualLines = useMemo(() => {
+    const ids = new Set(actualExpenses.map(e => e.id));
+    return lines.filter(line => ids.has(line.expenseId) && reconciliations.get(line.expenseId)?.status === 'exact');
+  }, [actualExpenses, lines, reconciliations]);
+  const priceWarnings = useMemo(() => invoicePriceWarnings(actualLines, products,
+    duplicatePairs.filter(([a, b]) => a.date <= today && b.date <= today), actualExpenses),
+    [actualLines, products, duplicatePairs, today, actualExpenses]);
   const reviewDocuments = useMemo(
     () => documentsForReview(actualExpenses, lines, reconciliations, priceWarnings),
     [actualExpenses, lines, reconciliations, priceWarnings],
   );
   const reconciledLines = useMemo(
-    () => lines.filter((line) => reconciliations.get(line.expenseId)?.status === 'exact' && !priceWarnings.has(line.expenseId)),
-    [lines, reconciliations, priceWarnings],
+    () => actualLines.filter(line => !invoicePriceWarning(priceWarnings, line.expenseId, line.id)),
+    [actualLines, priceWarnings],
   );
-  const conflicts = useMemo(() => conflictingProductIds(lines, products), [lines, products]);
+  const conflicts = useMemo(() => conflictingProductIds(reconciledLines, products), [reconciledLines, products]);
   const eligible = useMemo(() => {
     const catalog = new Map(products.map((p) => [p.id, p]));
     const documents = new Map(actualExpenses.map((expense) => [expense.id, expense]));
@@ -306,7 +348,12 @@ export default function App() {
       return document && !comparisonIssue(line, catalog.get(line.productId ?? ''), conflicts, document);
     });
   }, [products, actualExpenses, reconciledLines, conflicts]);
-  const points = useMemo(() => pricePoints(eligible, actualExpenses), [eligible, actualExpenses]);
+  const classify = useMemo(() => itemClassifier(products, eligible), [products, eligible]);
+  // Дополняем старые записи только для просмотра и отчётов. Для записи и проверки версий остаются исходные строки.
+  const displayLines = useMemo(() => lines.map(line => ({
+    ...line, meta: { ...line.meta, ...classify(line) },
+  })), [lines, classify]);
+  const points = useMemo(() => pricePoints(eligible, actualExpenses, products), [eligible, actualExpenses, products]);
   const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const pointsByProduct = useMemo(() => {
     const byId = new Map<string, typeof points>();
@@ -325,7 +372,7 @@ export default function App() {
   }, [points, scopedExpenses]);
   const currentIds = useMemo(() => new Set(filteredExpenses.map((expense) => expense.id)), [filteredExpenses]);
   const impacts = useMemo(() => priceImpacts(points, products, currentIds), [points, products, currentIds]);
-  const histories = useMemo(() => positionHistories(reconciledLines, actualExpenses, products), [reconciledLines, actualExpenses, products]);
+  const histories = useMemo(() => positionHistories(reconciledLines, actualExpenses, products, classify), [reconciledLines, actualExpenses, products, classify]);
   const invoicePrices = useMemo(
     () => invoicePriceReport(reconciledLines, actualExpenses, currentIds, products),
     [reconciledLines, actualExpenses, currentIds, products],
@@ -353,23 +400,44 @@ export default function App() {
   const viewing = viewingId ? expenses.find((e) => e.id === viewingId) : undefined;
 
   /** «В прошлый раз дешевле»: сравнение строки черновика с прошлыми закупками того же товара. */
+  const supplierKey = useMemo(() => supplierKeyResolver(actualExpenses), [actualExpenses]);
   const lineInsight = (draft: Draft, line: DraftLine) => {
     const product = line.productId ? productsById.get(line.productId) : undefined;
-    if (draft.id && priceWarnings.has(draft.id)) return null;
     if (!product || line.notGoods || !isValidIsoDate(draft.date)) return null;
     const price = lineUnitPrice(line);
-    if (price === null) return null;
+    if (!price || price <= 0 || line.catalogIssue || line.meta?.reviewPrice || conflicts.has(product.id)) return null;
+    const source = { ...line, docQuantity: parseQuantity(line.docQuantity), baseQuantity: parseQuantity(line.baseQuantity) };
+    const category = categories.find(c => c.id === draft.categoryId);
+    if (quantityIssue(source, product.unit) || priceExclusion(source,
+      { categoryId: draft.categoryId, categoryName: category?.name ?? '' })) return null;
     const productPoints = pointsByProduct.get(product.id) ?? [];
     const basis = priceBasis(line.meta);
-    let comparable = productPoints.filter((p) => p.basis === basis);
-    if (!comparable.length) comparable = productPoints;
-    return { product, insight: priceInsight(product.id, price, draft.date, comparable, draft.id) };
+    const variant = priceVariant(line, product.unit, supplierKey(draft) ?? draft.key);
+    const comparable = productPoints.filter(p => p.basis === basis && p.variant === variant);
+    const insight = priceInsight(product.id, price, draft.date, comparable, draft.id);
+    const extreme = !!insight.last && (insight.last.unitPrice >= 10 * price || price >= 10 * insight.last.unitPrice);
+    return { product, insight, extreme };
+  };
+  const lineCaution = (draft: Draft, line: DraftLine) => {
+    if (line.notGoods) return;
+    if (draft.id && line.savedId) {
+      const saved = draft.savedLines?.find(l => l.id === line.savedId);
+      if (saved && saved.productId === line.productId && saved.rawName === line.rawName && saved.docUnit === line.docUnit &&
+          saved.baseQuantity === parseQuantity(line.baseQuantity) && saved.docQuantity === parseQuantity(line.docQuantity) &&
+          saved.lineTotal === parseAmount(line.lineTotal) && saved.meta?.sku === line.meta?.sku && saved.meta?.vat === line.meta?.vat) {
+        const reason = priceWarnings.get(draft.id)?.reasons?.get(line.savedId);
+        if (reason && !saved.meta?.reviewPrice && !saved.meta?.reviewProduct) return reason;
+      }
+    }
+    if (lineInsight(draft,line)?.extreme) return 'Цена отличается от предыдущей в 10 раз или больше. Проверьте сумму и количество';
   };
   const renderLineHint = (draft: Draft, line: DraftLine) => {
     const r = lineInsight(draft, line);
-    return r ? <PriceHint insight={r.insight} unit={r.product.unit} onOpen={setViewingId} /> : null;
+    return r && !r.extreme && !(draft.id && priceWarnings.get(draft.id)?.duplicate)
+      ? <PriceHint insight={r.insight} unit={r.product.unit} onOpen={setViewingId} /> : null;
   };
-  const countPriceRises = (draft: Draft, list: DraftLine[]) => list.filter((l) => (lineInsight(draft, l)?.insight.deltaPct ?? 0) > 0).length;
+  const countPriceRises = (draft: Draft, list: DraftLine[]) => draft.id && priceWarnings.get(draft.id)?.duplicate
+    ? 0 : list.filter(l => (lineInsight(draft,l)?.insight.deltaPct ?? 0) > 0).length;
 
   const run = async (action: () => Promise<void>, okText?: string) => {
     try {
@@ -384,6 +452,9 @@ export default function App() {
 
   const recognize = async (input: { file?: File; text?: string }) => {
     const token = ++extractToken.current;
+    pendingExtract.current?.abort();
+    const controller = new AbortController();
+    pendingExtract.current = controller;
     setReview({ state: 'loading', source: input.file?.name ?? 'текстовая заметка', token });
     try {
       const frequency = new Map<string, number>();
@@ -393,16 +464,23 @@ export default function App() {
         if (line.productId && recentIds.has(line.expenseId)) frequency.set(line.productId, (frequency.get(line.productId) ?? 0) + 1);
       }
       const rankedProducts = [...products].sort((a, b) => (frequency.get(b.id) ?? 0) - (frequency.get(a.id) ?? 0));
-      const drafts = await extractExpenses(input, categories, rankedProducts, await getAccessToken());
+      const drafts = await extractExpenses(input, categories, rankedProducts, await getAccessToken(), controller.signal);
       if (extractToken.current !== token) return false; // пользователь закрыл окно
       const hash = input.file ? await fileDigest(input.file) : undefined;
       if (extractToken.current !== token) return false;
       for (const [index, draft] of drafts.entries()) {
         draft.sourceHash = hash;
         draft.importKey = hash ? hash + '-' + index : undefined;
-        draft.lines = draft.lines.map((line) =>
-          line.notGoods ? line : applyCatalogMatch(line, draft.vendor, draft.vendorInn, products, lines, expenses),
-        );
+        const prefill = createLinePrefill(draft, products, eligible, actualExpenses);
+        draft.lines = draft.lines.map(line => {
+          const categorized = classify(line);
+          const service = line.notGoods || ['Доставка и логистика', 'Коммунальные расходы', 'Авансы и доплаты', 'Работы и услуги'].includes(categorized.category ?? '');
+          const ready = service
+            ? { ...line, productId: null, notGoods: true, newProduct: undefined, baseQuantity: '' }
+            : prefill(line);
+          return { ...ready, meta: { ...ready.meta, ...classify(ready) } };
+        });
+        if (draft.lines.length) draft.isPurchase = draft.lines.some(line => !line.notGoods);
       }
       setReview({ state: 'ready', mode: 'new', drafts, sourceFile: input.file });
       return true;
@@ -411,10 +489,13 @@ export default function App() {
       setReview(null);
       fail(e);
       return false;
+    } finally {
+      if (pendingExtract.current === controller) pendingExtract.current = null;
     }
   };
 
   const closeReview = useCallback(() => {
+    pendingExtract.current?.abort();
     extractToken.current++;
     setReview(null);
   }, []);
@@ -440,10 +521,9 @@ export default function App() {
 
   /** В облаке товар и строки сохраняются одной операцией. Оригинал допускает отдельный повтор. */
   const persistDrafts = async (drafts: Draft[]) => {
-    if (!store) return;
+    if (!store) throw new Error('База пока недоступна. Повторите сохранение через несколько секунд.');
     const hash = drafts.find((d) => d.sourceHash)?.sourceHash;
     const file = review?.state === 'ready' ? review.sourceFile : undefined;
-    if (hash && file) await stageOriginal(hash, file);
     const idByName = new Map(products.map((p) => [p.name.trim().toLowerCase(), p.id]));
     const newProducts = newProductsToCreate(
       drafts.map((d) => d.lines),
@@ -454,10 +534,12 @@ export default function App() {
       return { ...candidate, id };
     });
     const inputs = drafts.map((d) => ({
-      ...toInput(d, idByName),
+      ...toInput({ ...d, lines: d.lines.map(line => ({...line, meta:{...line.meta, ...classify(line)}})) }, idByName),
       importKey: d.importKey ?? (d.id ? undefined : d.key),
     }));
     const editing = drafts.length === 1 && drafts[0].id;
+    if (!editing) checkImport(inputs, expenses);
+    if (hash && file) await stageOriginal(hash, file);
     if (editing) await store.updateExpense(drafts[0].id!, inputs[0], {
       expectedLines: drafts[0].savedLines,
       expectedVersion: drafts[0].expectedVersion,
@@ -466,9 +548,9 @@ export default function App() {
     else await store.addExpenses(inputs, newProducts);
     const confirmedLineGroups = inputs.map((it) =>
       (it.lines ?? []).filter((l) => {
-        if (!l.productId || !l.meta?.confirmed) return false;
+        if (!l.productId || !l.meta?.confirmed || l.meta.reviewProduct || l.meta.reviewPrice || l.rawName.length > 120) return false;
         const existing = productsById.get(l.productId);
-        return !!existing && !conflictingModels([l.rawName, existing.name, ...existing.aliases]);
+        return !!existing && !quantityIssue(l, existing.unit) && !conflictingModels([l.rawName, existing.name, ...existing.aliases]);
       }),
     );
     const updates = aliasUpdates(confirmedLineGroups, products);
@@ -488,11 +570,13 @@ export default function App() {
 
   const saveDrafts = async (drafts: Draft[]) => {
     const editing = drafts.length === 1 && drafts[0].id;
-    const ok = await run(
-      () => persistDrafts(drafts),
-      editing ? 'Изменения сохранены.' : drafts.length === 1 ? 'Расход сохранён в базу.' : `Сохранено расходов: ${drafts.length}.`,
-    );
-    if (ok) setReview(null);
+    try {
+      await persistDrafts(drafts);
+      setReview(null);
+      notify('ok', editing ? 'Изменения сохранены.' : drafts.length === 1 ? 'Расход сохранён в базу.' : `Сохранено расходов: ${drafts.length}.`);
+    } catch (error) {
+      return describeError(error);
+    }
   };
 
   const autoLinkUnlinkedDocuments = async () => {
@@ -503,22 +587,22 @@ export default function App() {
       let updatedDocs = 0;
       let linkedLines = 0;
       for (const item of reviewDocuments) {
-        if (!item.unlinkedLines.length) continue;
+        if (!item.unlinkedLines.length || item.result?.status !== 'exact' || item.reasons.includes('duplicate')) continue;
         const doc = item.expense;
         const docLines = lines.filter((l) => l.expenseId === doc.id).sort((a, b) => a.position - b.position);
         const draftLines = docLines.map(lineToDraft);
         let changed = 0;
         const mapped = draftLines.map((dl) => {
-          if (dl.notGoods || dl.productId) return dl;
-          const next = applyCatalogMatch(dl, doc.vendor, doc.vendorInn, products, lines, expenses);
-          if (next.productId) {
+          if (dl.notGoods || dl.productId || dl.catalogIssue || !item.unlinkedLines.some(l => l.id === dl.savedId)) return dl;
+          const next = applyCatalogMatch(dl, doc.vendor, doc.vendorInn, products, eligible, actualExpenses);
+          if (next.productId && next.meta?.confirmed && !conflicts.has(next.productId)) {
             changed++;
             return next;
           }
           return dl;
         });
         if (!changed) continue;
-        await store.updateExpense(doc.id, { lines: draftLinesToInput(mapped, idByName) }, {
+        await store.updateExpense(doc.id, { ...doc, lines: draftLinesToInput(mapped, idByName) }, {
           expectedLines: docLines,
           expectedVersion: doc.version,
         });
@@ -559,7 +643,7 @@ export default function App() {
           isPurchase: e.isPurchase,
           purchaseTouched: true,
           savedLines: lines.filter((l) => l.expenseId === e.id),
-          lines: lines
+          lines: displayLines
             .filter((l) => l.expenseId === e.id)
             .sort((a, b) => a.position - b.position)
             .map(lineToDraft),
@@ -599,11 +683,11 @@ export default function App() {
     try {
       const { downloadExcel, downloadPriceHistory } = await import('./lib/excel');
       if (view === 'prices' && pricesView === 'history') {
-        await downloadPriceHistory(histories);
-        notify('ok', 'История цен выгружена.');
+        await downloadPriceHistory(historySelection ?? histories);
+        notify('ok', `История цен выгружена · позиций ${(historySelection ?? histories).length}`);
         return;
       }
-      await downloadExcel(filteredExpenses, categories, reportScope, lines, products, impacts, invoicePrices, priceWarnings);
+      await downloadExcel(filteredExpenses, categories, reportScope, displayLines, products, impacts, invoicePrices, priceWarnings, conflicts);
       notify('ok', `Отчёт сформирован: ${filteredExpenses.length} докум. за период «${periodLabel(reportScope)}».`);
     } catch (e) {
       console.error(e);
@@ -613,26 +697,6 @@ export default function App() {
     }
   };
 
-  if (configError) {
-    return (
-      <main className="flex min-h-full items-center justify-center p-6">
-        <div className="card w-full max-w-md p-8" role="alert">
-          <div className="text-lg font-bold">Закупки</div>
-          <h1 className="mt-6 text-xl font-bold">Ошибка в настройках подключения</h1>
-          <p className="mt-3 text-sm text-slate-600">{configError}</p>
-          <p className="mt-3 text-sm text-slate-500">Исправьте значение в переменных окружения и пересоберите приложение.</p>
-        </div>
-      </main>
-    );
-  }
-  if (!authReady) {
-    return (
-      <div className="flex min-h-full items-center justify-center">
-        <div className="skeleton h-10 w-56" aria-label="Загрузка" />
-      </div>
-    );
-  }
-  if (!user) return <Login />;
   if (loadError) {
     return (
       <main className="flex min-h-full items-center justify-center p-6">
@@ -767,9 +831,9 @@ export default function App() {
             {(showExport || showGlobalAdd) && <div className="workspace-actions">
               {showExport && (
                 <button className="btn" onClick={exportExcel}
-                  disabled={exporting || (historyExport ? !histories.length : !filteredExpenses.length)}
-                  title={historyExport ? 'Вся история цен по позициям' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт за ${periodLabel(reportScope)}`}>
-                  {exporting ? 'Формируем…' : historyExport ? 'Скачать всю историю' : view === 'purchases' && purchasesTab === 'products' ? 'Скачать отчёт Excel' : 'Скачать Excel'}
+                  disabled={loading || exporting || (historyExport ? !historySelection?.length : !filteredExpenses.length)}
+                  title={historyExport ? 'Вся история найденных позиций' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт за ${periodLabel(reportScope)}`}>
+                  {exporting ? 'Формируем…' : historyExport ? 'Скачать историю Excel' : view === 'purchases' && purchasesTab === 'products' ? 'Скачать отчёт Excel' : 'Скачать Excel'}
                 </button>
               )}
               {showGlobalAdd && <button className="btn btn-primary" onClick={() => setIntakeOpen(true)}
@@ -815,7 +879,7 @@ export default function App() {
                 </div>
               </div>
               <div id="purchase-panel" role="tabpanel" aria-labelledby={`purchase-tab-${purchasesTab}`} className="flex min-w-0 flex-col gap-4">
-                {showRegistryFilters && <FilterBar filter={filter} categories={categories} onChange={updateFilter} />}
+                {showRegistryFilters && <FilterBar filter={filter} categories={categories} onChange={updateFilter} period={purchasesTab === 'products' ? periodLabel(reportScope) : undefined} />}
                 {purchasesTab === 'review' ? (
                   <DocumentReviewQueue
                     items={reviewDocuments}
@@ -854,18 +918,18 @@ export default function App() {
           ) : view === 'prices' ? (
             <>
               <div className="section-switch self-start" role="group" aria-label="Раздел анализа цен">
-                <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => navigate({ prices: 'history' }, false)}>История по позициям</button>
-                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Влияние за период</button>
+                <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => navigate({ prices: 'history' }, false)}>История цен</button>
+                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Разница в рублях</button>
               </div>
               {loading ? <div className="skeleton h-64" aria-busy="true" /> : pricesView === 'history' ? (
                 <>
                   <Suspense fallback={<div className="skeleton h-64" aria-label="Загрузка истории цен" />}>
-                    <PriceReport series={histories} onOpenDocument={setViewingId} />
+                    <PriceReport series={histories} onOpenDocument={setViewingId} onScope={setHistorySelection} />
                   </Suspense>
                 </>
               ) : (
                 <>
-                  <FilterBar filter={filter} categories={categories} onChange={updateFilter} />
+                  <FilterBar filter={filter} categories={categories} onChange={updateFilter} period={periodLabel(reportScope)} />
                   <PriceImpactReport
                     period={periodLabel(reportScope)}
                     estimates={invoicePrices.impacts}
@@ -898,7 +962,7 @@ export default function App() {
             <>
               <div className="overview-controls">
                 {capture}
-                {!isEmpty && <FilterBar filter={filter} categories={categories} onChange={updateFilter} overview />}
+                {!isEmpty && <FilterBar filter={filter} categories={categories} onChange={updateFilter} period={periodLabel(reportScope)} overview />}
               </div>
               {!loading && reviewDocuments.length > 0 && (
                 <a
@@ -910,7 +974,7 @@ export default function App() {
                     openPurchases('review');
                   }}
                 >
-                  <span className="font-semibold text-warn">Сверка накладных · {reviewDocuments.length}</span>
+                  <span className="font-semibold text-warn">Проверить накладные · {reviewDocuments.length}</span>
                   <span className="font-semibold text-accent">Посмотреть причины →</span>
                 </a>
               )}
@@ -934,7 +998,7 @@ export default function App() {
                       categories={categories}
                       filter={reportScope}
                       awaiting={awaitingTotals}
-                      lines={lines}
+                      lines={displayLines}
                       invoicePrices={invoicePrices}
                       histories={histories}
                       currentIds={currentIds}
@@ -970,6 +1034,14 @@ export default function App() {
           categories={categories}
           products={products}
           renderLineHint={renderLineHint}
+          lineCaution={lineCaution}
+          refreshLines={draft => {
+            const refresh = createLineRefresh(draft, products, eligible, actualExpenses);
+            return draft.lines.map(line => {
+              const refreshed = refresh(line);
+              return refreshed === line ? line : { ...refreshed, meta: { ...refreshed.meta, ...classify(refreshed) } };
+            });
+          }}
           countPriceRises={countPriceRises}
           expenses={expenses}
           onToggleReceived={toggleReceived}
@@ -1026,7 +1098,9 @@ export default function App() {
       )}
       {viewing && (
         <ExpenseView
-          lines={lines}
+          priceWarnings={priceWarnings}
+          conflicts={conflicts}
+          lines={displayLines}
           products={products}
           expense={viewing}
           onEdit={(expense) => {

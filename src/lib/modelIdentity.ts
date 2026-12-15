@@ -1,5 +1,8 @@
 import { parseQuantity, quantityToInput } from './draftLines';
+import { unitName, metricConversionQuantity, packageIdentity, packingFactor, quantityIssue, sameQuantity } from './packaging';
+import { priceBasis } from './priceTerms';
 import { priceExclusion } from './priceExclusions';
+import { poultryPriceGroup } from './poultryPrices';
 import { supplierKeyResolver } from './suppliers';
 import type { BaseUnit, DraftLine, Expense, ExpenseLine, Product } from '../types';
 
@@ -13,6 +16,7 @@ export function technicalName(value: string) {
   const name = value
     .normalize('NFKC')
     .toLowerCase()
+    .replace(/ё/gu, 'е')
     .trim()
     .replace(/(\d)\s*[хx×]\s*(?=\d)/gu, '$1×')
     .replace(/([а-яa-z])\s+(?=\d+×)/gu, '$1')
@@ -60,6 +64,7 @@ function characteristics(raw: string): string[] {
     preservationState(s),
     isLabel ? '' : (s.match(/говядин|свинин|индейк|куриц|бройлер/u)?.[0] ?? ''),
     isLabel ? '' : poultryCut(s),
+    s.match(/(?:^|\s)модел[ьи]\s+([\p{L}\d][\p{L}\d./-]*)/u)?.[1] ?? '',
   ];
 }
 export function conflictingModels(names: string[]) {
@@ -73,77 +78,116 @@ export function conflictingModels(names: string[]) {
   }
   return false;
 }
-export function unitName(name: string) {
-  const u = technicalName(name).replace(/\.$/, '');
-  return (
-    (
-      {
-        килограмм: 'кг',
-        килограмма: 'кг',
-        килограммы: 'кг',
-        килограммов: 'кг',
-        грамм: 'г',
-        грамма: 'г',
-        граммов: 'г',
-        гр: 'г',
-        тонна: 'т',
-        тонны: 'т',
-        тонн: 'т',
-        тн: 'т',
-        штука: 'шт',
-        штуки: 'шт',
-        штук: 'шт',
-        литр: 'л',
-        литра: 'л',
-        литров: 'л',
-        миллилитр: 'мл',
-        коробка: 'кор',
-        коробки: 'кор',
-        короб: 'кор',
-        упак: 'уп',
-        упаковка: 'уп',
-        упаковки: 'уп',
-        упаковок: 'уп',
-        рулон: 'рул',
-        рулона: 'рул',
-        пара: 'пар',
-        пары: 'пар',
-        бутылка: 'бут',
-        бутылки: 'бут',
-        ведро: 'вед',
-        ведра: 'вед',
-        мешок: 'меш',
-        мешка: 'меш',
-        'тыс.шт': 'т.шт',
-        'тыс. шт': 'т.шт',
-      } as Record<string, string>
-    )[u] ?? u
-  );
-}
-
-/** Прямой метрический пересчёт единиц без догадок (тонны → кг, г → кг, мл → л, тыс. шт → шт). */
-export function metricConversionQuantity(
-  docQty: number | null,
-  docUnit: string,
-  targetUnit: BaseUnit,
-): { quantity: number; factor: number } | null {
-  if (docQty === null || !Number.isFinite(docQty) || docQty <= 0) return null;
-  const u = unitName(docUnit);
-  let factor: number | null = null;
-  if (targetUnit === 'кг' && u === 'т') factor = 1000;
-  else if (targetUnit === 'кг' && u === 'г') factor = 0.001;
-  else if (targetUnit === 'л' && u === 'мл') factor = 0.001;
-  else if (targetUnit === 'шт' && u === 'т.шт') factor = 1000;
-  if (factor === null) return null;
-  const quantity = Math.round(docQty * factor * 1000) / 1000;
-  return quantity > 0 ? { quantity, factor } : null;
-}
+export { unitName, metricConversionQuantity } from './packaging';
 
 export function nameForPrice(line: Pick<ExpenseLine, 'rawName' | 'productId' | 'meta'>) {
   const corrected = line.meta?.priceName?.trim();
   return corrected && line.productId && line.meta?.confirmed && !conflictingModels([line.rawName, corrected])
     ? corrected
     : line.rawName;
+}
+
+export function catalogName(value: string) {
+  return technicalName(value).replace(/[«»"'“”]/gu, '').replace(/\s+/gu, ' ').trim();
+}
+
+/** Артикул рассматриваем только вместе с названием. Повтор кода у продавца не меняет товар. */
+function skuNameMatches(a: string, b: string) {
+  const tokens = (s: string) => catalogName(s).replace(/сорт:\d/gu, '')
+    .replace(/\d+(?:[.,]\d+)?\s*(?:кг|гр|г|мл|л|шт)(?!\p{L})/gu, '')
+    .match(/[\p{L}\d]{2,}/gu)?.filter(w => !['товар', 'мешок', 'упаковка', 'коробка', 'пачка', 'короб', 'фасовка'].includes(w)) ?? [];
+  const left = tokens(a);
+  const right = tokens(b);
+  return left.length > 0 && right.length > 0 && left[0] === right[0] &&
+    (left.every(t => right.includes(t)) || right.every(t => left.includes(t)));
+}
+
+function comparableName(s: string) {
+  return catalogName(s)
+    .replace(/\s+\(?\s*(?:(?:мешок|меш|фасовка|короб(?:ка)?|пачка|упаковка|пакет|бутылка|по)\.?\s+)?\d+(?:[.,]\d+)?\s*(?:кг|гр|г|мл|л)\s*\)?$/u, '')
+    .replace(/^(мука пшеничная) хлебопекарная(?= сорт:[012]$)/u, '$1')
+    .trim();
+}
+
+/** Готовим указатели один раз на накладную, а не просматриваем все документы для каждой строки. */
+export function catalogMatcher(
+  vendor: string,
+  inn: string | undefined,
+  products: Product[],
+  history: ExpenseLine[],
+  expenses: Expense[],
+) {
+  const supplierKey = supplierKeyResolver([...expenses, { vendor, vendorInn: inn }]);
+  const source = supplierKey({ vendor, vendorInn: inn });
+  const owners = new Map(expenses.map((e) => [e.id, supplierKey(e)]));
+  const catalog = new Map(products.map(p => [p.id, p]));
+  const mainNames = new Map<string, Product[]>();
+  const aliases = new Map<string, Product[]>();
+  const bulkNames = new Map<string, Product[]>();
+  const byName = new Map<string, ExpenseLine[]>();
+  const bySku = new Map<string, ExpenseLine[]>();
+  const previous = new Map<string, Set<string>>();
+  function add<T>(map: Map<string, T[]>, key: string, value: T) {
+    if (!key) return;
+    const list = map.get(key);
+    if (list) list.push(value);
+    else map.set(key,[value]);
+  }
+  for (const p of products) {
+    add(mainNames, catalogName(p.name), p);
+    for (const alias of p.aliases) add(aliases, catalogName(alias), p);
+    if (p.unit === 'кг' || p.unit === 'л') {
+      for (const n of [p.name,...p.aliases]) add(bulkNames, comparableName(n), p);
+    }
+  }
+  for (const row of history) {
+    if (!row.productId || row.meta?.service || row.meta?.reviewPrice || row.meta?.reviewProduct) continue;
+    const names = previous.get(row.productId) ?? new Set<string>();
+    names.add(row.rawName);
+    previous.set(row.productId,names);
+    if (!row.meta?.confirmed || source === null || owners.get(row.expenseId) !== source) continue;
+    add(byName, catalogName(row.rawName), row);
+    add(bySku, row.meta.sku?.trim().toLowerCase() || '', row);
+  }
+  return (line: DraftLine) => {
+    const name = catalogName(line.rawName);
+    const sku = line.meta?.sku?.trim().toLowerCase();
+    const skuMatches = (l: ExpenseLine) => !!sku && l.meta?.sku?.trim().toLowerCase() === sku;
+    const sameName = byName.get(name) ?? [];
+    const matchingSku = sku ? bySku.get(sku) ?? [] : [];
+    const skuMismatch = matchingSku.some(l => {
+      const unit = catalog.get(l.productId ?? '')?.unit ?? unitName(l.docUnit);
+      return !skuNameMatches(line.rawName, l.rawName) || conflictingModels([line.rawName, l.rawName]) ||
+        packageIdentity(line.rawName, unit) !== packageIdentity(l.rawName, unit);
+    });
+    const exact = [...new Set([
+      ...sameName.filter(l => !sku || !l.meta?.sku || skuMatches(l)),
+      ...matchingSku.filter(l => !skuMismatch),
+    ])];
+    const ids = new Set(exact.map((l) => l.productId));
+    const compact = comparableName(line.rawName);
+    // A verified supplier can disambiguate a shared alias. A conflicting primary name always needs review.
+    const full = new Set(mainNames.get(name));
+    for (const id of ids) {
+      const product = id && catalog.get(id);
+      if (product) full.add(product);
+    }
+    if (ids.size !== 1) for (const p of aliases.get(name) ?? []) full.add(p);
+    const candidates = full.size || !compact || !/\p{L}/u.test(compact) ? [...full] : [...new Set(bulkNames.get(compact))];
+    if (candidates.length !== 1 || skuMismatch) return { candidates, exact, skuMismatch };
+    const p = candidates[0];
+    const names = [line.rawName, p.name, ...p.aliases, ...(previous.get(p.id) ?? [])];
+    const generic = /^(?:мука|сыр|масло|продукты|товар|зелень в ассортименте)$/u.test(compact);
+    const skuConflict = !!sku && sameName.some(l => l.meta?.sku && !skuMatches(l)) && !exact.some(skuMatches);
+    const size = packageIdentity(line.rawName, p.unit);
+    const sizeConflict = Boolean(packageIdentity(p.name, p.unit)) && packageIdentity(p.name, p.unit) !== size;
+    const clear = (!generic || (exact.length > 0 && ids.size === 1)) && !sizeConflict && !skuConflict && !conflictingModels(names);
+    return { candidates, exact, product: clear ? p : undefined };
+  };
+}
+
+export function identifyCatalogModel(line: DraftLine, ...args: Parameters<typeof catalogMatcher>) {
+  return catalogMatcher(...args)(line);
 }
 
 export function matchModelAndQuantity(
@@ -154,48 +198,42 @@ export function matchModelAndQuantity(
   history: ExpenseLine[],
   expenses: Expense[],
 ): { product: Product; quantity: number; factor?: number; priceName?: string } | null {
-  const name = technicalName(line.rawName);
-  const supplierKey = supplierKeyResolver([...expenses, { vendor, vendorInn: inn }]);
-  const source = supplierKey({ vendor, vendorInn: inn });
-  const owners = new Map(expenses.map((e) => [e.id, supplierKey(e)]));
-  const exact = history.filter(
-    (l) =>
-      l.meta?.confirmed &&
-      l.productId &&
-      source !== null && owners.get(l.expenseId) === source &&
-      ((technicalName(l.rawName) === name && !(line.meta?.sku && l.meta.sku && line.meta.sku !== l.meta.sku)) ||
-        (!!line.meta?.sku && l.meta.sku === line.meta.sku && !conflictingModels([line.rawName, l.rawName]))),
-  );
-  const ids = new Set(exact.map((l) => l.productId));
-  const hasAlias = (product: Product) => product.aliases.some((alias) => technicalName(alias) === name);
-  const candidates = products.filter((p) => ids.has(p.id) || technicalName(p.name) === name || hasAlias(p));
-  if (candidates.length !== 1) return null;
-  const p = candidates[0];
-  const names = [line.rawName, p.name, ...p.aliases, ...history.filter((l) => l.productId === p.id).map((l) => l.rawName)];
-  if (conflictingModels(names)) return null;
+  const { product, exact } = identifyCatalogModel(line, vendor, inn, products, history, expenses);
+  return product ? matchQuantity(line, product, exact) : null;
+}
+
+export function matchQuantity(line: DraftLine, p: Product, exact: ExpenseLine[]): {
+  product: Product; quantity: number; factor?: number; priceName?: string;
+} | null {
+  const name = catalogName(line.rawName);
   const qty = parseQuantity(line.docQuantity),
     base = parseQuantity(line.baseQuantity);
   const unit = unitName(line.docUnit);
   if (!qty || !unit) return null;
   const approvedNames = new Map(exact
-    .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit && technicalName(l.rawName) === name && l.meta?.priceName)
+    .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit && catalogName(l.rawName) === name && l.meta?.priceName)
     .map((l) => [technicalName(nameForPrice(l)), nameForPrice(l)]));
   const priceName = approvedNames.size === 1 ? [...approvedNames.values()][0] : undefined;
   if (unit === p.unit && (qty === base || !line.baseQuantity.trim())) return { product: p, quantity: qty, ...(priceName && { priceName }) };
+  if (unit === p.unit) return null;
   const metric = metricConversionQuantity(qty, line.docUnit, p.unit);
   if (metric && (!line.baseQuantity.trim() || (base !== null && Math.abs(metric.quantity - base) < 0.00051))) {
     return { product: p, quantity: metric.quantity, factor: metric.factor, ...(priceName && { priceName }) };
   }
+  if (metric || ['г', 'кг', 'т', 'л', 'мл', 'м', 'т.шт'].includes(unit)) return null;
+  const printed = packingFactor(line.rawName, line.docUnit, p.unit);
+  const source = exact.filter(l => l.productId === p.id && unitName(l.docUnit) === unit);
+  if (source.some(l => l.meta?.factor !== undefined && quantityIssue(l, p.unit))) return null;
   const factors = new Set(
-    exact
-      .filter((l) => l.productId === p.id && unitName(l.docUnit) === unit)
+    source
       .map((l) => l.meta?.factor)
       .filter((factor): factor is number => factor !== undefined && Number.isFinite(factor) && factor > 0),
   );
+  if (printed !== undefined) factors.add(printed);
   if (factors.size !== 1) return null;
   const factor = [...factors][0];
   const quantityMillis = Math.round(qty * factor * 1000);
-  if (!Number.isSafeInteger(quantityMillis) || quantityMillis <= 0) return null;
+  if (!Number.isSafeInteger(quantityMillis) || quantityMillis <= 0 || Math.abs(qty * factor - quantityMillis / 1000) > 1e-8) return null;
   if (line.baseQuantity.trim() && (base === null || Math.abs(qty * factor - base) >= 0.00051)) return null;
   return { product: p, quantity: base ?? quantityMillis / 1000, factor, ...(priceName && { priceName }) };
 }
@@ -205,21 +243,11 @@ export function matchingModel(...args: Parameters<typeof matchModelAndQuantity>)
 }
 
 function inferredPackingQuantity(line: DraftLine, unit: BaseUnit): number | null {
-  if (unit !== 'кг' && unit !== 'л') return null;
-  if (!/^(?:меш(?:ок|ка|ки)?|уп(?:ак(?:овка)?)?|кор(?:об(?:ка)?)?|бут(?:ылка)?|шт)\.?(?:\s|$)/iu.test(line.docUnit.trim())) return null;
   const count = parseQuantity(line.docQuantity);
-  if (!count) return null;
-  const description = line.rawName + ' ' + line.docUnit;
-  if (/\d(?:\s*[×xх*–—/-]\s*\d|\s+\d{3}(?!\d))/iu.test(description)) return null;
-  const sizes = [...description.matchAll(/(\d+(?:[,.]\d+)?)\s*(кг|г|мл|л)(?![\p{L}\d])/giu)];
-  if (sizes.length !== 1) return null;
-  const [, size, rawUnit] = sizes[0];
-  const metric = rawUnit.toLowerCase();
-  if ((metric === 'кг' || metric === 'г') !== (unit === 'кг')) return null;
-  const factor = Number(size.replace(',', '.')) / (metric === 'г' || metric === 'мл' ? 1000 : 1);
-  if (!Number.isFinite(factor) || factor <= 0) return null;
-  const result = Math.round(count * factor * 1000) / 1000;
-  return result > 0 ? result : null;
+  const factor = packingFactor(line.rawName, line.docUnit, unit);
+  if (!count || !factor) return null;
+  const value = Math.round(count * factor * 1000) / 1000;
+  return value > 0 && Math.abs(value - count * factor) < 1e-8 ? value : null;
 }
 
 function findUniqueProductByName(products: Product[], raw: string): Product | undefined {
@@ -319,7 +347,7 @@ export function applyCatalogMatch(
   const safeNewProduct =
     line.newProduct?.name.trim() && !conflictingModels([line.rawName, line.newProduct.name]) ? line.newProduct : undefined;
   let nextBase = line.baseQuantity;
-  if (safeNewProduct && !line.baseQuantity.trim()) {
+  if (safeNewProduct?.unit && !line.baseQuantity.trim()) {
     if (docUnit === safeNewProduct.unit && docQty !== null) {
       nextBase = quantityToInput(docQty);
     } else {
@@ -344,15 +372,15 @@ export function applyCatalogMatch(
 }
 
 export function conflictingProductIds(lines: ExpenseLine[], products: Product[]) {
-  const names = new Map(products.map((p) => [p.id, [p.name, ...p.aliases]]));
-  for (const l of lines) if (l.productId) names.get(l.productId)?.push(l.rawName, nameForPrice(l));
-  return new Set([...names].filter(([, variants]) => conflictingModels(variants)).map(([id]) => id));
+  const names = new Map(products.map((p) => [p.id, new Set([p.name, ...p.aliases])]));
+  for (const l of lines) if (l.productId) names.get(l.productId)?.add(l.rawName).add(nameForPrice(l));
+  return new Set([...names].filter(([, variants]) => conflictingModels([...variants])).map(([id]) => id));
 }
 
 export function inconsistentQuantity(line: ExpenseLine, product?: Product): boolean {
   return !!product && !line.meta?.service && unitName(line.docUnit) === product.unit
     && line.docQuantity !== null && line.baseQuantity !== null
-    && Math.round(line.docQuantity * 1000) !== Math.round(line.baseQuantity * 1000);
+    && !sameQuantity(line.docQuantity, line.baseQuantity);
 }
 
 const hasConfirmedFactor = (line: ExpenseLine) => {
@@ -397,41 +425,82 @@ export function inconsistentPackLineIds(lines: ExpenseLine[], products: Product[
   return bad;
 }
 
-/** Строки с экстремальным отличием цены за единицу (>= 10× от других закупок того же товара). */
-export function outlierPriceLineIds(lines: ExpenseLine[], products: Product[]): Set<string> {
-  const catalog = new Map(products.map((p) => [p.id, p]));
+/** Стоимость упаковки сравнима только для той же фасовки и артикула поставщика. */
+export function priceVariant(line: Pick<ExpenseLine, 'rawName' | 'meta'>, unit: string, supplier = '') {
+  const sku = line.meta?.sku?.normalize('NFKC').trim().toLowerCase() || '';
+  const size = packageIdentity(line.rawName, unit);
+  return size || sku ? JSON.stringify([size, sku, sku && supplier]) : '';
+}
+
+/** Связанная строка не имеет права подменять отсутствующее количество цифрой из другой колонки. */
+export function linePriceIssue(line: ExpenseLine, product?: Product): string | null {
+  if (line.meta?.reviewProduct || line.meta?.reviewPrice) return line.meta.reviewProduct || line.meta.reviewPrice || null;
+  if (!line.productId) return null;
+  if (!product) return 'Уточнить товар';
+  return quantityIssue(line, product.unit);
+}
+
+/** Одна идентификация для графика, сравнения у поставщика и поиска выбросов.
+ * Старые позиции без привязки соединяем только по точному однозначному имени в той же единице. */
+export function priceIdentityResolver(lines: ExpenseLine[], products: Product[], expenses: Expense[]) {
+  const catalog = new Map(products.map(p => [p.id, p]));
   const conflicts = conflictingProductIds(lines, products);
+  const supplier = supplierKeyResolver(expenses);
+  const owners = new Map<string, Product | null>();
+  for (const product of products) {
+    for (const name of [product.name, ...product.aliases]) {
+      const key = technicalName(name);
+      if (key) owners.set(key, owners.has(key) && owners.get(key)?.id !== product.id ? null : product);
+    }
+  }
+  return (line: ExpenseLine, doc?: Expense, service = false) => {
+    const raw = nameForPrice(line);
+    const name = technicalName(raw);
+    const rawUnit = unitName(line.docUnit);
+    const docUnit = rawUnit === 'куб' ? 'м3' : rawUnit === 'тн' ? 'т' : rawUnit;
+    const sku = line.meta?.sku?.normalize('NFKC').trim() || '';
+    const linked = line.productId ? catalog.get(line.productId) : undefined;
+    const candidate = line.productId || sku ? linked : owners.get(name);
+    const product = !service && !line.meta?.service && candidate && !conflicts.has(candidate.id)
+      && (linked || docUnit === candidate.unit)
+      && (linked || !conflictingModels([line.rawName, raw, candidate.name, ...candidate.aliases])) ? candidate : undefined;
+    const unit = product?.unit ?? docUnit;
+    const quantity = product && line.productId ? line.baseQuantity : line.docQuantity;
+    const vendorId = doc ? supplier(doc) : null;
+    const variant = priceVariant(line, unit, vendorId ?? doc?.id ?? '');
+    const poultry = !service && doc ? poultryPriceGroup(name, doc.vendor) : undefined;
+    const identity = poultry
+      ? ['poultry', poultry.name, poultry.condition, poultry.marking]
+      : product ? ['product', product.id] : ['raw', name];
+    const basis = priceBasis(line.meta);
+    const key = JSON.stringify([identity, unit, basis, variant]);
+    return { key, product, linked, poultry, name, raw, unit, quantity, vendorId, sku, basis };
+  };
+}
+
+/** Сравниваем только цены с одинаковой базой. Без большинства перепроверяем обе группы. */
+export function outlierPriceLineIds(lines: ExpenseLine[], products: Product[], expenses: Expense[] = []): Set<string> {
+  const documents = new Map(expenses.map(doc => [doc.id, doc]));
+  const resolve = priceIdentityResolver(lines, products, expenses);
   const byProduct = new Map<string, Array<{ id: string; price: number }>>();
   for (const l of lines) {
-    const p = l.productId ? catalog.get(l.productId) : undefined;
-    if (!p || conflicts.has(p.id) || l.meta?.service || inconsistentQuantity(l, p)) continue;
-    if (!l.baseQuantity || l.baseQuantity <= 0 || !Number.isFinite(l.baseQuantity)) continue;
-    if (!Number.isFinite(l.lineTotal) || l.lineTotal <= 0) continue;
-    const u = unitName(l.docUnit);
-    if (u && u !== p.unit && Math.round(l.baseQuantity * 1000) === Math.round((l.docQuantity ?? 0) * 1000) && !hasConfirmedFactor(l)) continue;
-    const list = byProduct.get(p.id) ?? [];
-    list.push({ id: l.id, price: l.lineTotal / l.baseQuantity });
-    byProduct.set(p.id, list);
+    const doc = documents.get(l.expenseId);
+    if (l.meta?.service || priceExclusion(l, doc) || (doc && doc.currency !== 'RUB')) continue;
+    const { key, linked, unit, quantity: qty } = resolve(l, doc);
+    if (linePriceIssue(l, linked)) continue;
+    if (!qty || qty <= 0 || !Number.isFinite(qty) || !unit || !Number.isFinite(l.lineTotal) || l.lineTotal <= 0) continue;
+    const list = byProduct.get(key) ?? [];
+    list.push({ id: l.id, price: l.lineTotal / qty });
+    byProduct.set(key, list);
   }
   const bad = new Set<string>();
   for (const list of byProduct.values()) {
     if (list.length < 2) continue;
-    const sorted = [...list].sort((a, b) => a.price - b.price);
-    if (sorted.length === 2) {
-      if (sorted[1].price / sorted[0].price >= 10) {
-        bad.add(sorted[0].id);
-        bad.add(sorted[1].id);
-      }
-      continue;
-    }
-    const mid = Math.floor(sorted.length / 2);
-    const median =
-      sorted.length % 2 === 1
-        ? sorted[mid].price
-        : Math.sqrt(sorted[mid - 1].price * sorted[mid].price);
-    if (median <= 0) continue;
+    const sorted = list.sort((a, b) => a.price - b.price);
+    const low = sorted[Math.floor((list.length - 1) / 2)].price;
+    const high = sorted[Math.floor(list.length / 2)].price;
     for (const item of sorted) {
-      if (item.price / median >= 10 || median / item.price >= 10) bad.add(item.id);
+      if (item.price >= 10 * low || high >= 10 * item.price) bad.add(item.id);
     }
   }
   return bad;
@@ -441,20 +510,9 @@ export function comparisonIssue(line: ExpenseLine, product?: Product, conflicts?
   const exclusion = priceExclusion(line, document);
   if (exclusion) return exclusion;
   if (line.meta?.service) return 'Услуга';
-  if (inconsistentQuantity(line, product)) return 'Расходится количество в одной единице измерения';
-  if (product && (conflicts?.has(product.id) || conflictingModels([line.rawName, nameForPrice(line), product.name, ...product.aliases])))
-    return 'Конфликт характеристик — разделите товар';
   if (!product) return 'Уточнить товар';
-  if (!line.baseQuantity || line.baseQuantity <= 0 || !Number.isFinite(line.baseQuantity)) return 'Уточнить количество';
-  const unit = unitName(line.docUnit);
-  if (unit && unit !== product.unit) {
-    const factor = line.meta?.factor;
-    const hasValidFactor =
-      factor !== undefined && Number.isFinite(factor) && factor > 0 &&
-      line.docQuantity !== null && Math.abs(line.docQuantity * factor - line.baseQuantity) < 0.00051;
-    const hasConvertedQuantity =
-      line.docQuantity === null || Math.round(line.docQuantity * 1000) !== Math.round(line.baseQuantity * 1000);
-    if (!hasValidFactor && !hasConvertedQuantity) return 'Уточнить пересчёт фасовки';
-  }
-  return null;
+  if (conflicts?.has(product.id) || conflictingModels([line.rawName, nameForPrice(line), product.name, ...product.aliases]))
+    return 'Конфликт характеристик — разделите товар';
+  if (!Number.isSafeInteger(Math.round(line.lineTotal * 100)) || Math.round(line.lineTotal * 100) <= 0) return 'Нужна положительная сумма строки';
+  return linePriceIssue(line, product);
 }

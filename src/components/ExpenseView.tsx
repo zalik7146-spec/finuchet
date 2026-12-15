@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { downloadOriginal, reattachOriginal } from '../lib/originals';
-import { inconsistentQuantity, comparisonIssue, conflictingProductIds } from '../lib/modelIdentity';
+import { invoicePriceWarning, type invoicePriceWarnings } from '../lib/documentReview';
+import { comparisonIssue, conflictingProductIds } from '../lib/modelIdentity';
 import { describeError } from '../lib/supabase';
 import type { Expense, ExpenseLine, Product } from '../types';
 import { CONFIDENCE_LABEL, SOURCE_LABEL, displayFileName, formatDate, formatRub } from '../lib/format';
@@ -26,6 +27,8 @@ export function ExpenseView({
   extra,
   lines,
   products,
+  priceWarnings = new Map(),
+  conflicts: scopeConflicts,
 }: {
   expense: Expense;
   onClose: () => void;
@@ -33,9 +36,11 @@ export function ExpenseView({
   extra?: ReactNode;
   lines: ExpenseLine[];
   products: Product[];
+  priceWarnings?: ReturnType<typeof invoicePriceWarnings>;
+  conflicts?: Set<string>;
 }) {
   const [error, setError] = useState('');
-  const conflicts = conflictingProductIds(lines, products);
+  const conflicts = scopeConflicts ?? conflictingProductIds(lines, products);
   const documentLines = lines.filter((line) => line.expenseId === e.id);
   const reconciliation = documentReconciliation(e.amount, documentLines.map((line) => line.lineTotal));
   return (
@@ -101,7 +106,7 @@ export function ExpenseView({
           <ul className="mt-3 space-y-2.5">
             {documentLines.map((l) => {
               const p = products.find((x) => x.id === l.productId);
-              const issue = reconciliation.status !== 'exact' ? unreconciledPriceReason : comparisonIssue(l, p, conflicts, e);
+              const issue = reconciliation.status !== 'exact' ? unreconciledPriceReason : invoicePriceWarning(priceWarnings, e.id, l.id) || comparisonIssue(l, p, conflicts, e);
               return (
                 <li key={l.id} className="rounded-lg border border-line p-3">
                   <div className="flex items-baseline justify-between gap-3">
@@ -129,7 +134,7 @@ export function ExpenseView({
                         <span>·</span>
                         <span className="num">
                           {l.baseQuantity} {p.unit}
-                          {!inconsistentQuantity(l, p) ? ` (${formatRub(l.lineTotal / l.baseQuantity)}/${p.unit})` : ''}
+                          {!issue ? ` (${formatRub(l.lineTotal / l.baseQuantity)}/${p.unit})` : ''}
                         </span>
                       </>
                     )}

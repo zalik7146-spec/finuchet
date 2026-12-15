@@ -24,6 +24,33 @@ test('черновик заполняет НДС построчно, сохра�
 
 const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+test('отмена прекращает запрос, в том числе при ожидании тела ответа', async () => {
+  const aborted = new AbortController();
+  aborted.abort();
+  const request = vi.fn((_url, args) => Promise.resolve({ok:true, json: () => new Promise<never>((_,reject) =>
+    args.signal.addEventListener('abort',() => reject(new Error('aborted')), {once:true}))}));
+  vi.stubGlobal('fetch',request);
+  try {
+    await expect(extractExpenses({text:'чек'},[],[],null,aborted.signal)).rejects.toThrow('отменено');
+    expect(request).not.toHaveBeenCalled();
+    const active = new AbortController();
+    const pending = extractExpenses({text:'чек'},[],[],null,active.signal);
+    await Promise.resolve();
+    active.abort();
+    await expect(pending).rejects.toThrow('отменено');
+    expect(request.mock.calls[0][1].signal.aborted).toBe(true);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('пустой или нечитаемый ответ не создаёт пустую форму под видом успешного распознавания', async () => {
+  try {
+    for (const body of ['<html>loading</html>', 'null', '{"items":[]}', '{}']) {
+      vi.stubGlobal('fetch',async () => new Response(body));
+      await expect(extractExpenses({text:'чек'},[],[])).rejects.toThrow('Повторите распознавание');
+    }
+  } finally { vi.unstubAllGlobals(); }
+});
+
 test('временный файл Excel «~$…» отклоняется с подсказкой', () => {
   expect(validateFile(new File(['x'], '~$расчет тары.xlsx', { type: xlsx }))).toBe(
     'Это временный файл, который Excel создаёт, пока документ открыт. Выберите сам документ — без «~$» в начале имени.',

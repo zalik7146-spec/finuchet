@@ -1,596 +1,283 @@
-import { Fragment, useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { BASE_UNITS, type BaseUnit, type DraftLine, type PriceTerms, type Product } from '../types';
 import { emptyLine } from '../lib/extract';
-import { lineUnitPrice, lineWarning, packingWarning, parseFactor, parseQuantity, parseVatRate, quantityToInput, validateLine } from '../lib/draftLines';
+import { lineUnitPrice, parseFactor, parseQuantity, parseVatRate, quantityToInput } from '../lib/draftLines';
+import { assignDraftProduct, draftIssue, fillMissingVat, needsRate, needsVat, quantityPatch } from '../lib/draftEditing';
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
-import { formatRub, parseAmount } from '../lib/format';
-import { unitName } from '../lib/modelIdentity';
-import { VAT_LABEL, validVatRate, vatLabel } from '../lib/priceTerms';
+import { formatRub, parseAmount, priceText } from '../lib/format';
+import { unitName } from '../lib/packaging';
+import { VAT_LABEL, vatLabel } from '../lib/priceTerms';
+import { categoryByName, categoryOptions } from '../lib/itemCategories';
 
 const key = (s: string) => s.trim().toLowerCase();
+const field = 'field';
+const numberField = 'field num text-right';
 
-function defaultBaseUnit(docUnit: string): BaseUnit {
-  const u = unitName(docUnit);
-  if (u === 'кг' || u === 'т' || u === 'г' || u === 'меш') return 'кг';
-  if (u === 'л' || u === 'мл' || u === 'бут' || u === 'вед') return 'л';
-  if (u === 'м') return 'м';
-  if (u === 'уп' || u === 'рул') return 'уп';
-  return 'шт';
+function visitField(id: string) {
+  const element = document.getElementById(id);
+  const details = element?.closest('details');
+  if (details) details.open = true;
+  element?.focus({preventScroll:true});
+  element?.scrollIntoView({ block: 'center', inline: 'nearest' });
 }
 
-const plural = (n: number, one: string, few: string, many: string) => {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
-};
-
-/** Таблица позиций документа на экране проверки: привязка к справочнику, количество, сумма, цена за единицу. */
 export function LinesEditor({
-  lines,
-  focusLineId,
-  products,
-  amount,
-  suggest,
-  showErrors,
-  onChange,
-  renderHint,
-  countPriceRises,
+  lines, focusLineId, products, amount, suggest, showErrors, onChange, renderHint, countPriceRises, caution, refresh,
 }: {
   lines: DraftLine[];
   focusLineId?: string;
   products: Product[];
-  /** Итог документа — для проверки, что позиции сходятся. */
   amount: number;
   suggest: (line: DraftLine) => string | undefined;
   showErrors: boolean;
   onChange: (lines: DraftLine[]) => void;
-  /** Подсказка под строкой (сравнение цен). */
   renderHint?: (line: DraftLine, product: Product | null) => ReactNode;
-  /** Сколько позиций дороже прошлой закупки. */
   countPriceRises?: (lines: DraftLine[]) => number;
+  caution: (line: DraftLine) => string | undefined;
+  refresh: () => void;
 }) {
   const listId = useId();
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkVat, setBulkVat] = useState<PriceTerms['vat'] | ''>('');
-  const [bulkVatRate, setBulkVatRate] = useState('');
-  const byId = new Map(products.map((p) => [p.id, p]));
-  const byName = new Map(products.map((p) => [key(p.name), p]));
-
-  const patch = (k: string, p: Partial<DraftLine>) => onChange(lines.map((l) => {
+  const [bulkRate, setBulkRate] = useState('');
+  // Keep the current row mounted while the user is still typing the second digit of a tax rate.
+  const [reviewKeys, setReviewKeys] = useState<Set<string>>();
+  const [editingRate, setEditingRate] = useState<{key:string; inline:boolean}>();
+  const byId = new Map(products.map(p => [p.id, p]));
+  const byName = new Map(products.map(p => [key(p.name), p]));
+  const patch = (k: string, data: Partial<DraftLine>) => onChange(lines.map(l => {
     if (l.key !== k) return l;
-    const updated = { ...l, ...p };
-    if (updated.productId !== l.productId || updated.rawName !== l.rawName) {
-      updated.meta = { ...updated.meta, priceName: undefined };
+    const updated = {...l, ...data};
+    if (updated.rawName !== l.rawName) {
+      // Не оставляем за новым текстом автоматически выбранную старую позицию.
+      if (l.productId) {
+        updated.candidate = byId.get(l.productId)?.name;
+        updated.productId = null;
+        updated.catalogIssue = 'Изменено название. Сверьте товар';
+        updated.baseQuantity = '';
+        updated.factorInput = undefined;
+      }
+      if (updated.newProduct?.name === l.rawName.trim()) updated.newProduct = {...updated.newProduct, name:updated.rawName.trim()};
+      updated.meta = {...updated.meta, confirmed:false, priceName:undefined, factor:undefined};
+      if (updated.meta.categorySource !== 'manual') {
+        updated.meta.category = categoryByName(updated);
+        updated.meta.categorySource = updated.meta.category ? 'rule' : undefined;
+      }
     }
     return updated;
   }));
-  const remove = (k: string) => onChange(lines.filter((l) => l.key !== k));
-
-  const applyBulkTerms = () => {
-    const parsedRate = bulkVat === 'none' ? undefined : parseVatRate(bulkVatRate);
-    onChange(lines.map((l) => {
-      if (l.notGoods) return l;
-      const nextVat = bulkVat || l.meta?.vat;
-      const nextRate = nextVat === 'none' ? undefined : (bulkVatRate.trim() !== '' ? (parsedRate ?? l.meta?.vatRate) : l.meta?.vatRate);
-      return {
-        ...l,
-        ...(bulkVatRate.trim() !== '' && nextVat !== 'none' ? { vatRateInput: bulkVatRate } : nextVat === 'none' ? { vatRateInput: '' } : {}),
-        meta: {
-          ...l.meta,
-          vat: nextVat,
-          vatRate: nextRate,
-        },
-      };
-    }));
-    setBulkOpen(false);
-  };
-
-  const distributeDifference = () => {
-    if (!reconciliation || reconciliation.status !== 'short' || reconciliation.lineCents <= 0) return;
-    const positive = lines.map((l, index) => {
-      const amountVal = parseAmount(l.lineTotal);
-      return { index, cents: Number.isFinite(amountVal) && amountVal > 0 ? Math.round(amountVal * 100) : 0 };
-    });
-    const baseSum = positive.reduce((s, x) => s + x.cents, 0);
-    if (baseSum <= 0) return;
-    const targetCents = reconciliation.amountCents;
-    const shares = positive.map((p) => {
-      if (p.cents <= 0) return { ...p, floor: p.cents, rem: -1 };
-      const exact = (p.cents * targetCents) / baseSum;
-      const floor = Math.floor(exact);
-      return { ...p, floor, rem: exact - floor };
-    });
-    let leftover = targetCents - shares.reduce((s, x) => s + x.floor, 0);
-    for (const share of [...shares].filter((x) => x.cents > 0).sort((a, b) => b.rem - a.rem || a.index - b.index)) {
-      if (leftover <= 0) break;
-      share.floor += 1;
-      leftover -= 1;
-    }
-    onChange(lines.map((l, i) => (shares[i].cents > 0 ? { ...l, lineTotal: (shares[i].floor / 100).toFixed(2).replace('.', ',') } : l)));
-  };
-
-  /** Ввод в поле «Товар»: точное совпадение — товар из справочника, иначе новый товар с этим названием. */
-  const setProductText = (l: DraftLine, text: string) => {
-    const found = byName.get(key(text));
-    if (found) patch(l.key, { meta: { ...l.meta, confirmed: true }, productId: found.id, newProduct: undefined, notGoods: false });
-    else patch(l.key, { productId: null, notGoods: false, newProduct: { name: text, unit: l.newProduct?.unit ?? defaultBaseUnit(l.docUnit) } });
-  };
-
-  const lineAmounts = lines.map((line) => parseAmount(line.lineTotal));
-  const reconciliation = lineAmounts.every(Number.isFinite) ? documentReconciliation(amount, lineAmounts) : null;
-  const newCount = lines.filter((l) => !l.notGoods && !l.productId && l.newProduct?.name.trim()).length;
-  const issues = lines.flatMap((line, i) => {
-    const invalid = validateLine(line);
-    const missing = lineWarning(line);
-    const packing = packingWarning(line, byId.get(line.productId ?? '')?.unit ?? line.newProduct?.unit);
-    const messages = [];
-    if (invalid) {
-      const field = invalid.includes('НДС')
-        ? 'vatRate'
-        : invalid.includes('коэффициент')
-          ? 'factor'
-          : line.rawName.trim()
-            ? 'lineTotal'
-            : 'rawName';
-      messages.push({ field, text: invalid });
-    }
-    if (missing) messages.push({ field: line.productId || line.newProduct?.name.trim() ? 'baseQuantity' : 'product', text: missing });
-    if (packing) messages.push({ field: 'baseQuantity', text: packing });
-    return messages.map((issue) => ({ ...issue, target: `${line.key}-${issue.field}`, number: i + 1, name: line.rawName }));
-  });
+  const amounts = lines.map(l => parseAmount(l.lineTotal));
+  const reconciliation = amounts.every(Number.isFinite) ? documentReconciliation(amount, amounts) : null;
   const canCompare = amount > 0 && reconciliation?.status === 'exact';
-  const rises = canCompare ? (countPriceRises?.(lines) ?? 0) : 0;
+  const prepared = lines.map((l,i) => {
+    const product = byId.get(l.productId ?? '');
+    const problem = draftIssue(l, product);
+    const warning = !problem && caution(l);
+    const issue = problem ?? (warning ? {field:'docQuantity',text:warning,invalid:false} : undefined);
+    return { l, i, product, issue, attention: !!issue || needsVat(l) };
+  });
+  const rises = canCompare ? (countPriceRises?.(prepared.filter(r => !r.issue).map(r => r.l)) ?? 0) : 0;
+  const pending = prepared.filter(r => r.attention);
+  const missingVat = lines.filter(needsVat).length;
+  const newCount = lines.filter(l => !l.notGoods && l.newProduct?.name.trim()).length;
+  const bulkValid = (!!bulkVat || !!bulkRate.trim()) && (!bulkRate.trim() || parseVatRate(bulkRate) !== null);
+  const bulkChanges = lines.map(l => fillMissingVat(l, bulkVat, bulkRate));
+  const changedCount = bulkChanges.filter((l, i) => lines[i].meta?.vat !== l.meta?.vat || lines[i].meta?.vatRate !== l.meta?.vatRate).length;
+  const onlyIssues = !showErrors && !!reviewKeys && prepared.some(r => reviewKeys.has(r.l.key));
 
   return (
-    <div className="mt-5">
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px]">
-        <span className="font-semibold text-ink">Позиции</span>
-        {lines.length > 0 ? (
-          <span className="text-slate-500">
-            {lines.length} {plural(lines.length, 'позиция', 'позиции', 'позиций')}
-            {newCount > 0 && (
-              <>
-                {' · '}
-                <span className="text-accent">
-                  {newCount} {plural(newCount, 'новый товар', 'новых товара', 'новых товаров')}
-                </span>
-              </>
-            )}
-            {rises > 0 && (
-              <>
-                {' · '}
-                <span className="font-semibold text-warn">{rises} дороже прошлой закупки</span>
-              </>
-            )}
-          </span>
-        ) : (
-          <span className="text-slate-400">нет — расход сохранится без позиций</span>
-        )}
-        {lines.filter((l) => !l.notGoods).length > 1 && (
-          <button type="button" className="link ml-auto !text-xs" aria-expanded={bulkOpen} onClick={() => setBulkOpen((v) => !v)}>
-            {bulkOpen ? 'Скрыть НДС для всех' : 'НДС для всех строк'}
-          </button>
-        )}
+    <div className="invoice-lines mt-5">
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <h3 className="font-bold text-base">Позиции · {lines.length}</h3>
+        {newCount > 0 && <span className="text-accent">Новых товаров · {newCount}</span>}
+        {rises > 0 && <span className="font-semibold text-warn">Подорожали · {rises}</span>}
+        {(onlyIssues || pending.length > 0) && !showErrors && <button type="button" className="btn price-filter" aria-pressed={onlyIssues}
+          onClick={() => setReviewKeys(onlyIssues ? undefined : new Set(pending.map(r => r.l.key)))}>{onlyIssues ? 'Показать все' : 'Проверить · ' + pending.length}</button>}
+        {missingVat > 1 && <button type="button" className="link ml-auto" aria-expanded={bulkOpen}
+          onClick={() => setBulkOpen(!bulkOpen)}>{bulkOpen ? 'Свернуть' : 'Заполнить пропуски НДС'}</button>}
       </div>
-
-      {bulkOpen && lines.filter((l) => !l.notGoods).length > 1 && (
-        <div className="mb-3 rounded-lg border border-line bg-slate-50/80 p-3 text-xs">
-          <p className="font-semibold text-ink">Применить НДС ко всем товарным строкам</p>
-          <div className="mt-2 flex flex-wrap items-end gap-3">
-            <label>
-              НДС в сумме строки
-              <select
-                className="field mt-1 !h-8"
-                value={bulkVat}
-                onChange={(e) => {
-                  const v = (e.target.value || '') as PriceTerms['vat'] | '';
-                  setBulkVat(v);
-                  if (v === 'none') setBulkVatRate('');
-                }}
-              >
-                <option value="">Не менять</option>
-                {Object.entries(VAT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-              </select>
-            </label>
-            {bulkVat !== 'none' && (
-              <label>
-                Ставка НДС, %
-                <input
-                  className="field num mt-1 !h-8 max-w-28"
-                  inputMode="decimal"
-                  placeholder="Напр. 20"
-                  value={bulkVatRate}
-                  onChange={(e) => setBulkVatRate(e.target.value)}
-                />
-              </label>
-            )}
-            <button
-              type="button"
-              className="btn !h-8 !px-3 !text-xs"
-              disabled={!bulkVat && !bulkVatRate.trim()}
-              onClick={applyBulkTerms}
-            >
-              Применить к товарам
-            </button>
-          </div>
+      {bulkOpen && missingVat > 1 && <div className="mb-3 rounded-lg border border-line bg-slate-50 p-3 text-sm">
+        <div className="flex flex-wrap items-end gap-3">
+          <label>НДС в сумме строки
+            <select className={field} value={bulkVat} onChange={e => {
+              const vat = e.target.value as PriceTerms['vat'] | '';
+              setBulkVat(vat);
+              if (vat === 'none') setBulkRate('');
+            }}>
+              <option value="">Не менять</option>
+              {Object.entries(VAT_LABEL).map(([v,n]) => <option key={v} value={v}>{n}</option>)}
+            </select>
+          </label>
+          {bulkVat !== 'none' && <label>Ставка НДС, %
+            <input className="field num max-w-36" value={bulkRate} inputMode="decimal" onChange={e => setBulkRate(e.target.value)} />
+          </label>}
+          <button type="button" className="btn" disabled={!bulkValid || !changedCount}
+            onClick={() => { onChange(bulkChanges); setBulkOpen(false); setBulkRate(''); setBulkVat(''); }}>Заполнить · {changedCount}</button>
         </div>
-      )}
-
-      {amount > 0 && reconciliation && (
-        <DocumentReconciliation
-          result={reconciliation}
-          onDistribute={reconciliation.status === 'short' && reconciliation.lineCents > 0 ? distributeDifference : undefined}
-        />
-      )}
-      {issues.length > 0 && (
-        <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px]">
-          <h3 className="font-semibold text-warn">Проверьте позиции</h3>
-          <ul className="mt-1 space-y-1">
-            {issues.map((issue) => (
-              <li key={issue.target}>
-                <button
-                  className="text-left text-slate-700 hover:underline"
-                  onClick={() => {
-                    const field = document.getElementById(issue.target);
-                    const details = field?.closest('details');
-                    if (details) details.open = true;
-                    field?.focus();
-                    field?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                  }}
-                >
-                  <strong>Строка {issue.number}</strong>
-                  {issue.name && ` · ${issue.name}`} — {issue.text}
-                </button>
-              </li>
-            ))}
-          </ul>
+        <p className="mt-1 text-slate-600">Указанные ставки сохранятся.</p>
+      </div>}
+      {amount > 0 && reconciliation && <DocumentReconciliation result={reconciliation} />}
+      {lines.length > 0 && <>
+        <div className="invoice-columns invoice-head" aria-hidden="true">
+          <span>В документе</span><span>Товар в справочнике</span><span>Количество</span><span>Сумма, ₽</span><span>Цена за ед.</span><span />
         </div>
-      )}
-      {lines.length > 0 && (
-        <div className="overflow-x-auto rounded-md border border-line">
-          <table className="w-full min-w-[860px] table-fixed text-sm">
-            <colgroup>
-              <col />
-              <col className="w-[30%]" />
-              <col className="w-36" />
-              <col className="w-36" />
-              <col className="w-32" />
-              <col className="w-10" />
-            </colgroup>
-            <thead>
-              <tr className="border-b border-line bg-slate-50 text-left text-xs text-slate-500">
-                <th className="px-3 py-1.5 font-semibold">Позиция в документе</th>
-                <th className="px-3 py-1.5 font-semibold">Товар из справочника</th>
-                <th className="px-3 py-1.5 text-right font-semibold">Кол-во</th>
-                <th className="px-3 py-1.5 text-right font-semibold">Сумма строки</th>
-                <th className="px-3 py-1.5 text-right font-semibold">Цена/ед.</th>
-                <th />
-              </tr>
-            </thead>
-            {lines.map((l) => {
-              const candidate = !l.productId && !l.notGoods ? suggest(l) : undefined;
-              const product = l.productId ? (byId.get(l.productId) ?? null) : null;
-              const unit: BaseUnit | null = product?.unit ?? l.newProduct?.unit ?? null;
-              const focusTerms = !!focusLineId && l.savedId === focusLineId;
-              const price = l.notGoods ? null : lineUnitPrice(l);
-              const error = showErrors ? validateLine(l) : null;
-              const warning = lineWarning(l);
-              const hint = canCompare ? renderHint?.(l, product) : undefined;
-              const docInfo = l.docQuantity || l.docUnit ? `в документе: ${l.docQuantity} ${l.docUnit}`.trim() : '';
-              const vatRateText = l.vatRateInput ?? (l.meta?.vat === 'none' || l.meta?.vatRate === undefined ? '' : String(l.meta.vatRate).replace('.', ','));
-              const factorText = l.factorInput ?? (l.meta?.factor === undefined ? '' : String(l.meta.factor).replace('.', ','));
-              const vatSummary = l.meta?.vat === 'none' ? 'Без НДС' : validVatRate(l.meta?.vatRate)
-                ? `НДС ${l.meta!.vatRate!.toLocaleString('ru-RU')}%`
-                : l.meta?.vat
-                  ? VAT_LABEL[l.meta.vat]
-                  : 'Параметры позиции';
-              return (
-                <tbody key={l.key} className="border-b border-line last:border-b-0 hover:bg-slate-50/50">
-                  <tr>
-                    <td className="px-3 pt-2">
-                      <input
-                        className="field !h-8"
-                        value={l.rawName}
-                        maxLength={300}
-                        title={l.rawName}
-                        id={`${l.key}-rawName`}
-                        aria-label="Позиция в документе"
-                        data-state={error ? 'bad' : undefined}
-                        onChange={(e) => patch(l.key, { rawName: e.target.value })}
-                      />
-                    </td>
-                    <td className="px-3 pt-2">
-                      {l.notGoods ? (
-                        <div className="flex h-8 items-center text-[13px] text-slate-400">не товар · не участвует в ценах</div>
-                      ) : (
-                        <input
-                          className="field !h-8"
-                          list={listId}
-                          placeholder="Найти или ввести новый"
-                          id={`${l.key}-product`}
-                          aria-label="Товар из справочника"
-                          data-state={warning && !product && !l.newProduct?.name.trim() ? 'warn' : undefined}
-                          value={product?.name ?? l.newProduct?.name ?? ''}
-                          onChange={(e) => setProductText(l, e.target.value)}
-                        />
-                      )}
-                      {candidate && byName.has(key(candidate)) && (
-                        <button className="link mt-1 text-left text-xs" onClick={() => setProductText(l, candidate)}>
-                          Выбрать из справочника: {candidate}
-                        </button>
-                      )}
-                    </td>
-                    <td className="px-3 pt-2">
-                      {l.notGoods ? (
-                        <div className="flex h-8 items-center justify-end text-xs text-slate-400">—</div>
-                      ) : (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            className="field num !h-8 text-right"
-                            inputMode="decimal"
-                            id={`${l.key}-baseQuantity`}
-                            aria-label="Количество в единицах товара"
-                            data-state={warning && (product || l.newProduct) ? 'warn' : undefined}
-                            value={l.baseQuantity}
-                            onChange={(e) => patch(l.key, { baseQuantity: e.target.value })}
-                          />
-                          <span className="w-5 shrink-0 text-xs text-slate-500">{unit ?? ''}</span>
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 pt-2">
-                      <input
-                        className="field num !h-8 text-right"
-                        inputMode="decimal"
-                        id={`${l.key}-lineTotal`}
-                        aria-label="Сумма позиции по документу"
-                        value={l.lineTotal}
-                        onChange={(e) => patch(l.key, { lineTotal: e.target.value })}
-                      />
-                    </td>
-                    <td className="num px-3 pt-2 text-right text-[13px] whitespace-nowrap">
-                      <span className="leading-8">
-                        {price !== null && unit ? `${formatRub(price)}/${unit}` : <span className="text-slate-400">—</span>}
-                      </span>
-                    </td>
-                    <td className="pt-2 pr-2 text-center">
-                      <button
-                        className="h-8 w-8 rounded text-base leading-8 text-slate-400 hover:bg-red-50 hover:text-bad"
-                        aria-label="Удалить позицию"
-                        title="Удалить позицию"
-                        onClick={() => remove(l.key)}
-                      >
-                        ×
-                      </button>
-                    </td>
-                  </tr>
-                  <tr className="text-xs">
-                    <td className="truncate px-3 pt-1 pb-2 text-slate-400">
-                      {error ? (
-                        <span className="text-bad">{error}</span>
-                      ) : warning ? (
-                        <span className="text-warn">{warning}</span>
-                      ) : (
-                        <span className="num">{docInfo}</span>
-                      )}
-                    </td>
-                    <td className="px-3 pt-1 pb-2" colSpan={4}>
-                      <span className="flex flex-wrap items-center gap-x-2 text-slate-500">
-                        {l.notGoods ? (
-                          <button className="link !text-xs" onClick={() => patch(l.key, { notGoods: false })}>
-                            Привязать к товару
-                          </button>
-                        ) : (
-                          <>
-                            {product ? (
-                              <>
-                                <span>из справочника · {product.unit}</span>
-                                {!l.meta?.confirmed && (
-                                  <>
-                                    <span className="text-slate-300">·</span>
-                                    <button
-                                      type="button"
-                                      className="link !text-xs"
-                                      onClick={() => patch(l.key, { meta: { ...l.meta, confirmed: true } })}
-                                    >
-                                      подтвердить модель
-                                    </button>
-                                  </>
-                                )}
-                              </>
-                            ) : l.newProduct?.name.trim() ? (
-                              <span className="flex items-center gap-1.5">
-                                <span className="font-semibold text-accent">новый товар</span> · ед.
-                                <select
-                                  className="rounded border border-line bg-white px-1 text-xs"
-                                  value={l.newProduct.unit}
-                                  aria-label="Единица нового товара"
-                                  onChange={(e) => patch(l.key, { newProduct: { name: l.newProduct!.name, unit: e.target.value as BaseUnit } })}
-                                >
-                                  {BASE_UNITS.map((u) => (
-                                    <option key={u}>{u}</option>
-                                  ))}
-                                </select>
-                              </span>
-                            ) : null}
-                            {(product || l.newProduct?.name.trim()) && <span className="text-slate-300">·</span>}
-                            <button
-                              className="link !text-xs !font-normal !text-slate-500 hover:!text-accent"
-                              onClick={() => patch(l.key, { notGoods: true, productId: null, newProduct: undefined })}
-                            >
-                              не товар
-                            </button>
-                          </>
-                        )}
-                      </span>
-                    </td>
-                    <td />
-                  </tr>
-                  <tr>
-                    <td colSpan={6} className="px-3 pb-2.5 text-xs">
-                      <details open={focusTerms || undefined}>
-                        <summary className="cursor-pointer font-medium text-slate-600" data-dialog-initial-focus={focusTerms ? '' : undefined}>
-                          {vatSummary}
-                        </summary>
-                        {l.meta?.recognized?.priceTerms && (
-                          <p className="mt-2 text-slate-600">
-                            Из распознавания: {vatLabel(l.meta.recognized.priceTerms)}
-                          </p>
-                        )}
-                        <div className="my-2 flex flex-wrap items-end gap-3">
-                          <label>
-                            НДС в сумме строки
-                            <select
-                              className="field mt-1 !h-8"
-                              value={l.meta?.vat ?? ''}
-                              onChange={(e) => {
-                                const vat = (e.target.value || undefined) as PriceTerms['vat'];
-                                patch(l.key, {
-                                  ...(vat === 'none' ? { vatRateInput: '' } : {}),
-                                  meta: {
-                                    ...l.meta,
-                                    vat,
-                                    vatRate: vat === 'none' ? undefined : l.meta?.vatRate,
-                                  },
-                                });
-                              }}
-                            >
-                              <option value="">По умолчанию (итог счёта)</option>
-                              {Object.entries(VAT_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-                            </select>
-                          </label>
-                          {l.meta?.vat !== 'none' && (
-                            <label>
-                              Ставка НДС, %
-                              <input
-                                className="field num mt-1 !h-8 max-w-28"
-                                inputMode="decimal"
-                                id={`${l.key}-vatRate`}
-                                value={vatRateText}
-                                placeholder="Введите %"
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  const parsed = parseVatRate(raw);
-                                  patch(l.key, {
-                                    vatRateInput: raw,
-                                    meta: { ...l.meta, vatRate: raw.trim() === '' ? undefined : (parsed ?? undefined) },
-                                  });
-                                }}
-                              />
-                            </label>
-                          )}
-                          {!l.notGoods && (
-                            <>
-                              <label>
-                                Количество в накладной
-                                <input
-                                  className="field num mt-1 !h-8"
-                                  inputMode="decimal"
-                                  value={l.docQuantity}
-                                  onChange={(e) => {
-                                    const nextDoc = e.target.value;
-                                    const docQty = parseQuantity(nextDoc);
-                                    const activeFactor = l.meta?.factor;
-                                    const recomputed = docQty !== null && activeFactor && activeFactor > 0
-                                      ? quantityToInput(Math.round(docQty * activeFactor * 1000) / 1000)
-                                      : l.baseQuantity;
-                                    patch(l.key, { docQuantity: nextDoc, baseQuantity: recomputed });
-                                  }}
-                                />
-                              </label>
-                              <label>
-                                Единица в накладной
-                                <input className="field mt-1 !h-8" value={l.docUnit} maxLength={30} onChange={(e) => patch(l.key, { docUnit: e.target.value })} />
-                              </label>
-                              <label>
-                                Базовых ед. в ед. поставщика
-                                <input
-                                  className="field num mt-1 !h-8 max-w-36"
-                                  inputMode="decimal"
-                                  id={`${l.key}-factor`}
-                                  placeholder="Напр. 0,5 или 50"
-                                  value={factorText}
-                                  onChange={(e) => {
-                                    const raw = e.target.value;
-                                    const parsed = parseFactor(raw);
-                                    const docQty = parseQuantity(l.docQuantity);
-                                    const recomputed = parsed !== null && docQty !== null
-                                      ? quantityToInput(Math.round(docQty * parsed * 1000) / 1000)
-                                      : l.baseQuantity;
-                                    patch(l.key, {
-                                      factorInput: raw,
-                                      baseQuantity: recomputed,
-                                      meta: { ...l.meta, factor: raw.trim() === '' ? undefined : (parsed ?? undefined) },
-                                    });
-                                  }}
-                                />
-                              </label>
-                              {(['sku', 'category'] as const).map((k) => (
-                                <label key={k}>
-                                  {k === 'sku' ? 'Артикул поставщика' : 'Товарная категория'}
-                                  <input
-                                    className="field mt-1 !h-8"
-                                    value={l.meta?.[k] ?? ''}
-                                    onChange={(e) => patch(l.key, { meta: { ...l.meta, [k]: e.target.value } })}
-                                  />
-                                </label>
-                              ))}
-                              {product && l.meta?.confirmed && (
-                                <label>
-                                  Название для истории цен
-                                  <input
-                                    className="field mt-1 !h-8"
-                                    placeholder="Из проверенного оригинала"
-                                    maxLength={300}
-                                    value={l.meta.priceName ?? ''}
-                                    onChange={(e) => patch(l.key, { meta: { ...l.meta, priceName: e.target.value || undefined } })}
-                                  />
-                                </label>
-                              )}
-                              {product && (
-                                <label className="flex min-h-8 cursor-pointer items-center gap-1.5">
-                                  <input
-                                    type="checkbox"
-                                    className="accent-accent"
-                                    checked={!!l.meta?.confirmed}
-                                    onChange={(e) => patch(l.key, { meta: { ...l.meta, confirmed: e.target.checked } })}
-                                  />
-                                  Модель проверена
-                                </label>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </details>
-                    </td>
-                  </tr>
-                  {hint && (
-                    <tr>
-                      <td colSpan={6} className="px-3 pb-2.5">
-                        {hint}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              );
-            })}
-          </table>
-          <datalist id={listId}>
-            {products.map((p) => (
-              <option key={p.id} value={p.name}>
-                {p.aliases.slice(0, 3).join(' · ')}
-              </option>
-            ))}
-          </datalist>
-        </div>
-      )}
-
-      <button className="link mt-2 !text-[13px]" onClick={() => onChange([...lines, emptyLine()])}>
-        + Добавить позицию
-      </button>
+        {prepared.filter(r => !onlyIssues || r.attention || reviewKeys?.has(r.l.key)).map(({l, i, product, issue, attention}) => {
+          const unit = product?.unit || l.newProduct?.unit || '';
+          const candidate = !product && !l.notGoods && !l.newProduct ? suggest(l) : undefined;
+          const price = !l.notGoods && unit && !issue ? lineUnitPrice(l) : null;
+          const hint = canCompare && !issue ? renderHint?.(l, product ?? null) : null;
+          const focus = !!focusLineId && l.savedId === focusLineId;
+          const vat = l.meta?.vat;
+          const rate = l.vatRateInput ?? quantityToInput(l.meta?.vatRate ?? null);
+          const factor = l.factorInput ?? quantityToInput(l.meta?.factor ?? null);
+          const category = l.meta?.category ?? categoryByName(l);
+          const recognized = l.meta?.recognized;
+          const state = (name:string) => issue?.field === name ? issue.invalid && showErrors ? 'bad' : 'warn' : undefined;
+          const updateRate = (v:string) => patch(l.key,{vatRateInput:v,meta:{...l.meta,vatRate:parseVatRate(v) ?? undefined}});
+          const inlineRate = vat !== 'none' && (editingRate?.key === l.key ? editingRate.inline :
+            needsRate(l) || (l.vatRateInput !== undefined && recognized?.priceTerms?.vatRate === undefined));
+          const rateControl = <label className="vat-field">Ставка НДС, %
+            <input className={numberField} inputMode="decimal" id={l.key+'-vatRate'} value={rate}
+              onFocus={() => setEditingRate({key:l.key,inline:inlineRate})} onBlur={() => setEditingRate(undefined)}
+              data-state={state('vatRate') ?? (needsRate(l) ? 'warn' : undefined)} placeholder="Введите %" onChange={e => updateRate(e.target.value)} />
+          </label>;
+          return (
+            <section key={l.key} className="invoice-entry" aria-label={'Позиция ' + (i+1)} data-attention={attention || undefined}>
+              <div className="invoice-columns">
+                <label><span>В документе</span>
+                  <input className={field} value={l.rawName} maxLength={300} title={l.rawName} id={l.key+'-rawName'} aria-label="Позиция в документе"
+                    data-state={state('rawName')} onBlur={refresh} onChange={e => patch(l.key, {rawName:e.target.value})} />
+                </label>
+                {l.notGoods ? <div className="text-sm text-slate-600">Услуга или платёж</div> :
+                  <label><span>Товар в справочнике</span>
+                    <input className={field} list={listId} placeholder="Найти или ввести новый" id={l.key+'-product'} maxLength={120}
+                      aria-label="Товар из справочника" data-state={state('product')} value={product?.name ?? l.newProduct?.name ?? ''}
+                      title={product?.name ?? l.newProduct?.name}
+                      onChange={e => patch(l.key, assignDraftProduct(l,e.target.value,byName.get(key(e.target.value))))} />
+                  </label>}
+                {l.notGoods ? <div className="invoice-skip" /> :
+                  <label><span>Количество</span>
+                    <div className="flex items-center gap-1">
+                      <input className={numberField} inputMode="decimal" id={l.key+'-baseQuantity'} aria-label="Количество в единицах товара"
+                        data-state={state('baseQuantity')} value={l.baseQuantity} onChange={e => {
+                          const value = e.target.value;
+                          const manual = !recognized && !l.savedId && unit && (!l.docUnit || unitName(l.docUnit) === unit);
+                          patch(l.key, manual ? {baseQuantity:value,docQuantity:value,docUnit:unit} : {baseQuantity:value});
+                        }} />
+                      <span className="shrink-0 text-sm">{unit}</span>
+                    </div>
+                  </label>}
+                <label><span>Сумма, ₽</span>
+                  <input className={numberField} inputMode="decimal" id={l.key+'-lineTotal'} aria-label="Сумма позиции по документу" value={l.lineTotal}
+                    data-state={state('lineTotal')} onChange={e => patch(l.key, {lineTotal:e.target.value})} />
+                </label>
+                <div className="invoice-unit-price num font-semibold">
+                  {price !== null && unit ? priceText(price) + ' ₽/' + unit : '—'}
+                </div>
+                <button type="button" className="invoice-delete" aria-label="Удалить позицию" title="Удалить позицию"
+                  onClick={() => onChange(lines.filter(row => row.key !== l.key))}>×</button>
+              </div>
+              <div className="invoice-facts">
+                <span>№ {i+1}</span>
+                {l.docQuantity && <span>В документе {l.docQuantity} {l.docUnit}</span>}
+                <button type="button" title="Изменить категорию" onClick={() => visitField(l.key+'-category')}>{category || 'Выбрать категорию'}</button>
+                {product && <span className="text-ok">Из справочника</span>}
+                {!!l.newProduct?.name.trim() && !l.notGoods && <label className="inline-flex items-center gap-2 font-semibold text-accent">Новый товар
+                  <select className="rounded border border-line bg-white px-1" value={unit} id={l.key+'-newUnit'} aria-label="Единица нового товара"
+                    onChange={e => {
+                      const next = e.target.value as BaseUnit | '';
+                      patch(l.key, {...quantityPatch(l,next,l.docUnit,l.docQuantity,true), newProduct:{name:l.newProduct!.name,unit:next}});
+                    }}>
+                    <option value="">Единица</option>{BASE_UNITS.map(u => <option key={u}>{u}</option>)}
+                  </select>
+                </label>}
+                {candidate && byName.has(key(candidate)) &&
+                  <button type="button" className="link text-left" onClick={() => patch(l.key,assignDraftProduct(l,candidate,byName.get(key(candidate))))}>Выбрать «{candidate}»</button>}
+                {!needsVat(l) && <button type="button" onClick={() => visitField(l.key+'-vat')}>{vatLabel(l.meta)}</button>}
+              </div>
+              {issue && <div className="invoice-issue">
+                <button type="button" className={issue.invalid && showErrors ? 'text-bad' : 'text-warn'} onClick={() => visitField(l.key+'-'+issue.field)}>{issue.text}</button>
+                {l.meta?.reviewPrice && <button type="button" className="link" onClick={() => patch(l.key,{meta:{...l.meta,reviewPrice:undefined}})}>Цена и количество сверены</button>}
+              </div>}
+              {(inlineRate || !vat) && <div className="invoice-tax">
+                {inlineRate && rateControl}
+                {!vat && !inlineRate && <span className="text-warn">НДС {rate}% · уточните, включён ли в сумму</span>}
+                {inlineRate && !vat && <button type="button" className="btn" onClick={() => patch(l.key,{vatRateInput:'',meta:{...l.meta,vat:'none',vatRate:undefined}})}>Без НДС</button>}
+                {!vat && <button type="button" className="link" onClick={() => visitField(l.key+'-vat')}>Уточнить НДС</button>}
+              </div>}
+              {hint && <div className="mb-1 text-sm">{hint}</div>}
+              <details className="invoice-settings" open={focus || undefined}>
+                <summary data-dialog-initial-focus={focus ? '' : undefined}>Параметры позиции</summary>
+                {recognized && <p className="mt-1 mb-2 text-sm text-slate-600 wrap-anywhere">
+                  В исходной строке {recognized.rawName} · {recognized.docQuantity ?? '—'} {recognized.docUnit}
+                  {recognized.unitPrice !== undefined && <> × {priceText(recognized.unitPrice)} ₽</>} · {formatRub(recognized.lineTotal)}
+                  {recognized.priceTerms && <> · {vatLabel(recognized.priceTerms)}</>}
+                </p>}
+                <div className="invoice-params">
+                  <label>НДС в сумме строки
+                    <select className={field} id={l.key+'-vat'} value={vat ?? ''} data-state={!vat ? 'warn' : undefined}
+                      onChange={e => {
+                        const next = e.target.value as PriceTerms['vat'] | '';
+                        patch(l.key, {...(next === 'none' ? {vatRateInput:''} : {}), meta:{...l.meta,vat:next || undefined,vatRate:next === 'none' ? undefined : l.meta?.vatRate}});
+                      }}>
+                      <option value="">Не указано</option>
+                      {Object.entries(VAT_LABEL).map(([v,n]) => <option key={v} value={v}>{n}</option>)}
+                    </select>
+                  </label>
+                  {vat !== 'none' && !inlineRate && rateControl}
+                  <label>Товарная категория
+                    <input className={field} id={l.key+'-category'} list={listId+'-categories'} maxLength={80}
+                      value={l.meta?.category ?? category ?? ''} placeholder="Выберите или впишите"
+                      onChange={e => patch(l.key,{meta:{...l.meta,category:e.target.value,categorySource:'manual'}})} />
+                  </label>
+                  {!l.notGoods && <>
+                    <label>Количество в накладной
+                      <input className={field} id={l.key+'-docQuantity'} data-state={state('docQuantity')} inputMode="decimal" value={l.docQuantity}
+                        onChange={e => patch(l.key, quantityPatch(l, unit, l.docUnit, e.target.value))} />
+                    </label>
+                    <label>Единица в накладной
+                      <input className={field} id={l.key+'-docUnit'} data-state={state('docUnit')} value={l.docUnit} maxLength={20}
+                        onChange={e => patch(l.key,quantityPatch(l,unit,e.target.value,l.docQuantity))} />
+                    </label>
+                    <label>Коэффициент {unit && l.docUnit && '(' + unit + '/' + l.docUnit + ')'}
+                      <input className={field} id={l.key+'-factor'} data-state={state('factor')} inputMode="decimal" placeholder="Например, 50" value={factor}
+                        onChange={e => {
+                          const raw = e.target.value;
+                          const value = parseFactor(raw) ?? undefined;
+                          const qty = parseQuantity(l.docQuantity);
+                          const baseQuantity = value && qty ? quantityToInput(Math.round(qty * value * 1000) / 1000) : unitName(l.docUnit) === unit ? l.docQuantity : '';
+                          patch(l.key,{factorInput:raw,baseQuantity,meta:{...l.meta,factor:value}});
+                        }} />
+                    </label>
+                    <label>Артикул поставщика
+                        <input className={field} value={l.meta?.sku ?? ''} maxLength={80} onBlur={refresh} onChange={e => patch(l.key,{meta:{...l.meta,sku:e.target.value}})} />
+                    </label>
+                    {product && l.meta?.confirmed && <label>Название для истории цен
+                      <input className={field} placeholder="Из проверенного оригинала" maxLength={300} value={l.meta.priceName ?? ''}
+                        onChange={e => patch(l.key,{meta:{...l.meta,priceName:e.target.value || undefined}})} />
+                    </label>}
+                    {product && <label className="flex items-center gap-2">
+                      <input type="checkbox" className="accent-accent size-4" checked={!!l.meta?.confirmed}
+                        onChange={e => patch(l.key,{catalogContext:undefined,meta:{...l.meta,confirmed:e.target.checked}})} />
+                      Товар проверен
+                    </label>}
+                  </>}
+                  <button type="button" className="link justify-self-start" onClick={() => patch(l.key,{
+                    notGoods:!l.notGoods, productId:null, newProduct:undefined, catalogIssue:undefined, candidate:undefined, catalogContext:undefined,
+                    factorInput:undefined, baseQuantity:'', meta:{...l.meta,service:!l.notGoods,confirmed:false,factor:undefined,priceName:undefined},
+                  })}>{l.notGoods ? 'Привязать к товару' : 'Это услуга или платёж'}</button>
+                </div>
+              </details>
+            </section>
+          );
+        })}
+        <datalist id={listId}>
+          {products.map(p => <option key={p.id} value={p.name}>{p.aliases.slice(0,3).join(' · ')}</option>)}
+        </datalist>
+        <datalist id={listId+'-categories'}>{categoryOptions.map(c => <option key={c} value={c} />)}</datalist>
+      </>}
+      <button type="button" className="link mt-2 min-h-10" onClick={() => {setReviewKeys(undefined);onChange([...lines,emptyLine()]);}}>+ Добавить позицию</button>
     </div>
   );
 }

@@ -54,7 +54,7 @@ export function DocumentReviewQueue({
           </div>
           {visible.length ? (
             <ul className="divide-y divide-line border-t border-line">
-              {visible.map(({ expense, reasons, result, unlinkedLines, quantityLine }) => (
+              {visible.map(({ expense, reasons, result, unlinkedLines, quantityLine, quantityUnit, quantityReason, quantityCount }) => (
                 <li key={expense.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                   <div className="min-w-0">
                     <p className="wrap-anywhere font-semibold">{expense.vendor || 'Без контрагента'}</p>
@@ -69,9 +69,12 @@ export function DocumentReviewQueue({
                       ))}
                     </div>
                     {quantityLine && <p className="mt-1 text-sm text-warn">
-                      {quantityLine.rawName} · в накладной {quantityLine.docQuantity} {quantityLine.docUnit}, после пересчёта {quantityLine.baseQuantity} {quantityLine.docUnit}.
+                      {quantityLine.rawName} · {quantityReason}
+                      <br />В документе {quantityLine.docQuantity ?? '—'} {quantityLine.docUnit}
+                      {quantityUnit && <> · Для сравнения {quantityLine.baseQuantity ?? '—'} {quantityUnit}</>}
+                      {quantityCount > 1 && <> · Ещё строк для сверки {quantityCount - 1}</>}
                     </p>}
-                    {(quantityLine || reasons.includes('duplicate')) && <p className="mt-1 text-sm text-slate-600">До сверки цены этой накладной исключены из сравнения.</p>}
+                    {reasons.includes('duplicate') && <p className="mt-1 text-sm text-slate-600">До сверки накладная не участвует в сравнении цен.</p>}
                     {reasons.includes('duplicate') && <button className="link min-h-10" onClick={onCompareDuplicates}>Открыть дубли в реестре</button>}
                     {result && reasons.includes('totals') && (
                       <p className="num mt-1 text-sm text-slate-600">

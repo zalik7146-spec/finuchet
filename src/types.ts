@@ -30,12 +30,17 @@ export interface LineMeta extends PriceTerms {
     docUnit: string;
     baseQuantity: number | null;
     lineTotal: number;
+    unitPrice?: number;
     priceTerms?: RecognizedPriceTerms;
   };
   confirmed?: boolean;
   service?: boolean;
   sku?: string;
   category?: string;
+  categorySource?: 'manual' | 'history' | 'rule';
+  /** Неоднозначная строка не становится источником цены при сохранении расхода. */
+  reviewProduct?: string;
+  reviewPrice?: string;
   factor?: number;
   /** Явно проверенное название для истории цены. Исходная строка остаётся в rawName. */
   priceName?: string;
@@ -116,15 +121,18 @@ export interface LedgerAuditEntry {
 
 /** Редактируемая строка документа на экране проверки. Числа — строками, как их вводит пользователь. */
 export interface DraftLine {
+  /** Только для черновика. Повторить автоподбор при исправлении исходных реквизитов. */
+  catalogContext?: string;
   candidate?: string;
+  catalogIssue?: string;
   savedId?: string;
   meta?: LineMeta;
   key: string;
   rawName: string;
   productId: string | null;
   notGoods: boolean;
-  /** Товар, которого ещё нет в справочнике: будет создан при сохранении. */
-  newProduct?: { name: string; unit: BaseUnit };
+  /** Новый товар создаётся при сохранении после выбора единицы. */
+  newProduct?: { name: string; unit: BaseUnit | '' };
   docQuantity: string;
   docUnit: string;
   baseQuantity: string;

@@ -13,13 +13,14 @@ test('расход без позиций не даёт строк', () => {
 });
 
 test('строка товара: дата, поставщик, документ, товар, количество, единица, сумма, цена', () => {
-  const rows = buildPositionsRows([exp({ id: 'e1', vendor: 'Мельница', documentNumber: '512', date: '2026-11-03' })], [line({})], [flour]);
-  expect(rows).toEqual([[new Date(Date.UTC(2026, 10, 3)), 'Мельница', '512', 'Мука в/с', 'Мука мешок 50 кг', 500, 'кг', 14500, 29]]);
+  const rows = buildPositionsRows([exp({ id: 'e1', vendor: 'Мельница', amount: 14500, documentNumber: '512', date: '2026-11-03' })], [line({})], [flour]);
+  expect(rows[0].slice(0, 9)).toEqual([new Date(Date.UTC(2026, 10, 3)), 'Мельница', '512', 'Мука в/с', 'Мука мешок 50 кг', 500, 'кг', 14500, 29]);
+  expect(rows[0].slice(9, 12)).toEqual([10, 'меш', '']);
 });
 
 test('«не товар» — пустые товар, количество и цена', () => {
   const rows = buildPositionsRows([exp({ id: 'e1', date: '2026-11-03' })], [line({ rawName: 'Доставка', productId: null, baseQuantity: null, lineTotal: 1200 })], [flour]);
-  expect(rows[0].slice(3)).toEqual(['', 'Доставка', '', '', 1200, '']);
+  expect(rows[0].slice(3, 9)).toEqual(['', 'Доставка', '', '', 1200, '']);
 });
 
 test('позиции расходов вне выборки не попадают', () => {

@@ -15,7 +15,7 @@ import { Label, Modal } from './ui';
 function dupFields(d: Draft): DupFields | null {
   const amount = parseAmount(d.amount);
   if (!(amount > 0) || !isValidIsoDate(d.date)) return null;
-  return { vendor: d.vendor, vendorInn: d.vendorInn, amount, date: d.date, documentNumber: d.documentNumber };
+  return { vendor: d.vendor, vendorInn: d.vendorInn, amount, date: d.date, documentNumber: d.documentNumber, importKey: d.importKey ?? d.key, sourceHash: d.sourceHash };
 }
 
 type Errors = Partial<Record<'vendor' | 'vendorInn' | 'date' | 'amount' | 'categoryId', string>>;
@@ -58,6 +58,8 @@ export function ReviewDialog({
   categories,
   products,
   renderLineHint,
+  lineCaution,
+  refreshLines,
   countPriceRises,
   expenses,
   savedLines,
@@ -73,6 +75,8 @@ export function ReviewDialog({
   products: Product[];
   /** Подсказка под позицией (сравнение цен). */
   renderLineHint?: (draft: Draft, line: DraftLine, product: Product | null) => ReactNode;
+  lineCaution: (draft: Draft, line: DraftLine) => string | undefined;
+  refreshLines: (draft: Draft) => DraftLine[];
   /** Сколько позиций дороже прошлой закупки — для сводки над таблицей. */
   countPriceRises?: (draft: Draft, lines: DraftLine[]) => number;
   /** Сохранённые расходы — для предупреждения о дублях. */
@@ -80,12 +84,13 @@ export function ReviewDialog({
   savedLines: ExpenseLine[];
   /** Отметка «Получено» у сохранённого расхода (режим редактирования). */
   onToggleReceived?: (id: string, received: boolean) => Promise<boolean> | void;
-  onSave: (drafts: Draft[]) => Promise<void>;
+  onSave: (drafts: Draft[]) => Promise<string | undefined>;
   onClose: () => void;
 }) {
   const [drafts, setDrafts] = useState<Draft[]>(initial);
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
   const savingRef = useRef(false);
   const [splitPlans, setSplitPlans] = useState<Record<string, SplitPlan>>({});
   const [viewing, setViewing] = useState<Expense | null>(null);
@@ -103,6 +108,9 @@ export function ReviewDialog({
   }, [expenses]);
 
   const patch = (key: string, p: Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...p } : d)));
+  const refresh = (key: string) => {
+    if (mode === 'new') setDrafts(docs => docs.map(d => d.key === key ? { ...d, lines: refreshLines(d) } : d));
+  };
   const remove = (key: string) => setDrafts((ds) => ds.filter((d) => d.key !== key));
   const add = () => setDrafts((ds) => [...ds, emptyDraft(categories[0]?.id ?? '')]);
 
@@ -130,12 +138,23 @@ export function ReviewDialog({
 
   const save = async () => {
     if (savingRef.current) return;
+    setSaveError(undefined);
     setShowErrors(true);
-    if (hasErrors || !drafts.length || drafts.some((draft, i) => splitPlans[draft.key] && !splits[i])) return;
+    if (hasErrors || !drafts.length || drafts.some((draft, i) => splitPlans[draft.key] && !splits[i])) {
+      requestAnimationFrame(() => {
+        const field = document.querySelector<HTMLElement>('dialog[open] [data-state="bad"]');
+        const details = field?.closest('details');
+        if (details) details.open = true;
+        field?.focus({preventScroll:true});
+        field?.scrollIntoView({block:'center'});
+      });
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     try {
-      await onSave(drafts.flatMap((draft, i) => splits[i] ?? [draft]));
+      const error = await onSave(drafts.flatMap((draft, i) => splits[i] ?? [draft]));
+      if (error) setSaveError(error);
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -143,24 +162,25 @@ export function ReviewDialog({
   };
 
   const title = mode === 'edit' ? 'Расход' : 'Проверка перед сохранением';
-  const subtitle = mode === 'new' && attention > 0 ? `Требуют внимания: ${attention}` : undefined;
+  const subtitle = mode === 'new' && attention > 0 ? `Документов для сверки · ${attention}` : undefined;
 
   return (
     <Modal
       title={title}
       subtitle={subtitle}
-      onClose={onClose}
+      onClose={() => { if (!savingRef.current) onClose(); }}
       width={sourceFile ? 'max-w-[1640px]' : 'max-w-[1280px]'}
       footer={
         <>
-          <span className="mr-auto text-sm text-slate-600">
+          {saveError && <p className="w-full text-sm font-semibold text-bad" role="alert">{saveError}</p>}
+          <span className="review-total mr-auto text-sm text-slate-600">
             Итого <span className="num font-semibold text-ink">{formatRub(total)}</span>
             {drafts.length > 1 && ` · ${drafts.length} поз.`}
           </span>
           <button className="btn" onClick={onClose} disabled={saving}>
             Отмена
           </button>
-          <button className="btn btn-primary" onClick={save} disabled={saving || !drafts.length}>
+          <button className="review-confirm btn btn-primary" onClick={save} disabled={saving || !drafts.length}>
             {saving ? 'Сохранение…' : mode === 'edit' ? 'Сохранить изменения' : 'Подтвердить и сохранить'}
           </button>
         </>
@@ -272,16 +292,18 @@ export function ReviewDialog({
                       value={d.vendor}
                       maxLength={120}
                       onChange={(e) => patch(d.key, { vendor: e.target.value })}
+                      onBlur={() => refresh(d.key)}
                     />
                     {err.vendor && <span className="mt-1 block text-xs text-bad">{err.vendor}</span>}
                   </Label>
-                  <Label text="Подтверждённый ИНН" className="col-span-2 lg:col-span-3">
+                  <Label text="ИНН поставщика" className="col-span-2 lg:col-span-3">
                     <input
                       className="field num"
                       data-state={state(err.vendorInn)}
                       value={d.vendorInn ?? ''}
                       maxLength={12}
                       onChange={(e) => patch(d.key, { vendorInn: e.target.value.replace(/\s+/g, '') })}
+                      onBlur={() => refresh(d.key)}
                     />
                     {err.vendorInn && <span className="mt-1 block text-xs text-bad">{err.vendorInn}</span>}
                   </Label>
@@ -338,8 +360,10 @@ export function ReviewDialog({
 
                 <LinesEditor
                   focusLineId={focusLineId}
-                  suggest={(line) => matchingModel(line, d.vendor, d.vendorInn, products, savedLines, expenses)?.name || line.candidate}
+                  suggest={(line) => line.candidate || (mode === 'edit' ? matchingModel(line, d.vendor, d.vendorInn, products, savedLines, expenses)?.name : undefined)}
                   lines={d.lines}
+                  refresh={() => refresh(d.key)}
+                  caution={line => lineCaution(d,line)}
                   products={products}
                   amount={parseAmount(d.amount) || 0}
                   showErrors={showErrors}

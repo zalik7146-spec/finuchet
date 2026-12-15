@@ -90,9 +90,11 @@ test('applyCatalogMatch: похожие слова справочника нах
   expect(matched.newProduct).toBeUndefined();
 });
 
-test('comparisonIssue допускает привязанный товар с confirmed: false и пересчётом фасовки, но блокирует непересчитанную тару', () => {
+test('пересчёт фасовки требует напечатанного веса или заданного коэффициента, одного отличия чисел недостаточно', () => {
   const unconfirmedConverted = { ...historical, docUnit: 'меш', docQuantity: 10, baseQuantity: 500, meta: { confirmed: false } };
-  expect(comparisonIssue(unconfirmedConverted, flour)).toBeNull();
+  expect(comparisonIssue(unconfirmedConverted, flour)).toContain('фасовк');
+  expect(comparisonIssue({ ...unconfirmedConverted, rawName: 'Мука пшеничная в/с 50 кг' }, flour)).toBeNull();
+  expect(comparisonIssue({ ...unconfirmedConverted, rawName: 'Мука пшеничная в/с 25 кг' }, flour)).toContain('фасовк');
   const unconvertedBag = { ...historical, docUnit: 'меш', docQuantity: 10, baseQuantity: 10, meta: { confirmed: false } };
   expect(comparisonIssue(unconvertedBag, flour)).toContain('фасовк');
   const conflict = { ...historical, rawName: 'Мука пшеничная 1 сорт', meta: { confirmed: false } };

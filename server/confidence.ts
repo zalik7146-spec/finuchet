@@ -5,6 +5,9 @@ export interface ConfidenceSignals {
   dateDefaulted: boolean;
   linesMismatch: boolean;
   unclearNewProduct: boolean;
+  invalidCategory?: boolean;
+  unverifiedLines?: boolean;
+  unclearTax?: boolean;
 }
 
 const RANK: Record<Confidence, number> = { low: 0, medium: 1, high: 2 };

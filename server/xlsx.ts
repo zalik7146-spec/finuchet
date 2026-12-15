@@ -7,18 +7,23 @@ const formatDate = (d: Date) => `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 
 
 /** Значение ячейки как текст: результат формулы, дата ДД.ММ.ГГГГ, текст из форматированных фрагментов. */
 function cellText(cell: ExcelJS.Cell): string {
+  const numberText = (n: number) => /%/.test((cell.numFmt ?? '').replace(/"[^"]*"|\\./g, ''))
+    ? String(Number((n * 100).toFixed(8))) + '%' : String(n);
   const v = cell.value;
+  if (typeof v === 'number') return numberText(v);
   if (v === null || v === undefined) return '';
   if (v instanceof Date) return formatDate(v);
   if (typeof v === 'object') {
-    if ('result' in v) {
+    if ('result' in v || 'formula' in v || 'sharedFormula' in v) {
       const r = v.result;
       if (r instanceof Date) return formatDate(r);
-      return r === undefined || r === null || typeof r === 'object' ? '' : String(r);
+      if (r === undefined || r === null || typeof r === 'object') throw new Error('xlsx_formula');
+      return typeof r === 'number' ? numberText(r) : String(r);
     }
     if ('richText' in v) return v.richText.map((t) => t.text).join('');
     if ('text' in v) return String(v.text);
-    if ('error' in v) return '';
+    if ('error' in v) throw new Error('xlsx_formula');
+    return '';
   }
   return String(v).replace(/[\t\r\n]+/g, ' ');
 }
@@ -40,15 +45,17 @@ export async function xlsxToText(
   let rows = 0;
   let chars = 0;
 
-  sheets: for (const ws of wb.worksheets) {
+  for (const ws of wb.worksheets) {
     const lines: string[] = [];
     ws.eachRow({ includeEmpty: false }, (row) => {
-      if (rows >= limits.maxRows || chars >= limits.maxChars) return;
       const cells: string[] = [];
       row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-        if (colNumber > MAX_COLS) return;
+        if (colNumber > MAX_COLS) {
+          if (cell.value != null && !cell.isMerged) throw new Error('xlsx_limit');
+          return;
+        }
         // У объединённых ячеек значение хранится только в главной — остальные пропускаем
-        cells.push(cell.isMerged && cell.master !== cell ? '' : cellText(cell).trim());
+        cells.push(cell.isMerged && cell.master !== cell ? '' : cellText(cell).replace(/[\t\r\n]+/g, ' ').trim());
       });
       while (cells.length && !cells[cells.length - 1]) cells.pop();
       if (!cells.some(Boolean)) return;
@@ -56,11 +63,13 @@ export async function xlsxToText(
       lines.push(line);
       rows += 1;
       chars += line.length + 1;
+      if (rows > limits.maxRows || chars > limits.maxChars) throw new Error('xlsx_limit');
     });
     if (lines.length) out.push(`# Лист: ${ws.name}`, ...lines);
-    if (rows >= limits.maxRows || chars >= limits.maxChars) break sheets;
   }
 
   if (!rows) throw new Error('empty');
-  return out.join('\n').slice(0, limits.maxChars);
+  const text = out.join('\n');
+  if (text.length > limits.maxChars) throw new Error('xlsx_limit');
+  return text;
 }

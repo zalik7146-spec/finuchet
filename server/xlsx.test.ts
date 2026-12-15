@@ -63,14 +63,13 @@ test('пустая книга бросает empty', async () => {
   await expect(xlsxToText(buf)).rejects.toThrow('empty');
 });
 
-test('обрезка по maxRows', async () => {
+test('превышение maxRows не отправляет на распознавание обрезанную таблицу', async () => {
   const buf = await book((wb) => {
     const ws = wb.addWorksheet('Счёт');
     for (let i = 1; i <= 10; i++) ws.addRow([`строка ${i}`]);
   });
-  const text = await xlsxToText(buf, { maxRows: 3, maxChars: 100_000 });
-  expect(text).toContain('строка 3');
-  expect(text).not.toContain('строка 4');
+  await expect(xlsxToText(buf, { maxRows: 3, maxChars: 100_000 })).rejects.toThrow('xlsx_limit');
+  await expect(xlsxToText(buf, { maxRows: 10, maxChars: 32 })).rejects.toThrow('xlsx_limit');
 });
 
 test('защищённый паролем или старый .xls (контейнер CFB) — понятная причина', async () => {
@@ -112,5 +111,19 @@ test('широкие разреженные столбцы за пределам
     ws.getCell(1, 1).value = 'Мука';
     ws.getCell(1, 200).value = 'Хвост';
   });
-  expect(await xlsxToText(buf)).toBe('# Лист: Счёт\nМука');
+  await expect(xlsxToText(buf)).rejects.toThrow('xlsx_limit');
+});
+
+test('ставки из числовой ячейки и вычисленной формулы сохраняют проценты, включая 0%', async () => {
+  const buf = await book((wb) => {
+    const ws = wb.addWorksheet('УПД');
+    ws.addRow([0.1, 0, { formula: 'A1+0.12', result: 0.22 }, 0.22]);
+    for (const name of ['A1', 'B1', 'C1']) ws.getCell(name).numFmt = '0.00%';
+  });
+  expect(await xlsxToText(buf)).toContain('10%\t0%\t22%\t0.22');
+});
+
+test('формула без результата не подменяется пустым значением', async () => {
+  const buf = await book(wb => { wb.addWorksheet('Счёт').addRow(['Товар', {formula: '10*22'}]); });
+  await expect(xlsxToText(buf)).rejects.toThrow('xlsx_formula');
 });

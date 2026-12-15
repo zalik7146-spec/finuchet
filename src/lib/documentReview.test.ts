@@ -50,7 +50,8 @@ test('повтор номера и два разных количества в �
   expect(warnings.get('old')?.quantity).toBe(rows[0]);
   expect(warnings.get('next')?.quantity).toBeUndefined();
   expect([...invoicePriceWarnings(rows, [product], []).keys()]).toEqual(['old']);
-  expect(invoicePriceWarnings([{ ...rows[0], docUnit: 'кор' }], [product], []).size).toBe(0);
+  expect(invoicePriceWarnings([{ ...rows[0], docUnit: 'кор' }], [product], []).size).toBe(1);
+  expect(invoicePriceWarnings([{ ...rows[0], docUnit: 'кор', meta: { factor: 5, confirmed: true } }], [product], []).size).toBe(0);
 });
 
 test('после исправления суммы и привязки документ уходит из очереди', () => {
