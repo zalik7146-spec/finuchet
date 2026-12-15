@@ -1,0 +1,62 @@
+import { expect,test } from 'vitest';
+import { categoryByName, itemClassifier, uncategorized } from './itemCategories';
+import { allocateDocuments } from './allocation';
+import { priceExclusion } from './priceExclusions';
+import { exp } from './test-helpers';
+import type { ExpenseLine } from '../types';
+
+const row = (rawName:string, props:Partial<ExpenseLine> = {}):ExpenseLine => ({
+  id:rawName, expenseId:'e1', rawName, productId:null, docQuantity:1, docUnit:'шт', lineTotal:10, position:0, baseQuantity:1, ...props,
+});
+
+test.each([
+  ['Масло сливочное 82,5%', 'Молочные продукты'],
+  ['Масло подсолнечное','Масла растительные'],
+  ['Жировой продукт маргарин','Маргарины'],
+  ['Жир хлебопекарный','Хлебопекарные жиры'],
+  ['Этикетка масло сливочное','Этикетки и печать'],
+  ['70х210мм, продукт «Масло сливочное»','Этикетки и печать'],
+  ['Упаковка груза в коробку','Доставка и логистика'],
+  ['Организация авиаперевозки груза','Доставка и логистика'],
+  ['Короб 240×210×100','Упаковка'],
+  ['Плата за отопление','Коммунальные расходы'],
+  ['Ковролин в рулонах','Материалы для ремонта'],
+  ['Мука пшеничная в/с','Мука и смеси для выпечки'],
+  ['Филе ЦБ малое','Птица'],
+  ['Филе сельди','Рыба и морепродукты'],
+  ['Кофе зерновой','Бакалея'],
+  ['Перец сладкий меланж','Овощи, зелень и грибы'],
+  ['Меланж яичный','Яичные продукты'],
+  ['Бекон нарезка','Мясо и мясные изделия'],
+])('категория позиции %s', (rawName, category) => expect(categoryByName(row(rawName))).toBe(category));
+
+test('кубометры воды и энергии отделяем от питьевой воды в бутылках и от технических газов', () => {
+  for (const [name,unit] of [['Вода питьевая','м³'],['Тариф СН2','кВт·ч'],['Потребление','Гкал'],['Газ природный','куб. м']]) {
+    const item = row(name,{docUnit:unit});
+    expect(categoryByName(item)).toBe('Коммунальные расходы');
+    expect(priceExclusion(item)).toContain('Коммунальные');
+  }
+  for (const [name,unit,category] of [['Вода питьевая 19 л','шт','Вода и напитки'],['Аргон технический','м³','Технические газы'],['Банка стеклянная','шт','Упаковка']]) {
+    const item = row(name,{docUnit:unit});
+    expect(categoryByName(item)).toBe(category);
+    expect(priceExclusion(item)).toBeNull();
+  }
+});
+
+test('ручной выбор приоритетнее истории и правил, неоднозначная история не копируется', () => {
+  const historical = row('ТМ Альфа',{productId:'s', meta:{category:'Сырьё А'}});
+  const another = row('ТМ Бета',{productId:'s', meta:{category:'Сырьё Б'}});
+  const item = row('ТМ Ассорти',{productId:'s'});
+  expect(itemClassifier([], [historical])(item)).toEqual({category:'Сырьё А', categorySource:'history'});
+  expect(itemClassifier([], [historical])(another).category).toBe('Сырьё Б');
+  expect(itemClassifier([], [historical,another])(item).category).toBeUndefined();
+  expect(item.meta).toBeUndefined();
+});
+
+test('распределение смешанной накладной не меняет ни сумму, ни направление', () => {
+  const docs = [exp({amount: 30, categoryName:'Производство'})];
+  const rows = allocateDocuments(docs,[row('Мука'), row('Доставка'),row('А-80')]);
+  expect(rows.map(r=>r.category)).toEqual(['Мука и смеси для выпечки','Доставка и логистика',uncategorized]);
+  expect(rows.reduce((s,r)=>s+r.cents,0)).toEqual(3000);
+  expect(docs[0].categoryName).toBe('Производство');
+});

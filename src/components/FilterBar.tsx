@@ -10,11 +10,13 @@ export function FilterBar({
   categories,
   onChange,
   overview = false,
+  period = periodLabel(filter),
 }: {
   filter: Filter;
   categories: Category[];
   onChange: (f: Filter) => void;
   overview?: boolean;
+  period?: string;
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -66,10 +68,12 @@ export function FilterBar({
       <div className="relative min-w-0" ref={periodMenu}>
         {overview && <span className="overview-filter-label">Период</span>}
         <button className={overview ? 'btn w-full justify-between px-2.5' : 'btn gap-2'} aria-expanded={periodOpen} aria-haspopup="true"
-          title={overview ? periodLabel(filter) : undefined} onClick={() => setPeriodOpen((o) => !o)}>
+          title={period} onClick={() => setPeriodOpen((o) => !o)}>
           {!overview && <IconCalendar className="filter-calendar text-slate-500" />}
-          <span className="truncate">{PRESET_LABEL[filter.preset]}</span>
-          {!overview && <span className="filter-period-detail num hidden text-xs font-normal text-slate-500 sm:inline">{periodLabel(filter)}</span>}
+          <span className="truncate">
+            {overview && filter.preset === 'custom' && (filter.from || filter.to) ? period : PRESET_LABEL[filter.preset]}
+          </span>
+          {!overview && <span className="filter-period-detail num hidden text-xs font-normal text-slate-500 sm:inline">{period}</span>}
           <IconChevronDown className="shrink-0 text-slate-500" />
         </button>
         {periodOpen && (
@@ -119,12 +123,12 @@ export function FilterBar({
       </div>
 
       <label className={overview ? 'min-w-0' : 'min-w-0 flex-[1_1_13rem]'}>
-        {overview && <span className="overview-filter-label">Поставщик</span>}
+        {overview && <span className="overview-filter-label">Поиск</span>}
         <input
           type="search"
           className="field"
-          placeholder={overview ? 'Все поставщики' : 'Поиск по контрагенту'}
-          aria-label="Поиск по контрагенту"
+          placeholder="Поставщик, ИНН или документ"
+          aria-label="Поставщик, ИНН или документ"
           value={filter.search}
           onChange={(e) => onChange({ ...filter, search: e.target.value })}
         />

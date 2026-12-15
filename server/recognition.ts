@@ -41,21 +41,46 @@ function parseResponse(text?: string): { items: unknown[] } | undefined {
   }
 }
 
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function recognizeWithFallback(
   models: string[],
   generate: (model: string, signal: AbortSignal) => Promise<{ text?: string }>,
   log: (model: string, result: Failure | 'ok', ms: number, providerStatus?: number) => void,
   caller?: AbortSignal,
+  options?: { retryDelaysMs?: number[]; sleep?: (ms: number, signal?: AbortSignal) => Promise<void> },
 ) {
   const deadline = Date.now() + 82_000;
   const failures = new Set<Failure>();
-  for (const [index, model] of models.entries()) {
+  const retryDelaysMs = options?.retryDelaysMs ?? [1800, 3500];
+  const sleep = options?.sleep ?? defaultSleep;
+
+  const tryAttempt = async (model: string, maxTimeoutMs: number): Promise<
+    | { ok: true; data: { items: unknown[] } }
+    | { ok: false; failure: Failure; providerStatus?: number; stopAll: boolean }
+  > => {
     caller?.throwIfAborted();
     const remaining = deadline - Date.now();
-    if (remaining < 8_000) break;
+    if (remaining < 8_000) return { ok: false, failure: 'timeout', stopAll: true };
     const abort = new AbortController();
     const started = Date.now();
-    const timer = setTimeout(() => abort.abort(), Math.min(index === 0 ? 40_000 : 25_000, remaining));
+    const timer = setTimeout(() => abort.abort(), Math.min(maxTimeoutMs, remaining));
     let failure: Failure;
     let providerStatus: number | undefined;
     try {
@@ -64,7 +89,7 @@ export async function recognizeWithFallback(
       const parsed = parseResponse(response.text);
       if (parsed) {
         log(model, 'ok', Date.now() - started);
-        return parsed;
+        return { ok: true, data: parsed };
       }
       failure = 'bad_response';
     } catch (error) {
@@ -78,7 +103,46 @@ export async function recognizeWithFallback(
     log(model, failure, Date.now() - started, providerStatus);
     failures.add(failure);
     // A model-specific 403 can still be recovered by a backup model.
-    if (failure === 'setup' || (failure === 'credentials' && providerStatus !== 403)) break;
+    const stopAll = failure === 'setup' || (failure === 'credentials' && providerStatus !== 403);
+    return { ok: false, failure, providerStatus, stopAll };
+  };
+
+  let transientModels: string[] = [];
+  let abortedEarly = false;
+
+  for (const [index, model] of models.entries()) {
+    const res = await tryAttempt(model, index === 0 ? 40_000 : 25_000);
+    if (res.ok) return res.data;
+    if (res.stopAll) {
+      abortedEarly = true;
+      break;
+    }
+    if (res.failure === 'unavailable' || res.failure === 'upstream') {
+      transientModels.push(model);
+    }
+  }
+
+  if (!abortedEarly && transientModels.length > 0) {
+    for (const delay of retryDelaysMs) {
+      caller?.throwIfAborted();
+      const remaining = deadline - Date.now();
+      if (remaining < delay + 10_000 || transientModels.length === 0) break;
+      await sleep(delay, caller);
+      const nextTransientModels: string[] = [];
+      for (const model of transientModels.slice(0, 2)) {
+        const res = await tryAttempt(model, 25_000);
+        if (res.ok) return res.data;
+        if (res.stopAll) {
+          abortedEarly = true;
+          break;
+        }
+        if (res.failure === 'unavailable' || res.failure === 'upstream') {
+          nextTransientModels.push(model);
+        }
+      }
+      if (abortedEarly) break;
+      transientModels = nextTransientModels;
+    }
   }
 
   const priority: Failure[] = ['setup', 'bad_response', 'timeout', 'quota', 'request', 'unavailable', 'credentials', 'upstream', 'model'];

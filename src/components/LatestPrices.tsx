@@ -4,8 +4,8 @@ import type { PositionHistory } from '../lib/positionHistory';
 import { HistoryChart, PriceChange, priceDirection } from './PriceReport';
 import { Modal } from './ui';
 
-const filters = { all: 'Все', up: 'Подорожали', down: 'Подешевели' } as const;
-const pageSize = 3;
+const filters = { changes: 'Изменились', up: 'Подорожали', down: 'Подешевели', all: 'Все' } as const;
+const pageSize = 5;
 
 export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistory }: {
   series: PositionHistory[];
@@ -13,37 +13,48 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
   onOpenDocument: (id: string) => void;
   onOpenHistory: () => void;
 }) {
-  const [filter, setFilter] = useState<keyof typeof filters>('all');
+  const [chosen, setFilter] = useState<keyof typeof filters | null>(null);
+  const [category, setCategory] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const [selection, setSelection] = useState<{ seriesId: string; documentId: string } | null>(null);
-  const rows = useMemo(() => series.flatMap((position) => {
+  const purchases = useMemo(() => series.flatMap((position) => {
+    if (position.service) return [];
     let index = position.history.length - 1;
     while (index >= 0 && !documentIds.has(position.history[index].doc.id)) index--;
     if (index < 0) return [];
     const point = position.history[index];
     return [{ position, point, previous: position.history[index - 1], movement: priceDirection(point.delta) }];
-  }).sort((a, b) => {
-    const isChange = (movement: typeof a.movement) => movement === 'up' || movement === 'down';
-    return Number(isChange(b.movement)) - Number(isChange(a.movement)) ||
-      b.point.doc.date.localeCompare(a.point.doc.date) || b.point.doc.createdAt - a.point.doc.createdAt;
-  }), [series, documentIds]);
-  const counts = { all: rows.length, up: 0, down: 0 };
+  }).sort((a, b) =>
+    b.point.doc.date.localeCompare(a.point.doc.date) ||
+    b.point.doc.createdAt - a.point.doc.createdAt ||
+    a.position.name.localeCompare(b.position.name, 'ru'),
+  ), [series, documentIds]);
+  const categories = [...new Set(purchases.flatMap(r => r.point.category ? [r.point.category] : []))].sort((a,b) => a.localeCompare(b,'ru'));
+  const selectedCategory = categories.includes(category) ? category : '';
+  const rows = selectedCategory ? purchases.filter(r => r.point.category === selectedCategory) : purchases;
+  const counts = { all: rows.length, changes: 0, up: 0, down: 0 };
   const nameCounts = new Map<string, number>();
   for (const { movement, position } of rows) {
-    if (movement === 'up' || movement === 'down') counts[movement]++;
+    if (movement === 'up' || movement === 'down') { counts[movement]++; counts.changes++; }
     nameCounts.set(position.name, (nameCounts.get(position.name) ?? 0) + 1);
   }
-  const visible = filter === 'all' ? rows : rows.filter((row) => row.movement === filter);
+  const filter = chosen ?? (counts.changes ? 'changes' : 'all');
+  const visible = filter === 'all' ? rows : rows.filter(row => filter === 'changes'
+    ? row.movement === 'up' || row.movement === 'down' : row.movement === filter);
   const selected = selection && series.find((item) => item.id === selection.seriesId);
 
   return (
-    <section className="card min-w-0" aria-labelledby="latest-prices-title">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-        <div>
-          <h2 id="latest-prices-title" className="text-xl font-bold tracking-tight">Последние закупки</h2>
-          <p className="mt-0.5 text-sm text-slate-600">К предыдущей сопоставимой цене</p>
+    <section className="card latest-list min-w-0" aria-labelledby="latest-prices-title">
+      <header className="px-4 pt-4 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="latest-prices-title" className="text-xl font-bold tracking-tight">Изменения цен</h2>
+          {categories.length > 1 && <select className="field max-w-60" aria-label="Категория в изменениях цен" value={selectedCategory}
+            onChange={e => {setCategory(e.target.value); setLimit(pageSize); setFilter(null);}}>
+            <option value="">Все категории</option>
+            {categories.map(name => <option key={name}>{name}</option>)}
+          </select>}
         </div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Изменения в последних закупках">
+        <div className="latest-filter-row mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Изменения в последних закупках">
           {(Object.keys(filters) as (keyof typeof filters)[]).map((key) => (
             <button key={key} type="button" className="btn price-filter"
               aria-pressed={key === filter} onClick={() => { setFilter(key); setLimit(pageSize); }}>
@@ -51,10 +62,10 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
             </button>
           ))}
         </div>
-      </div>
+      </header>
       {visible.length > 0 ? <>
         <div className="latest-price-grid latest-price-heading" aria-hidden="true">
-          <span>Товар или услуга</span><span>Было → Стало</span><span>Изменение</span>
+          <span>Последняя закупка</span><span>Было → Стало</span><span>Разница</span>
         </div>
         <ul className="divide-y divide-line">
           {visible.slice(0, limit).map(({ position, point, previous }) => (
@@ -66,15 +77,23 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
                   <span className="block wrap-anywhere text-sm text-slate-600">
                     {formatDate(point.doc.date)} · {point.doc.vendor}
                   </span>
-                  {position.terms && (nameCounts.get(position.name) ?? 0) > 1 && <span className="block wrap-anywhere text-xs text-slate-600">{position.terms}</span>}
+                  {position.terms && ((nameCounts.get(position.name) ?? 0) > 1 || position.terms.includes('НДС')) && <span className="block wrap-anywhere text-xs text-slate-600">{position.terms}</span>}
                 </span>
                 <span className="latest-price-values text-left tabular-nums">
-                  {previous && <span className="text-sm text-slate-600">{priceText(previous.price)} → </span>}
-                  <strong className="text-base sm:text-lg">{priceText(point.price)}</strong>
-                  <span className="ml-1 text-sm text-slate-600">₽/{position.unit}</span>
+                  <span>
+                    {previous && <span className="text-sm text-slate-600">{priceText(previous.price)} → </span>}
+                    <strong className="text-base sm:text-lg">{priceText(point.price)}</strong>
+                    <span className="ml-1 text-sm text-slate-600">₽/{position.unit}</span>
+                  </span>
+                  {previous && (
+                    <span className="block text-xs text-slate-500">
+                      было {formatDate(previous.doc.date)}
+                      {previous.doc.vendor && previous.doc.vendor !== point.doc.vendor ? ` · ${previous.doc.vendor}` : ''}
+                    </span>
+                  )}
                 </span>
                 <span className="latest-price-status text-left text-sm">
-                  <PriceChange point={point} unit={position.unit} compact />
+                  <PriceChange point={point} unit={position.unit} compact amount />
                 </span>
                 <span className="latest-price-chevron grid size-8 place-items-center rounded-lg bg-blue-50 text-lg text-accent" aria-hidden="true">›</span>
               </button>

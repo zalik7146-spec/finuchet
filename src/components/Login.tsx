@@ -84,7 +84,7 @@ export function Login() {
             {error}
           </p>
         )}
-        <p className="mt-6 text-xs text-slate-400">Данные хранятся в облаке и доступны только вашему аккаунту.</p>
+        <p className="mt-6 text-xs text-slate-400">Данные хранятся в облаке и доступны участникам реестра.</p>
       </div>
     </main>
   );

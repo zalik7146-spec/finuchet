@@ -1,6 +1,7 @@
 import { lineSplitSuffix } from './splitExpense';
-import type { Category, DataStore, Expense, ExpenseLine, ExpenseLineInput, NewInvoiceProduct, PlannedPurchase, Product, PurchaseComment } from '../types';
+import type { Category, DataStore, Expense, ExpenseLine, ExpenseLineInput, NewInvoiceProduct, Product } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
+import { mergeAliasList } from './draftLines';
 import { pairKey } from './duplicates';
 
 const KEY = 'finuchet-demo-v1';
@@ -23,8 +24,6 @@ interface State {
   dismissals: string[];
   products: Product[];
   lines: ExpenseLine[];
-  plannedPurchases: PlannedPurchase[];
-  purchaseComments: PurchaseComment[];
   trips?: unknown[]; // Сохраняет записи из старых версий демо при обновлении других полей.
   seeded: boolean;
 }
@@ -45,13 +44,6 @@ function normalize(raw: Partial<State>): State {
     dismissals: raw.dismissals ?? [],
     products: raw.products ?? [],
     lines: raw.lines ?? [],
-    plannedPurchases: (raw.plannedPurchases ?? []).map((item) => ({
-      ...item,
-      group: item.group ?? '',
-      tags: item.tags ?? [],
-      dueDate: item.dueDate ?? null,
-    })),
-    purchaseComments: raw.purchaseComments ?? [],
     trips: raw.trips,
     seeded: raw.seeded ?? false,
   };
@@ -98,9 +90,7 @@ export function createLocalStore(): DataStore {
     const active = new Set(s.expenses.filter((e) => !e.archivedAt).map((e) => e.id));
     return s.lines.filter((l) => active.has(l.expenseId));
   });
-  const plannedPurchases = channel((s) => s.plannedPurchases);
-  const purchaseComments = channel((s) => s.purchaseComments);
-  const all = [categories, expenses, dismissals, products, lines, plannedPurchases, purchaseComments];
+  const all = [categories, expenses, dismissals, products, lines];
 
   const toLines = (expenseId: string, input: ExpenseLineInput[]): ExpenseLine[] => input.map((l) => ({ ...l, id: l.id ?? uid(), expenseId }));
   const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -178,27 +168,6 @@ export function createLocalStore(): DataStore {
     subscribeDismissals: (cb) => subscribe(dismissals, cb),
     subscribeProducts: (cb) => subscribe(products, cb),
     subscribeLines: (cb) => subscribe(lines, cb),
-    subscribePlannedPurchases: (cb) => subscribe(plannedPurchases, cb),
-    async addPlannedPurchase(input) {
-      commit({ ...state, plannedPurchases: [{ ...input, id: uid(), ordered: false }, ...state.plannedPurchases] });
-    },
-    async updatePlannedPurchase(id, patch) {
-      commit({ ...state, plannedPurchases: state.plannedPurchases.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
-    },
-    async deletePlannedPurchase(id) {
-      commit({
-        ...state,
-        plannedPurchases: state.plannedPurchases.filter((p) => p.id !== id),
-        purchaseComments: state.purchaseComments.filter((comment) => comment.purchaseId !== id),
-      });
-    },
-    subscribePurchaseComments: (id, cb) => subscribe(purchaseComments, (items) => cb(items.filter((item) => item.purchaseId === id))),
-    async addPurchaseComment(purchaseId, body) {
-      if (!state.plannedPurchases.some((item) => item.id === purchaseId)) throw new Error('Покупка удалена.');
-      const comment = { id: uid(), purchaseId, body, author: 'Вы', createdAt: Date.now() };
-      commit({ ...state, purchaseComments: [...state.purchaseComments, comment] });
-      return comment;
-    },
     async addExpenses(items, newProducts = []) {
       const now = Date.now();
       state = load();
@@ -282,6 +251,11 @@ export function createLocalStore(): DataStore {
     },
     async listLedgerAudit() { return []; },
     async hasOriginalReference(hash) { return load().expenses.some((expense) => expense.sourceHash === hash); },
+    async hasArchivedProductLines(productId) {
+      const current = load();
+      const archivedIds = new Set(current.expenses.filter((expense) => expense.archivedAt).map((expense) => expense.id));
+      return current.lines.some((line) => line.productId === productId && archivedIds.has(line.expenseId));
+    },
     async addCategory(data) {
       commit({
         ...state,
@@ -319,6 +293,14 @@ export function createLocalStore(): DataStore {
         throw new Error('Товар с таким названием уже есть.');
       }
       commit({ ...state, products: state.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
+    },
+    async appendProductAliases(id, aliases) {
+      if (!aliases.length) return;
+      const current = state.products.find((p) => p.id === id);
+      if (!current) return;
+      const merged = mergeAliasList(current.name, current.aliases, aliases);
+      if (!merged) return;
+      commit({ ...state, products: state.products.map((p) => (p.id === id ? { ...p, aliases: merged } : p)) });
     },
     async deleteProduct(id) {
       const used = state.lines.filter((l) => l.productId === id).length;
@@ -366,11 +348,16 @@ export function createLocalStore(): DataStore {
       state = load();
       const move = state.moves.find((m) => m.id === op);
       if (!move || move.undone) return;
+      checkActiveLines(move.rows);
       if (
-        move.rows.some((l) => !state.lines.some((x) => x.id === l.id && x.productId === move.dest)) ||
-        move.after.some((p) => JSON.stringify(p.aliases) !== JSON.stringify(state.products.find((x) => x.id === p.id)?.aliases))
+        move.rows.some((l) => {
+          const current = state.lines.find((x) => x.id === l.id);
+          const expected = { ...l, productId: move.dest, meta: { ...l.meta, confirmed: true } };
+          return JSON.stringify(current) !== JSON.stringify(expected);
+        }) ||
+        move.after.some((p) => JSON.stringify(p) !== JSON.stringify(state.products.find((x) => x.id === p.id)))
       )
-        throw new Error('Привязки уже изменились');
+        throw new Error('После переноса изменились строки или карточки. Сверьте данные перед отменой.');
       commit({
         ...state,
         lines: state.lines.map((l) => move.rows.find((r) => r.id === l.id) ?? l),
@@ -410,10 +397,6 @@ export function createLocalStore(): DataStore {
   return {
     ...store,
     init: write(store.init),
-    addPlannedPurchase: write(store.addPlannedPurchase),
-    updatePlannedPurchase: write(store.updatePlannedPurchase),
-    deletePlannedPurchase: write(store.deletePlannedPurchase),
-    addPurchaseComment: write(store.addPurchaseComment),
     addExpenses: write(store.addExpenses),
     updateExpense: write(store.updateExpense),
     setExpenseArchived: write(store.setExpenseArchived),
@@ -423,6 +406,7 @@ export function createLocalStore(): DataStore {
     setReceived: write(store.setReceived),
     addProduct: write(store.addProduct),
     updateProduct: write(store.updateProduct),
+    appendProductAliases: write(store.appendProductAliases),
     deleteProduct: write(store.deleteProduct),
     splitModel: write(store.splitModel),
     undoSplit: write(store.undoSplit),

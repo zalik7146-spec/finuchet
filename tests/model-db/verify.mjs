@@ -4,21 +4,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { verifyCurrentLedger } from './current.mjs';
 const scratch = mkdtempSync(join(tmpdir(), 'fin-model-test-'));
 const server = new Embedded({
   databaseDir: join(scratch, 'db'),
   user: 'postgres',
   password: 'local-test',
   port: 55539,
+  // Match Unicode product names consistently, including on Windows with a legacy code page.
+  initdbFlags: ['--encoding=UTF8', '--locale=C', '--locale-provider=builtin', '--builtin-locale=PG_UNICODE_FAST'],
+  postgresFlags: ['-h', '127.0.0.1', '-c', 'lc_messages=C'],
   persistent: false,
   onLog: () => {},
   onError: () => {},
 });
 await server.initialise();
 await server.start();
+const first = server.getPgClient('postgres', '127.0.0.1');
+const second = server.getPgClient('postgres', '127.0.0.1');
 try {
-  const first = server.getPgClient(),
-    second = server.getPgClient();
   await first.connect();
   await second.connect();
   const db = { exec: (sql) => first.query(sql), query: (sql, params) => first.query(sql, params) },
@@ -122,8 +126,9 @@ insert into expense_items(expense_id,product_id,raw_name,doc_unit,doc_quantity,b
   await db.exec(file('supabase/maintenance/undo-exact-models.sql'));
   await db.exec(file('supabase/maintenance/repair-exact-models.sql'));
   assert.equal((await db.query("select count(*)::int n from private.model_moves where job='exact-v1' and undone_at is null")).rows[0].n,0);
-  await first.end();
-  await second.end();
+  await first.query('create database ledger_test');
+  await verifyCurrentLedger(server.getPgClient('ledger_test', '127.0.0.1'));
 } finally {
+  await Promise.allSettled([first.end(), second.end()]);
   await server.stop();
 }

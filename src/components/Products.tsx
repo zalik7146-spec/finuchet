@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ProductSummary } from '../lib/prices';
-import { formatDate, formatRub } from '../lib/format';
+import { changeText, formatDate, formatRub, unitRub } from '../lib/format';
 
 type SortKey = 'name' | 'change' | 'total';
 
@@ -76,7 +76,7 @@ export function Products({
                     </button>
                     <span className="text-slate-400"> · {p.unit}</span>
                   </td>
-                  <td className="num px-4 py-2.5 text-right" data-label="Последняя цена">{last ? `${formatRub(last.unitPrice)}/${p.unit}` : '—'}</td>
+                  <td className="num px-4 py-2.5 text-right" data-label="Последняя цена">{last ? `${unitRub(last.unitPrice)}/${p.unit}` : '—'}</td>
                   <td className="px-4 py-2.5 text-[13px] text-slate-600" data-label="Поставщик">
                     {last ? (
                       <>
@@ -89,10 +89,10 @@ export function Products({
                   <td
                     data-label="Изменение"
                     className={`num px-4 py-2.5 text-right whitespace-nowrap ${
-                      changePct === null ? 'text-slate-400' : changePct > 1 ? 'text-warn' : changePct < -1 ? 'text-ok' : 'text-slate-600'
+                      changePct === null ? 'text-slate-500' : changePct > 0 ? 'text-warn' : changePct < 0 ? 'text-ok' : 'text-slate-600'
                     }`}
                   >
-                    {changePct === null ? '—' : `${changePct > 0 ? '+' : ''}${changePct.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`}
+                    {changePct === null ? '—' : changeText(changePct)}
                   </td>
                   <td className="num px-4 py-2.5 text-right" data-label="Куплено за период">
                     {boughtTotal > 0 || boughtQuantity > 0 || documentQuantities.length > 0 || missingQuantityCount > 0 ? (

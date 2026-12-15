@@ -95,3 +95,43 @@ export function recognitionBudget({ perHour = 30, concurrent = 2, now = Date.now
     },
   };
 }
+
+export function authFailureGuard({ maxFailures = 20, windowMs = 5 * 60_000, now = Date.now } = {}) {
+  const failures = new Map<string, { count: number; endsAt: number }>();
+  const maxIps = 2000;
+  return {
+    check(ip: string) {
+      if (!ip) return;
+      const time = now();
+      const current = failures.get(ip);
+      if (current && current.endsAt > time && current.count >= maxFailures) {
+        throw new HttpError(
+          429,
+          'auth_rate_limited',
+          'Слишком много неудачных попыток проверки доступа. Попробуйте позже.',
+          Math.ceil((current.endsAt - time) / 1000),
+        );
+      }
+    },
+    recordFailure(ip: string) {
+      if (!ip) return;
+      const time = now();
+      const current = failures.get(ip);
+      if (current && current.endsAt > time) {
+        current.count++;
+        return;
+      }
+      if (failures.size >= maxIps) {
+        for (const [key, entry] of failures) if (entry.endsAt <= time) failures.delete(key);
+        if (failures.size >= maxIps) {
+          const oldest = failures.keys().next().value;
+          if (oldest !== undefined) failures.delete(oldest);
+        }
+      }
+      failures.set(ip, { count: 1, endsAt: time + windowMs });
+    },
+    reset(ip: string) {
+      if (ip) failures.delete(ip);
+    },
+  };
+}

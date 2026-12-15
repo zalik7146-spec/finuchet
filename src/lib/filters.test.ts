@@ -116,6 +116,11 @@ test('кавычки и экранированные кавычки не раз�
   expect(applyFilter(documents, { ...f('all'), search: 'ООО "КАЗИНСКОЕ"' })).toEqual(documents.slice(0, 2));
 });
 
+test('поиск по ИНН не теряет ведущие нули и не соединяет разных поставщиков', () => {
+  const docs = [exp({ id: 'one', vendorInn: '0012345678' }), exp({ id: 'two', vendorInn: '9912345678' })];
+  expect(applyFilter(docs, { ...f('all'), search: '0012345678' })).toEqual([docs[0]]);
+});
+
 test('полные и сокращённые правовые формы группируются по оставшемуся названию', () => {
   const documents = [
     exp({ id: 'a', vendor: 'Общество с ограниченной ответственностью "СОФИЯ"', amount: 6593384 }),

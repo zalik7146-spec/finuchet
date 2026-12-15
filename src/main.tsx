@@ -10,6 +10,10 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
     return { failed: true };
   }
 
+  componentDidCatch(error: unknown, info: unknown) {
+    console.error('[AppErrorBoundary]', error, info);
+  }
+
   render() {
     if (!this.state.failed) return this.props.children;
     return (

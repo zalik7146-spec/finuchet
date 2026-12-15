@@ -6,29 +6,16 @@ export const VAT_LABEL = {
   none: 'Указано «без НДС»',
 } as const;
 
-export const FREIGHT_LABEL = {
-  included: 'Доставка входит в сумму строки',
-  excluded: 'Доставка оплачивается отдельно',
-  none: 'Расходов на доставку нет',
-} as const;
-
 export const validVatRate = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 
-export function priceTermsIssues(terms?: PriceTerms): string[] {
-  const issues: string[] = [];
-  if (!terms?.vat || !Object.hasOwn(VAT_LABEL, terms.vat)) issues.push('базу НДС');
-  if (terms?.vat !== 'none' && !validVatRate(terms?.vatRate)) issues.push('ставку НДС');
-  if (!terms?.freight || !Object.hasOwn(FREIGHT_LABEL, terms.freight)) issues.push('условия доставки');
-  if (!terms?.finalTotal) issues.push('итог после скидок');
-  return issues;
+export function priceTermsIssues(_terms?: PriceTerms): string[] {
+  return [];
 }
 
-/** Известные разные условия нельзя смешивать в одном ряду цен. */
+/** Разделяем только суммы до начисления НДС и итоговые суммы к оплате. */
 export function priceBasis(terms?: PriceTerms): string {
-  const vat = terms?.vat ?? '';
-  const rate = vat !== 'none' && validVatRate(terms?.vatRate) ? `@${terms.vatRate}` : '';
-  return `${vat}${rate}/${terms?.freight ?? ''}`;
+  return terms?.vat === 'net' ? 'net' : 'payable';
 }
 
 export function vatLabel(terms?: PriceTerms): string {
@@ -37,17 +24,6 @@ export function vatLabel(terms?: PriceTerms): string {
   return VAT_LABEL[terms.vat] + (rate ? ' · ' + rate : '');
 }
 
-export function freightLabel(terms?: PriceTerms): string {
-  return (terms?.freight && FREIGHT_LABEL[terms.freight]) || 'Доставка требует уточнения';
-}
-
 export function priceBasisLabel(basis = ''): string {
-  const [tax, freight] = basis.split('/');
-  const [vat, rate] = tax.split('@');
-  const terms: PriceTerms = {
-    vat: vat as PriceTerms['vat'],
-    vatRate: rate === undefined ? undefined : Number(rate),
-    freight: freight as PriceTerms['freight'],
-  };
-  return `${vatLabel(terms)} · ${freightLabel(terms)}`;
+  return basis === 'net' ? 'До начисления НДС' : 'Цена по счёту';
 }

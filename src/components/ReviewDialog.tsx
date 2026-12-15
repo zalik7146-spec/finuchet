@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Category, Draft, DraftLine, Expense, ExpenseLine, Product } from '../types';
 import { splitExpense, type SplitPlan } from '../lib/splitExpense';
 import { matchingModel } from '../lib/modelIdentity';
@@ -15,14 +15,14 @@ import { Label, Modal } from './ui';
 function dupFields(d: Draft): DupFields | null {
   const amount = parseAmount(d.amount);
   if (!(amount > 0) || !isValidIsoDate(d.date)) return null;
-  return { vendor: d.vendor, vendorInn: d.vendorInn, amount, date: d.date, documentNumber: d.documentNumber };
+  return { vendor: d.vendor, vendorInn: d.vendorInn, amount, date: d.date, documentNumber: d.documentNumber, importKey: d.importKey ?? d.key, sourceHash: d.sourceHash };
 }
 
-type Errors = Partial<Record<'vendor' | 'date' | 'amount' | 'categoryId', string>>;
+type Errors = Partial<Record<'vendor' | 'vendorInn' | 'date' | 'amount' | 'categoryId', string>>;
 
 function validate(d: Draft, categories: Category[]): Errors {
   const e: Errors = {};
-  if (d.vendorInn && !/^(?:\d{10}|\d{12})$/.test(d.vendorInn)) e.vendor = 'ИНН должен содержать 10 или 12 цифр';
+  if (d.vendorInn && !/^(?:\d{10}|\d{12})$/.test(d.vendorInn)) e.vendorInn = 'ИНН должен содержать 10 или 12 цифр';
   if (!d.vendor.trim()) e.vendor = 'Укажите контрагента';
   if (!isValidIsoDate(d.date)) e.date = 'Некорректная дата';
   const a = parseAmount(d.amount);
@@ -58,6 +58,8 @@ export function ReviewDialog({
   categories,
   products,
   renderLineHint,
+  lineCaution,
+  refreshLines,
   countPriceRises,
   expenses,
   savedLines,
@@ -73,23 +75,42 @@ export function ReviewDialog({
   products: Product[];
   /** Подсказка под позицией (сравнение цен). */
   renderLineHint?: (draft: Draft, line: DraftLine, product: Product | null) => ReactNode;
+  lineCaution: (draft: Draft, line: DraftLine) => string | undefined;
+  refreshLines: (draft: Draft) => DraftLine[];
   /** Сколько позиций дороже прошлой закупки — для сводки над таблицей. */
   countPriceRises?: (draft: Draft, lines: DraftLine[]) => number;
   /** Сохранённые расходы — для предупреждения о дублях. */
   expenses: Expense[];
   savedLines: ExpenseLine[];
   /** Отметка «Получено» у сохранённого расхода (режим редактирования). */
-  onToggleReceived?: (id: string, received: boolean) => void;
-  onSave: (drafts: Draft[]) => Promise<void>;
+  onToggleReceived?: (id: string, received: boolean) => Promise<boolean> | void;
+  onSave: (drafts: Draft[]) => Promise<string | undefined>;
   onClose: () => void;
 }) {
   const [drafts, setDrafts] = useState<Draft[]>(initial);
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
+  const savingRef = useRef(false);
   const [splitPlans, setSplitPlans] = useState<Record<string, SplitPlan>>({});
   const [viewing, setViewing] = useState<Expense | null>(null);
+  const receiptSyncId = useRef<string | null>(null);
+
+  useEffect(() => {
+    const syncId = receiptSyncId.current;
+    if (!syncId) return;
+    const updated = expenses.find((x) => x.id === syncId);
+    if (!updated?.version) return;
+    setDrafts((ds) =>
+      ds.map((d) => (d.id === syncId && d.expectedVersion !== updated.version ? { ...d, expectedVersion: updated.version } : d)),
+    );
+    receiptSyncId.current = null;
+  }, [expenses]);
 
   const patch = (key: string, p: Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...p } : d)));
+  const refresh = (key: string) => {
+    if (mode === 'new') setDrafts(docs => docs.map(d => d.key === key ? { ...d, lines: refreshLines(d) } : d));
+  };
   const remove = (key: string) => setDrafts((ds) => ds.filter((d) => d.key !== key));
   const add = () => setDrafts((ds) => [...ds, emptyDraft(categories[0]?.id ?? '')]);
 
@@ -116,27 +137,42 @@ export function ReviewDialog({
   const attention = drafts.filter((d) => d.sourceType !== 'manual' && d.aiConfidence !== 'high').length;
 
   const save = async () => {
+    if (savingRef.current) return;
+    setSaveError(undefined);
     setShowErrors(true);
-    if (hasErrors || !drafts.length || drafts.some((draft, i) => splitPlans[draft.key] && !splits[i])) return;
+    if (hasErrors || !drafts.length || drafts.some((draft, i) => splitPlans[draft.key] && !splits[i])) {
+      requestAnimationFrame(() => {
+        const field = document.querySelector<HTMLElement>('dialog[open] [data-state="bad"]');
+        const details = field?.closest('details');
+        if (details) details.open = true;
+        field?.focus({preventScroll:true});
+        field?.scrollIntoView({block:'center'});
+      });
+      return;
+    }
+    savingRef.current = true;
     setSaving(true);
     try {
-      await onSave(drafts.flatMap((draft, i) => splits[i] ?? [draft]));
+      const error = await onSave(drafts.flatMap((draft, i) => splits[i] ?? [draft]));
+      if (error) setSaveError(error);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const title = mode === 'edit' ? 'Расход' : 'Проверка перед сохранением';
-  const subtitle = mode === 'new' && attention > 0 ? `Требуют внимания: ${attention}` : undefined;
+  const subtitle = mode === 'new' && attention > 0 ? `Документов для сверки · ${attention}` : undefined;
 
   return (
     <Modal
       title={title}
       subtitle={subtitle}
-      onClose={onClose}
+      onClose={() => { if (!savingRef.current) onClose(); }}
       width={sourceFile ? 'max-w-[1640px]' : 'max-w-[1280px]'}
       footer={
         <>
+          {saveError && <p className="w-full text-sm font-semibold text-bad" role="alert">{saveError}</p>}
           <span className="mr-auto text-sm text-slate-600">
             Итого <span className="num font-semibold text-ink">{formatRub(total)}</span>
             {drafts.length > 1 && ` · ${drafts.length} поз.`}
@@ -256,16 +292,20 @@ export function ReviewDialog({
                       value={d.vendor}
                       maxLength={120}
                       onChange={(e) => patch(d.key, { vendor: e.target.value })}
+                      onBlur={() => refresh(d.key)}
                     />
                     {err.vendor && <span className="mt-1 block text-xs text-bad">{err.vendor}</span>}
                   </Label>
                   <Label text="ИНН поставщика" className="col-span-2 lg:col-span-3">
                     <input
-                      className="field"
+                      className="field num"
+                      data-state={state(err.vendorInn)}
                       value={d.vendorInn ?? ''}
                       maxLength={12}
-                      onChange={(e) => patch(d.key, { vendorInn: e.target.value.trim() })}
+                      onChange={(e) => patch(d.key, { vendorInn: e.target.value.replace(/\s+/g, '') })}
+                      onBlur={() => refresh(d.key)}
                     />
+                    {err.vendorInn && <span className="mt-1 block text-xs text-bad">{err.vendorInn}</span>}
                   </Label>
                   <Label text="Направление" className="col-span-2 lg:col-span-3">
                     <select
@@ -322,6 +362,8 @@ export function ReviewDialog({
                   focusLineId={focusLineId}
                   suggest={(line) => line.candidate || (mode === 'edit' ? matchingModel(line, d.vendor, d.vendorInn, products, savedLines, expenses)?.name : undefined)}
                   lines={d.lines}
+                  refresh={() => refresh(d.key)}
+                  caution={line => lineCaution(d,line)}
                   products={products}
                   amount={parseAmount(d.amount) || 0}
                   showErrors={showErrors}
@@ -385,14 +427,30 @@ export function ReviewDialog({
                         <span className="font-semibold text-ok">Получено</span>{' '}
                         <span className="num text-slate-600">{new Date(saved.receivedAt).toLocaleDateString('ru-RU')}</span>
                         {saved.receivedByEmail && <span className="text-slate-500"> · {saved.receivedByEmail}</span>}{' '}
-                        <button className="link ml-2" onClick={() => onToggleReceived(saved.id, false)}>
+                        <button
+                          className="link ml-2"
+                          onClick={() => {
+                            receiptSyncId.current = saved.id;
+                            void Promise.resolve(onToggleReceived(saved.id, false)).then((ok) => {
+                              if (ok === false) receiptSyncId.current = null;
+                            });
+                          }}
+                        >
                           Снять отметку
                         </button>
                       </span>
                     ) : (
                       <span className="text-[13px]">
                         <span className="font-semibold text-warn">Ожидает получения</span>{' '}
-                        <button className="link ml-2" onClick={() => onToggleReceived(saved.id, true)}>
+                        <button
+                          className="link ml-2"
+                          onClick={() => {
+                            receiptSyncId.current = saved.id;
+                            void Promise.resolve(onToggleReceived(saved.id, true)).then((ok) => {
+                              if (ok === false) receiptSyncId.current = null;
+                            });
+                          }}
+                        >
                           Отметить «Получено»
                         </button>
                       </span>

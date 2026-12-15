@@ -15,18 +15,19 @@ interface FormState {
 export function Categories({
   categories,
   expenses,
+  today = documentDay(),
   onSave,
   onDelete,
 }: {
   categories: Category[];
   expenses: Expense[];
+  today?: string;
   onSave: (data: { id?: string; name: string; color: string; monthlyBudget: number | null }) => Promise<boolean>;
   onDelete: (c: Category) => void;
 }) {
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const today = documentDay();
 
   /** Расход за текущий месяц и число заявок за всё время по каждому направлению. */
   const stats = useMemo(() => {

@@ -50,11 +50,27 @@ test('повтор номера и два разных количества в �
   expect(warnings.get('old')?.quantity).toBe(rows[0]);
   expect(warnings.get('next')?.quantity).toBeUndefined();
   expect([...invoicePriceWarnings(rows, [product], []).keys()]).toEqual(['old']);
-  expect(invoicePriceWarnings([{ ...rows[0], docUnit: 'кор' }], [product], []).size).toBe(0);
+  expect(invoicePriceWarnings([{ ...rows[0], docUnit: 'кор' }], [product], []).size).toBe(1);
+  expect(invoicePriceWarnings([{ ...rows[0], docUnit: 'кор', meta: { factor: 5, confirmed: true } }], [product], []).size).toBe(0);
 });
 
 test('после исправления суммы и привязки документ уходит из очереди', () => {
   const expenses = [exp({ id: 'fixed', amount: 50 })];
   const lines = [line('fixed')];
   expect(documentsForReview(expenses, lines, reconcileDocuments(expenses, lines))).toEqual([]);
+});
+
+test('1000× опечатка количества и разный пересчёт фасовки автоматически попадают в очередь сверки', () => {
+  const product = { id: 'item', name: 'Меланж', unit: 'кг' as const, aliases: [], createdAt: 0 };
+  const d1 = exp({ id: 'd1', amount: 185000 });
+  const d2 = exp({ id: 'd2', amount: 576000 });
+  const warnings = invoicePriceWarnings(
+    [
+      line('d1', { docQuantity: 1, baseQuantity: 1, lineTotal: 185000 }),
+      line('d2', { docQuantity: 3000, baseQuantity: 3000, lineTotal: 576000 }),
+    ],
+    [product],
+    [],
+  );
+  expect([...warnings.keys()].sort()).toEqual(['d1', 'd2']);
 });

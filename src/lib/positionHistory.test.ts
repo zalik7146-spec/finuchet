@@ -5,6 +5,7 @@ import { positionHistories } from './positionHistory';
 import { invoicePriceReport } from './invoicePrices';
 import { pricePoints } from './prices';
 import { allocateDocuments } from './allocation';
+import { invoicePriceWarnings } from './documentReview';
 
 const docs = [
   exp({ id: 'a', date: '2026-09-01' }),
@@ -27,6 +28,42 @@ test('each document is a point, including the same day, weighted duplicate rows,
   ]);
   const edited = positionHistories(rows.filter(l => l.expenseId !== 'c'), docs, [])[1];
   expect(edited.history.map(p => p.doc.id)).toEqual(['a', 'b', 'd']);
+});
+
+test('точный старый синоним и карточка товара дают общий график и одинаковое сравнение у поставщика', () => {
+  const flour: Product = { id:'f', name:'Мука пшеничная в/с', unit:'кг', aliases:['Мука в/с'], createdAt:0 };
+  const rows = [
+    line('a',100,2500,{rawName:'Мука в/с'}),
+    line('d',2,2800,{rawName:'Мука пшеничная в/с мешок 50 кг',productId:'f',docUnit:'меш',baseQuantity:100}),
+  ];
+  const documents = docs.map(doc => ({...doc, vendor:'Проверка'}));
+  const series = positionHistories(rows,documents,[flour]);
+  expect(series).toHaveLength(1);
+  expect(series[0].history[1]).toMatchObject({delta:3,percent:12});
+  const report = invoicePriceReport(rows,documents,new Set(['d']),[flour]);
+  expect(report.impacts).toHaveLength(1);
+  expect(report.impacts[0]).toMatchObject({amount:300,percent:12});
+  for (const patch of [{docUnit:'шт'},{meta:{sku:'99'}},{meta:{vat:'net' as const}}]) {
+    const changed = [{...rows[0],...patch},rows[1]];
+    expect(positionHistories(changed,documents,[flour])).toHaveLength(2);
+    expect(invoicePriceReport(changed,documents,new Set(['d']),[flour]).impacts).toHaveLength(0);
+  }
+  const altered = [{...rows[0],docQuantity:0.1}, rows[1]];
+  expect([...invoicePriceWarnings(altered,[flour],[],documents).keys()]).toEqual(['a','d']);
+  expect(positionHistories(altered,documents,[flour])).toHaveLength(0);
+  expect(invoicePriceReport(altered,documents,new Set(['d']),[flour]).impacts).toHaveLength(0);
+  const ambiguous = [flour,{...flour,id:'g',name:'Мука в/с другой марки'}];
+  expect(positionHistories(rows,documents,ambiguous)).toHaveLength(2);
+  expect(invoicePriceReport(rows,documents,new Set(['d']),ambiguous).impacts).toHaveLength(0);
+});
+
+test('цены за штуку с разным весом различимы и в тексте списка', () => {
+  const product: Product = { id:'p', name:'Какао', unit:'шт', aliases:[], createdAt:0 };
+  const rows = [line('a',1,20,{rawName:'Какао 250 г'}),line('b',1,30,{rawName:'Какао 500 г'})]
+    .map(l => ({...l,docUnit:'шт',productId:'p',baseQuantity:1}));
+  const groups = positionHistories(rows,docs,[product]);
+  expect(groups.map(g => g.terms).sort()).toEqual(['0,25 кг','0,5 кг']);
+  expect(groups.every(g => g.history[0].delta === null)).toBe(true);
 });
 
 test('services in legacy invoices connect to explicit service units, with incomplete documents excluded', () => {
@@ -89,9 +126,9 @@ test('расходы разных отправлений учитываются 
 
 test('confirmed packages converted into base units compare with the same catalogue position in kilograms', () => {
   const p: Product = { id: 'p', name: 'Огурцы', aliases: [], unit: 'кг', createdAt: 0 };
-  const meta = { confirmed: true, vat: 'gross', vatRate: 20, freight: 'included', finalTotal: true } as const;
+  const meta = { confirmed: true, vat: 'gross', vatRate: 20 } as const;
   const series = positionHistories([line('a', 2, 300, { productId: 'p', baseQuantity: 10, docUnit: 'кор', meta: { ...meta, factor: 5 } }),
-    line('b', 5, 120, { meta: { vat: 'gross', vatRate: 20, freight: 'included' } })], docs, [p]);
+    line('b', 5, 120, { meta: { vat: 'gross', vatRate: 20 } })], docs, [p]);
   expect(series).toHaveLength(1);
   expect(series[0].history[1]).toMatchObject({ price: 24, delta: -6, percent: -20 });
 });
@@ -131,4 +168,38 @@ test('trim lines in one document stay independent by marking including unlabeled
   expect(new Set(trims.map(s => s.family)).size).toBe(1);
   expect(new Map(trims.map(s => [s.marking, s.history[0].price]))).toEqual(new Map([['ОФ',395],['ФБ',375],['Без маркировки',395]]));
   expect(trims.every(s => s.history[0].delta === null)).toBe(true);
+});
+
+test('свежие сканы по товару из справочника сразу группируются с прошлыми ценами и фасовкой даже с частичными условиями', () => {
+  const flour: Product = { id: 'flour', name: 'Мука пшеничная в/с', unit: 'кг', aliases: [], createdAt: 0 };
+  const rows = [
+    line('a', 100, 2170, { rawName: 'Мука пшеничная хлебопекарная в/с', productId: 'flour', baseQuantity: 100 }),
+    line('d', 10, 12000, {
+      rawName: 'Мука «KOLOS» в/с мешок 50 кг',
+      productId: 'flour',
+      docUnit: 'меш',
+      baseQuantity: 500,
+      meta: { vat: 'gross', vatRate: 10, confirmed: false },
+    }),
+  ];
+  const series = positionHistories(rows, docs, [flour]);
+  expect(series).toHaveLength(1);
+  expect(series[0].name).toBe('Мука пшеничная в/с');
+  expect(series[0].unit).toBe('кг');
+  expect(series[0].history.map(p => [p.doc.id, p.price, p.delta])).toEqual([
+    ['a', 21.7, null],
+    ['d', 24, 2.3],
+  ]);
+});
+
+test('непересчитанная тара или конфликт модели не смешиваются с серией товара из справочника', () => {
+  const flour: Product = { id: 'flour', name: 'Мука пшеничная в/с', unit: 'кг', aliases: [], createdAt: 0 };
+  const rows = [
+    line('a', 100, 2170, { rawName: 'Мука пшеничная в/с', productId: 'flour', baseQuantity: 100 }),
+    line('b', 10, 5000, { rawName: 'Мука пшеничная в/с мешок', productId: 'flour', docUnit: 'меш', baseQuantity: 10 }),
+    line('c', 50, 1000, { rawName: 'Мука пшеничная 1 сорт', productId: 'flour', baseQuantity: 50 }),
+  ];
+  const series = positionHistories(rows, docs, [flour]);
+  expect(series.map(s => s.name)).toEqual(['Мука пшеничная 1 сорт', 'Мука пшеничная в/с']);
+  expect(series.every(s => s.history.length === 1)).toBe(true);
 });

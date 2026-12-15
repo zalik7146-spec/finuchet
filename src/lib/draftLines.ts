@@ -1,31 +1,62 @@
 import type { BaseUnit, DraftLine, ExpenseLine, ExpenseLineInput, Product } from '../types';
+import { packingFactor } from './packaging';
 import { validVatRate } from './priceTerms';
-import { parseAmount } from './format';
+import { decimalInput, parseAmount } from './format';
 
 const key = (s: string) => s.trim().toLowerCase();
 
 /** «500», «1 000,5» → число; пусто или не число → null. */
 export function parseQuantity(s: string): number | null {
-  const cleaned = s.replace(/[\s ]/g, '').replace(',', '.');
+  const cleaned = decimalInput(s);
   if (!/^\d+(\.\d{1,3})?$/.test(cleaned)) return null;
   const n = Number(cleaned);
-  return n > 0 ? n : null;
+  return n > 0 && n < 100_000_000_000 && Number.isSafeInteger(Math.round(n * 1000)) ? n : null;
 }
 
 export const quantityToInput = (n: number | null) => (n === null ? '' : String(n).replace('.', ','));
+
+/** «0,5», «1 000.25» → положительное число до 6 знаков после запятой; пусто или не число → null. */
+export function parseFactor(s: string): number | null {
+  const cleaned = decimalInput(s);
+  if (!/^\d+(\.\d{1,6})?$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return Number.isSafeInteger(Math.round(n * 1_000_000)) && n > 0 ? n : null;
+}
+
+/** «10», «20,5», «0» → ставка НДС 0..100%; пусто или не число → null. */
+export function parseVatRate(s: string): number | null {
+  const cleaned = decimalInput(s.trim().replace(/%$/u, ''));
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return validVatRate(n) ? n : null;
+}
 
 /** Цена за единицу по сумме строки; null, если количество не задано. */
 export function lineUnitPrice(l: DraftLine): number | null {
   const qty = parseQuantity(l.baseQuantity);
   const total = parseAmount(l.lineTotal);
   if (qty === null || !(total >= 0)) return null;
-  return Math.round((total / qty) * 10_000) / 10_000;
+  return Math.round(total * 100) * 10 / Math.round(qty * 1000);
 }
 
 /** Ошибки, без исправления которых позицию не сохранить. Нерешённая привязка к товару сюда не входит — см. lineWarning. */
 export function validateLine(l: DraftLine): string | null {
-  if (l.meta?.vatRate !== undefined && !validVatRate(l.meta.vatRate)) return 'Введите ставку НДС от 0 до 100%';
+  if (l.vatRateInput !== undefined) {
+    if (l.meta?.vat !== 'none' && l.vatRateInput.trim() !== '' && parseVatRate(l.vatRateInput) === null) {
+      return 'Введите ставку НДС от 0 до 100%';
+    }
+  } else if (l.meta?.vatRate !== undefined && !validVatRate(l.meta.vatRate)) {
+    return 'Введите ставку НДС от 0 до 100%';
+  }
+  if (l.factorInput !== undefined && l.factorInput.trim() !== '' && parseFactor(l.factorInput) === null) {
+    return 'Введите положительный коэффициент пересчёта';
+  }
   if (!l.rawName.trim()) return 'Укажите название позиции';
+  if (l.rawName.trim().length > 300) return 'Название позиции длиннее 300 символов';
+  if (l.newProduct && l.newProduct.name.trim().length > 120) return 'Название товара длиннее 120 символов';
+  if (l.docUnit.trim().length > 20) return 'Единица документа длиннее 20 символов';
+  if (!l.notGoods && l.docQuantity.trim() && parseQuantity(l.docQuantity) === null) return 'Количество в документе должно быть положительным, до трёх знаков после запятой';
+  if (!l.notGoods && l.baseQuantity.trim() && parseQuantity(l.baseQuantity) === null) return 'Количество для сравнения должно быть положительным, до трёх знаков после запятой';
   if (!(parseAmount(l.lineTotal) >= 0)) return 'Укажите сумму позиции';
   return null;
 }
@@ -34,6 +65,7 @@ export function validateLine(l: DraftLine): string | null {
 export function lineWarning(l: DraftLine): string | null {
   if (l.notGoods) return null;
   if (l.catalogIssue) return l.catalogIssue;
+  if (l.meta?.reviewPrice) return l.meta.reviewPrice;
   if (!l.productId && !l.newProduct?.name.trim()) return 'Для подтверждённого сравнения укажите товар';
   if (!l.productId && !l.newProduct?.unit) return 'Укажите единицу нового товара';
   if (parseQuantity(l.baseQuantity) === null) return 'Нет количества — цена за единицу не посчитается';
@@ -72,10 +104,24 @@ export function newProductsToCreate(lineGroups: DraftLine[][], products: Product
 export function draftLinesToInput(lines: DraftLine[], idByName: Map<string, string>): ExpenseLineInput[] {
   return lines.map((l, position) => {
     const productId = l.notGoods ? null : (l.productId ?? (l.newProduct?.unit ? (idByName.get(key(l.newProduct.name)) ?? null) : null));
+    const vatRate =
+      l.meta?.vat === 'none'
+        ? undefined
+        : l.vatRateInput !== undefined
+          ? (parseVatRate(l.vatRateInput) ?? undefined)
+          : l.meta?.vatRate;
+    const factor = l.factorInput !== undefined ? (parseFactor(l.factorInput) ?? undefined) : l.meta?.factor;
     return {
       id: l.savedId,
       position,
-      meta: { ...l.meta, service: l.notGoods, confirmed: !!productId && (l.meta?.confirmed === true || !!l.newProduct?.name.trim()) },
+      meta: {
+        ...l.meta,
+        vatRate,
+        factor,
+        service: l.notGoods,
+        reviewProduct: l.notGoods ? undefined : l.catalogIssue,
+        confirmed: !!productId && (l.meta?.confirmed === true || !!l.newProduct?.name.trim()),
+      },
       rawName: l.rawName.trim(),
       productId,
       docQuantity: parseQuantity(l.docQuantity),
@@ -101,11 +147,26 @@ export function aliasUpdates(inputs: ExpenseLineInput[][], products: Product[]):
   return out;
 }
 
+/** Объединяет существующие и новые алиасы без регистрозависимых дублей и в пределах лимита БД. */
+export function mergeAliasList(productName: string, existing: string[], incoming: string[], maxCount = 500): string[] | null {
+  const taken = new Set([key(productName), ...existing.map(key)]);
+  const added: string[] = [];
+  for (const raw of incoming) {
+    const cleaned = raw.trim();
+    const k = key(cleaned);
+    if (!k || taken.has(k) || existing.length + added.length >= maxCount) continue;
+    taken.add(k);
+    added.push(cleaned);
+  }
+  return added.length ? [...existing, ...added] : null;
+}
+
 /** Сохранённая позиция → строка черновика (при открытии расхода на редактирование). */
 export function lineToDraft(l: ExpenseLine): DraftLine {
   return {
     key: crypto.randomUUID(),
     savedId: l.id,
+    catalogIssue: l.meta?.reviewProduct,
     rawName: l.rawName,
     productId: l.productId,
     meta: l.meta,
@@ -120,18 +181,10 @@ export function lineToDraft(l: ExpenseLine): DraftLine {
 /** Подсказка для явной фасовки вроде «мешок 50 кг». Составные размеры требуют ручной сверки. */
 export function packingWarning(line: DraftLine, unit?: BaseUnit): string | null {
   if (line.notGoods || (unit !== 'кг' && unit !== 'л')) return null;
-  if (!/^(?:меш(?:ок|ка|ки)?|уп(?:ак(?:овка)?)?|кор(?:об(?:ка)?)?|бут(?:ылка)?|шт)\.?(?:\s|$)/iu.test(line.docUnit.trim())) return null;
   const count = parseQuantity(line.docQuantity);
   const quantity = parseQuantity(line.baseQuantity);
-  if (!count || !quantity) return null;
-  const description = line.rawName + ' ' + line.docUnit;
-  if (/\d(?:\s*[×xх*–—/-]\s*\d|\s+\d{3}(?!\d))/iu.test(description)) return null;
-  const sizes = [...description.matchAll(/(\d+(?:[,.]\d+)?)\s*(кг|г|мл|л)(?![\p{L}\d])/giu)];
-  if (sizes.length !== 1) return null;
-  const [, size, rawUnit] = sizes[0];
-  const metric = rawUnit.toLowerCase();
-  if ((metric === 'кг' || metric === 'г') !== (unit === 'кг')) return null;
-  const factor = Number(size.replace(',', '.')) / (metric === 'г' || metric === 'мл' ? 1000 : 1);
+  const factor = packingFactor(line.rawName, line.docUnit, unit);
+  if (!count || !quantity || !factor) return null;
   const expected = count * factor;
   if (!factor || Math.abs(expected - quantity) < 0.00051) return null;
   return `По фасовке ожидается ${expected.toLocaleString('ru-RU')} ${unit} (${count} × ${factor.toLocaleString('ru-RU')} ${unit}), указано ${line.baseQuantity} ${unit}`;

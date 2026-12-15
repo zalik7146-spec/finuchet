@@ -48,3 +48,23 @@ test('отклонённая пара не возвращается', () => {
   const b = exp({ id: 'b', documentNumber: '5' });
   expect(findDuplicatePairs([a, b], new Set([pairKey('a', 'b')]))).toEqual([]);
 });
+
+test('по ИНН узнаётся переименованный поставщик, совпадение обоих ключей не удваивает пару', () => {
+  const a = exp({id:'a',vendorInn:'1234567890',documentNumber:'№ 7'});
+  const b = {...a,id:'b',vendor:'Новое имя',documentNumber:'7'};
+  expect(findDuplicatePairs([a,b],new Set())).toHaveLength(1);
+  expect(findDuplicatePairs([a,{...b,vendor:a.vendor}],new Set())).toHaveLength(1);
+  expect(findDuplicatePairs([a,{...b,vendor:a.vendor,vendorInn:'1111111111'}],new Set())).toHaveLength(0);
+});
+
+test('части одного документа учитываются вместе, повторная загрузка не проходит под видом сохранения', async () => {
+  const {checkImport} = await import('./duplicates');
+  const a = exp({id:'a',documentNumber:'878',importKey:'file-0',sourceHash:'file'});
+  const b = {...a,id:'b',importKey:'file-0-line-split',amount:120};
+  expect(findDuplicatePairs([a,b],new Set())).toEqual([]);
+  expect(()=>checkImport([a,b],[])).not.toThrow();
+  expect(()=>checkImport([a,b],[a])).toThrow(/загружен/);
+  expect(()=>checkImport([{...a,importKey:'new-key',sourceHash:'other'}],[a])).toThrow(/уже есть/);
+  expect(()=>checkImport([a,{...a,importKey:'different'}],[])).toThrow(/уже есть/);
+  expect(isDuplicate(a,{...b,sourceHash:'different'})).toBe(true);
+});

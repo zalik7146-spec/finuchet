@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { formatDate, formatSignedRub } from '../lib/format';
+import { comparedPriceText, formatDate, formatSignedRub } from '../lib/format';
 import type { InvoicePriceImpact } from '../lib/invoicePrices';
 import { coverageStatus, type PriceCoverageRow } from '../lib/priceCoverage';
 import { summarizePriceImpacts, type PriceImpact, type PurchasePrice } from '../lib/prices';
 
 const pageSize = 15;
-const unitPrice = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const quantity = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 
 function DocumentLink({ point, open }: { point: PurchasePrice; open: (id: string) => void }) {
@@ -39,91 +38,77 @@ export function PriceImpactReport({
 }) {
   const [mode, setMode] = useState<'estimate' | 'confirmed'>('estimate');
   const [page, setPage] = useState(0);
+  const [includeFlat, setIncludeFlat] = useState(false);
   const estimated = mode === 'estimate';
   const rows: (PriceImpact | InvoicePriceImpact)[] = estimated ? estimates : confirmed;
   const eligibleCount = estimated ? estimateEligibleCount : confirmedEligibleCount;
   const { rise, fall, net, unchanged } = summarizePriceImpacts(rows);
-  const pages = Math.ceil(rows.length / pageSize);
+  const comparedLines = rows.reduce((n,r) => n + (r.current.lineIds?.length ?? 1), 0);
+  const shown = includeFlat ? rows : rows.filter(r => r.amount !== 0);
+  const pages = Math.ceil(shown.length / pageSize);
   const currentPage = Math.min(page, Math.max(0, pages - 1));
-  const visible = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
-  const unconfirmed = estimated ? estimates.filter((row) => row.termsUnconfirmed).length : 0;
+  const visible = shown.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
   return (
-    <section className="card min-w-0 space-y-4 p-3 sm:p-4" aria-label="Влияние цен за период">
+    <section className="card min-w-0 space-y-4 p-3 sm:p-4" aria-label="Разница в рублях за период">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Изменение затрат</h2>
+          <h2 className="text-xl font-bold tracking-tight">Разница из-за цен</h2>
           <p className="mt-0.5 text-sm text-slate-600">{period} (МСК)</p>
         </div>
         <div className="section-switch" role="group" aria-label="Метод сравнения">
-          <button className="section-option" aria-pressed={estimated} onClick={() => { setMode('estimate'); setPage(0); }}>Оценка по накладным</button>
-          <button className="section-option" aria-pressed={!estimated} onClick={() => { setMode('confirmed'); setPage(0); }}>Подтверждённое сравнение</button>
+          <button className="section-option" aria-pressed={estimated} onClick={() => { setMode('estimate'); setPage(0); }}>Тот же поставщик</button>
+          <button className="section-option" aria-pressed={!estimated} onClick={() => { setMode('confirmed'); setPage(0); }}>Все поставщики</button>
         </div>
       </div>
+      <p className="text-sm text-slate-600">Сравниваем стоимость текущего объёма по новым и прежним ценам. Плюс означает, что заплатили больше, минус — меньше.</p>
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 sm:gap-3">
-        {([['Итого', net], ['Подорожание', rise], ['Снижение цен', fall]] as const).map(([label, amount], index) => (
+        {([['Разница', net], ['Подорожало', rise], ['Подешевело', fall]] as const).map(([label, amount], index) => (
           <div className={`min-w-0 rounded-lg border border-line p-3 ${index === 0 ? 'col-span-2 bg-blue-50/65 sm:col-span-1' : ''}`} key={label}>
             <dt className="text-slate-600">{label}</dt>
             <dd className={`mt-1 wrap-anywhere text-xl font-bold tracking-tight tabular-nums ${index === 1 ? 'text-warn' : index === 2 ? 'text-ok' : ''}`}>{rows.length ? formatSignedRub(amount) : '—'}</dd>
           </div>
         ))}
       </dl>
-      <p className="text-sm text-slate-600">
-        С базой сравнения {rows.length} из {eligibleCount} допущенных строк · нулевой эффект у {unchanged}
-      </p>
-      {unconfirmed > 0 && <p className="text-sm text-warn">Сравнений с неподтверждёнными условиями в текущем документе или базе: {unconfirmed}.</p>}
-      {disputedCount > 0 && <p className="text-sm text-warn">Документов исключено из-за расхождения со строками: {disputedCount}.</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+        <span>Сравнили {comparedLines} из {coverage.length} строк · изменений {rows.length - unchanged}</span>
+        {unchanged > 0 && <label className="flex cursor-pointer items-center gap-2 py-1">
+          <input type="checkbox" className="size-4 accent-accent" checked={includeFlat}
+            onChange={e => { setIncludeFlat(e.target.checked); setPage(0); }} />Показать без изменений · {unchanged}
+        </label>}
+      </div>
+      {disputedCount > 0 && <p className="text-sm text-warn">Не сходятся суммы в документах · {disputedCount}</p>}
       {visible.length > 0 ? (
-        <div className="table-scroll adaptable-table-region rounded-lg border border-line" role="region" tabIndex={0} aria-label="Таблица влияния цен">
+        <div className="table-scroll adaptable-table-region rounded-lg border border-line" role="region" tabIndex={0} aria-label="Разница по товарам">
           <table className="adaptable-table w-full min-w-[690px] text-left text-sm">
             <thead className="table-head border-b border-line text-xs">
-              <tr><th scope="col" className="px-3 py-2.5">Позиция и текущий счёт</th><th scope="col" className="px-3 py-2.5">База сравнения</th><th scope="col" className="px-3 py-2.5 text-right">Влияние, ₽</th></tr>
+              <tr><th scope="col" className="px-3 py-2.5">Текущая закупка</th><th scope="col" className="px-3 py-2.5">Предыдущая цена</th><th scope="col" className="px-3 py-2.5 text-right">Разница, ₽</th></tr>
             </thead>
             <tbody>
               {visible.map((row) => {
                 const { product, current, previous, amount } = row;
                 const baseline = 'baselineRows' in row ? row.baselineRows : [previous];
                 const documents = [...new Map(baseline.map((point) => [point.expenseId, point])).values()];
-                const review = 'termsToReview' in row ? row.termsToReview : [];
-                const currentTerms = review.find(({ point }) => point.lineId === current.lineId);
                 return (
                   <tr className="border-b border-line align-top last:border-b-0" key={current.lineId ?? JSON.stringify([current.expenseId, current.productId])}>
                     <td className="table-row-main px-3 py-2.5">
                       <p className="font-semibold">{current.rawName || product.name}</p>
                       <DocumentLink point={current} open={onOpenDocument} />
-                      <p className="num text-xs">{quantity.format(current.quantity)} {product.unit} · {unitPrice.format(current.unitPrice)} ₽/{product.unit}</p>
-                      {currentTerms && (
-                        <div className="mt-1 text-xs text-warn">
-                          Проверьте {currentTerms.issues.join(', ')}
-                          {current.lineId && <button className="link block text-left" onClick={() => onEditLine(current.expenseId, current.lineId!)}>Открыть условия строки</button>}
-                        </div>
-                      )}
+                      <p className="mt-1 text-sm tabular-nums">{quantity.format(current.quantity)} {product.unit} × {comparedPriceText(current.unitPrice,previous.unitPrice)} ₽/{product.unit}</p>
+                      {current.basis === 'net' && <p className="text-xs text-slate-600">До начисления НДС</p>}
                     </td>
                     <td className="px-3 py-2.5" data-label="Предыдущая цена">
-                      <p className="num">{unitPrice.format(previous.unitPrice)} ₽/{product.unit}</p>
+                      <p className="num">{comparedPriceText(previous.unitPrice,current.unitPrice)} ₽/{product.unit}</p>
                       <ul className="text-xs">{documents.map((point) => <li key={point.expenseId}><DocumentLink point={point} open={onOpenDocument} /></li>)}</ul>
-                      {review.some(({ point }) => point.lineId !== current.lineId) && (
-                        <details className="mt-1 text-xs text-warn">
-                          <summary className="cursor-pointer">Условия базы требуют проверки</summary>
-                          <ul className="mt-1 space-y-1">
-                            {review.filter(({ point }) => point.lineId !== current.lineId).map(({ point, issues }) => (
-                              <li key={point.lineId}>
-                                <DocumentLink point={point} open={onOpenDocument} /> · проверьте {issues.join(', ')}
-                                {point.lineId && <button className="link block text-left" onClick={() => onEditLine(point.expenseId, point.lineId!)}>Открыть условия базы</button>}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      )}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums" data-label="Влияние">{formatSignedRub(amount)}</td>
+                    <td className={'px-3 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap ' + (amount > 0 ? 'text-warn' : amount < 0 ? 'text-ok' : '')} data-label="Разница">{formatSignedRub(amount)}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-      ) : <p className="text-sm text-slate-600">{eligibleCount ? 'За период есть подходящие строки, но для них нет более ранней сопоставимой цены.' : 'За период нет строк, подходящих для этого способа сравнения.'}</p>}
+      ) : <p className="text-sm text-slate-600">{rows.length ? 'По сопоставимым закупкам разницы нет.' : eligibleCount ? 'Нет предыдущих закупок с той же единицей и условиями.' : 'Нет подходящих строк за этот период.'}</p>}
       {pages > 1 && (
         <div className="flex items-center justify-between text-sm">
           <button className="btn" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Назад</button>
@@ -135,11 +120,11 @@ export function PriceImpactReport({
         <summary className="cursor-pointer font-semibold">Как считается</summary>
         <p className="mt-2 text-slate-600">
           {estimated
-            ? 'База — средняя цена за последний более ранний день у того же поставщика. Средняя взвешена по количеству. Для вывода об экономии нужны сопоставимые условия и подтверждённая закупка.'
-            : 'База — последняя сопоставимая закупка этой модели по предприятию, включая закупки у других поставщиков.'}
-          {' '}Влияние строки = её сумма − количество × цена базы. Базовые счета могут быть старше выбранного периода.
+            ? 'Для каждой строки берём среднюю цену того же товара у этого поставщика за предыдущий день закупки. Общую сумму делим на общее количество.'
+            : 'Объединяем одинаковые позиции в накладной. Сравниваем с последней накладной на этот товар за более раннюю дату у любого поставщика.'}
+          {' '}Разницу цен умножаем на купленное количество. Предыдущая закупка может быть до начала периода.
         </p>
-        <p className="mt-2 text-slate-600">Всего строк: {coverage.length} · допущено к оценке: {estimateEligibleCount} · с базой: {estimates.length} · подтверждено: {confirmed.length}</p>
+        <p className="mt-2 text-slate-600">В расчёте {eligibleCount} подходящих строк. Без предыдущей цены · {Math.max(0, eligibleCount - comparedLines)}.</p>
       </details>
       <CoverageList key={mode} coverage={coverage} estimated={estimated} onOpenDocument={onOpenDocument} onEditLine={onEditLine} />
     </section>

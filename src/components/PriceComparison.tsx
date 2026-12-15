@@ -1,6 +1,6 @@
 import type { PriceImpact } from '../lib/prices';
 import type { InvoicePriceImpact } from '../lib/invoicePrices';
-import { formatDate, formatRub } from '../lib/format';
+import { changeText, comparedPriceText, formatDate, formatRub, formatSignedRub } from '../lib/format';
 import { priceBasisLabel } from '../lib/priceTerms';
 import { Modal } from './ui';
 
@@ -20,16 +20,16 @@ export function PriceComparison({ change, onClose, onOpenDocument }: {
             <p>
               {p.vendor} · {formatDate(p.date)}{(!baseline || i === 1) && p.documentNumber && ` · № ${p.documentNumber}`}
             </p>
-            <p className="my-2">{p.rawName}</p>
+            <p className="my-2">{p.rawName || product.name}</p>
             <p>
-              {baseline && i === 0 ? `За день · ${p.quantity} ${product.unit}` : `В документе · ${p.docQuantity} ${p.docUnit}`} · {formatRub(p.totalCents / 100)}
+              {baseline && i === 0 ? `За день · ${p.quantity} ${product.unit}` : p.docQuantity && p.docUnit
+                ? `В документе · ${p.docQuantity} ${p.docUnit}` : `Всего · ${p.quantity} ${product.unit}`} · {formatRub(p.totalCents / 100)}
             </p>
             <p>
-              {baseline ? 'Цена' : 'Цена в базовой единице'} · {p.unitPrice.toLocaleString('ru-RU', { maximumFractionDigits: 6 })} ₽/{product.unit}
+              Цена · {comparedPriceText(p.unitPrice,i ? previous.unitPrice : current.unitPrice)} ₽/{product.unit}
             </p>
             <p>
               {priceBasisLabel(p.basis)}
-              {!baseline && ' · после скидок'}
             </p>
             {onOpenDocument && (baseline && i === 0 ? baseline : [p]).map((source) => (
               <button className="link block text-left text-sm" key={source.lineId ?? source.expenseId} onClick={() => onOpenDocument(source.expenseId)}>
@@ -39,8 +39,8 @@ export function PriceComparison({ change, onClose, onOpenDocument }: {
           </section>
         ))}
         <p className="font-semibold sm:col-span-2">
-          {baseline ? 'Оценка влияния цены' : 'Изменение затрат'} · {formatRub(amount)} ·{' '}
-          {percent === null ? 'процент не определён' : percent.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + '%'}
+          Разница из-за цены · {formatSignedRub(amount)} ·{' '}
+          {percent === null ? 'процент не определён' : changeText(percent)}
         </p>
       </div>
     </Modal>

@@ -1,5 +1,19 @@
 import { expect, test } from 'vitest';
-import { displayFileName, documentDay, isValidIsoDate, parseAmount } from './format';
+import { changeText, comparedPriceText, displayFileName, documentDay, isValidIsoDate, parseAmount, unitRub } from './format';
+
+test('малые изменения и цены единицы не показываются как ноль', () => {
+  expect(unitRub(0.00001)).toBe('0,00001 ₽');
+  expect(changeText(0.005)).toBe('+0,005%');
+  expect(changeText(-0.005, false)).toBe('0,005%');
+  expect(changeText(0)).toBe('0%');
+  expect(comparedPriceText(12.345671,12.345672)).not.toBe(comparedPriceText(12.345672,12.345671));
+  expect(comparedPriceText(0.00001,0.00001)).toBe('0,00001');
+});
+
+test('пробелы разделяют только группы тысяч, знак рубля допустим после суммы', () => {
+  for (const raw of ['12 ₽ 34', '1 23', '15\n200', '30\t000', '0,1 0', '2 000 00']) expect(parseAmount(raw)).toBeNaN();
+  for (const raw of ['1 000,55 ₽','1\u00a0000.55', '1\u202f000,55']) expect(parseAmount(raw)).toBe(1000.55);
+});
 
 test('служебное имя файла (uuid) скрывается', () => {
   expect(displayFileName('9c09d0e9-200d-4c44-a2ff-ac5cde0b0d60.jpg')).toBe('');

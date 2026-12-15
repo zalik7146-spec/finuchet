@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { AppUser, BaseUnit, Category, DataStore, Expense, ExpenseInput, ExpenseLine, ExpenseLineInput, LedgerAuditEntry, LedgerRole, PlannedPurchase, Product, PurchaseComment } from '../types';
+import type { AppUser, BaseUnit, Category, DataStore, Expense, ExpenseInput, ExpenseLine, ExpenseLineInput, LedgerAuditEntry, LedgerRole, Product } from '../types';
 import { DEFAULT_CATEGORIES } from './defaults';
+import { mergeAliasList } from './draftLines';
 import { pairKey } from './duplicates';
 import { reloadQueue } from './reloadQueue';
 
@@ -281,47 +282,7 @@ const EXPENSE_COLUMNS: Record<Exclude<keyof ExpenseInput, 'lines'>, string> = {
 };
 
 const toExpenseRow = ({ lines: _lines, ...e }: Partial<ExpenseInput>) =>
-  Object.fromEntries(Object.entries(e).map(([k, v]) => [EXPENSE_COLUMNS[k as Exclude<keyof ExpenseInput, 'lines'>], v]));
-
-interface PlannedPurchaseRow {
-  id: string;
-  title: string;
-  ordered: boolean;
-  purchase_group: string;
-  tags: string[];
-  due_date: string | null;
-}
-
-const toPlannedPurchase = (row: PlannedPurchaseRow): PlannedPurchase => ({
-  id: row.id,
-  title: row.title,
-  ordered: row.ordered,
-  group: row.purchase_group ?? '',
-  tags: row.tags ?? [],
-  dueDate: row.due_date ?? null,
-});
-
-const toPlannedPurchaseRow = ({ group, dueDate, ...rest }: Partial<Omit<PlannedPurchase, 'id'>>) => ({
-  ...rest,
-  ...(group !== undefined ? { purchase_group: group } : {}),
-  ...(dueDate !== undefined ? { due_date: dueDate } : {}),
-});
-
-interface PurchaseCommentRow {
-  id: string;
-  purchase_id: string;
-  body: string;
-  author_email: string;
-  created_at: string;
-}
-
-const toPurchaseComment = (row: PurchaseCommentRow): PurchaseComment => ({
-  id: row.id,
-  purchaseId: row.purchase_id,
-  body: row.body,
-  author: row.author_email,
-  createdAt: Date.parse(row.created_at),
-});
+  Object.fromEntries(Object.entries(e).filter(([k]) => Object.hasOwn(EXPENSE_COLUMNS, k)).map(([k, v]) => [EXPENSE_COLUMNS[k as Exclude<keyof ExpenseInput, 'lines'>], v]));
 
 const PAGE = 1000;
 
@@ -408,9 +369,6 @@ export function createCloudStore(uid: string, email: string): DataStore {
   );
   const productsFeed = tableFeed<ProductRow, Product[]>('products', ['name'], (rows) => rows.map(toProduct));
   const linesFeed = tableFeed<LineRow, ExpenseLine[]>('expense_items', ['expense_id', 'position', 'id'], (rows) => rows.map(toLine));
-  const plannedPurchasesFeed = tableFeed<PlannedPurchaseRow, PlannedPurchase[]>('planned_purchases', ['created_at', 'id'], (rows) =>
-    rows.reverse().map(toPlannedPurchase),
-  );
   const loadCategories = categoriesFeed.reload;
   const loadExpenses = expensesFeed.reload;
 
@@ -450,65 +408,6 @@ export function createCloudStore(uid: string, email: string): DataStore {
     subscribeDismissals: dismissalsFeed.subscribe,
     subscribeProducts: productsFeed.subscribe,
     subscribeLines: linesFeed.subscribe,
-    subscribePlannedPurchases: plannedPurchasesFeed.subscribe,
-    async addPlannedPurchase(input) {
-      check(await sb.from('planned_purchases').insert(toPlannedPurchaseRow(input)));
-      await plannedPurchasesFeed.reload();
-    },
-    async updatePlannedPurchase(id, patch) {
-      check(await sb.from('planned_purchases').update(toPlannedPurchaseRow(patch)).eq('id', id).select('id').single());
-      await plannedPurchasesFeed.reload();
-    },
-    async deletePlannedPurchase(id) {
-      check(await sb.from('planned_purchases').delete().eq('id', id));
-      await plannedPurchasesFeed.reload();
-    },
-    subscribePurchaseComments(purchaseId, cb, onError) {
-      let active = true;
-      let request = 0;
-      const reload = async () => {
-        const current = ++request;
-        const comments: PurchaseComment[] = [];
-        for (let from = 0; ; from += PAGE) {
-          const { data, error } = await sb
-            .from('planned_purchase_comments')
-            .select('*')
-            .eq('purchase_id', purchaseId)
-            .order('created_at')
-            .order('id')
-            .range(from, from + PAGE - 1);
-          if (!active || current !== request) return;
-          if (error) return onError(error);
-          comments.push(...(data as PurchaseCommentRow[]).map(toPurchaseComment));
-          if (data.length < PAGE) break;
-        }
-        cb(comments);
-      };
-      const commentsChannel = sb
-        .channel(`purchase-comments-${uid}-${purchaseId}-${crypto.randomUUID()}`)
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'planned_purchase_comments',
-            filter: `purchase_id=eq.${purchaseId}`,
-          },
-          () => void reload(),
-        )
-        .subscribe((status) => {
-          if (status === 'SUBSCRIBED') void reload();
-        });
-      void reload();
-      return () => {
-        active = false;
-        void sb.removeChannel(commentsChannel);
-      };
-    },
-    async addPurchaseComment(purchaseId, body) {
-      const { data } = check(await sb.from('planned_purchase_comments').insert({ purchase_id: purchaseId, body }).select('*').single());
-      return toPurchaseComment(data as PurchaseCommentRow);
-    },
     async addExpenses(items, newProducts = []) {
       check(await sb.rpc('save_invoice_batch', {
         items: items.map((it) => ({ ...toExpenseRow(it), lines: it.lines?.map(toLineRow) ?? [] })),
@@ -553,6 +452,15 @@ export function createCloudStore(uid: string, email: string): DataStore {
     async hasOriginalReference(hash) {
       const { data } = check(await sb.from('expenses').select('id').eq('source_hash', hash).limit(1));
       return !!data?.length;
+    },
+    async hasArchivedProductLines(productId) {
+      const { data, error } = await sb.rpc('product_has_archived_lines', { target_product: productId });
+      if (error) {
+        const code = (error as { code?: string }).code;
+        if (code === 'PGRST202' || code === '42883') return false;
+        throw error;
+      }
+      return Boolean(data);
     },
     async addCategory(data) {
       check(
@@ -609,6 +517,16 @@ export function createCloudStore(uid: string, email: string): DataStore {
           .update({ ...patch, ...(patch.name !== undefined ? { name: patch.name.trim() } : {}) })
           .eq('id', id),
       );
+      await productsFeed.reload();
+    },
+    async appendProductAliases(id, aliases) {
+      if (!aliases.length) return;
+      const { data } = check(await sb.from('products').select('name, aliases').eq('id', id).maybeSingle());
+      if (!data) return;
+      const row = data as { name: string; aliases: string[] | null };
+      const merged = mergeAliasList(row.name, row.aliases ?? [], aliases);
+      if (!merged) return;
+      check(await sb.from('products').update({ aliases: merged }).eq('id', id));
       await productsFeed.reload();
     },
     async deleteProduct(id) {

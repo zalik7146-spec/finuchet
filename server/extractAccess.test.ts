@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { recognitionBudget, recognitionMember } from './extractAccess';
+import { authFailureGuard, recognitionBudget, recognitionMember } from './extractAccess';
 
 const signal = new AbortController().signal;
 const cloud = { url: 'https://test.example', key: 'public-key', localOnly: false };
@@ -36,4 +36,21 @@ test('квота измеряется по аккаунту, операции о
   limits.charge('second');
   time += 60 * 60_000;
   limits.charge('first');
+});
+
+test('защита от перебора токенов блокирует IP после серии неудачных попыток и сбрасывается при успехе', () => {
+  let time = 0;
+  const guard = authFailureGuard({ maxFailures: 2, windowMs: 60_000, now: () => time });
+  guard.check('1.2.3.4');
+  guard.recordFailure('1.2.3.4');
+  guard.check('1.2.3.4');
+  guard.recordFailure('1.2.3.4');
+  expect(() => guard.check('1.2.3.4')).toThrow('Слишком много неудачных попыток');
+  guard.check('5.6.7.8');
+  time += 60_000;
+  guard.check('1.2.3.4');
+  guard.recordFailure('1.2.3.4');
+  guard.reset('1.2.3.4');
+  guard.recordFailure('1.2.3.4');
+  guard.check('1.2.3.4');
 });

@@ -17,14 +17,10 @@ export interface PriceTerms {
   /** База суммы строки. «none» — в документе явно указано «без НДС». */
   vat?: 'gross' | 'net' | 'none';
   vatRate?: number;
-  freight?: 'included' | 'excluded' | 'none';
-  finalTotal?: boolean;
 }
 
-/** Условия из OCR требуют отдельной проверки человеком. */
-export interface RecognizedPriceTerms extends Omit<PriceTerms, 'finalTotal'> {
-  discount?: 'applied' | 'none';
-}
+/** Условия из OCR. */
+export type RecognizedPriceTerms = PriceTerms;
 
 /** Строка документа. Услуги помечаются явно, у товара может не быть привязки. */
 export interface LineMeta extends PriceTerms {
@@ -34,12 +30,17 @@ export interface LineMeta extends PriceTerms {
     docUnit: string;
     baseQuantity: number | null;
     lineTotal: number;
+    unitPrice?: number;
     priceTerms?: RecognizedPriceTerms;
   };
   confirmed?: boolean;
   service?: boolean;
   sku?: string;
   category?: string;
+  categorySource?: 'manual' | 'history' | 'rule';
+  /** Неоднозначная строка не становится источником цены при сохранении расхода. */
+  reviewProduct?: string;
+  reviewPrice?: string;
   factor?: number;
   /** Явно проверенное название для истории цены. Исходная строка остаётся в rawName. */
   priceName?: string;
@@ -120,6 +121,8 @@ export interface LedgerAuditEntry {
 
 /** Редактируемая строка документа на экране проверки. Числа — строками, как их вводит пользователь. */
 export interface DraftLine {
+  /** Только для черновика. Повторить автоподбор при исправлении исходных реквизитов. */
+  catalogContext?: string;
   candidate?: string;
   catalogIssue?: string;
   savedId?: string;
@@ -134,6 +137,8 @@ export interface DraftLine {
   docUnit: string;
   baseQuantity: string;
   lineTotal: string;
+  factorInput?: string;
+  vatRateInput?: string;
 }
 
 /** Редактируемый черновик на экране проверки. */
@@ -178,26 +183,6 @@ export interface AppUser {
   email: string;
 }
 
-export interface PlannedPurchaseInput {
-  title: string;
-  group: string;
-  tags: string[];
-  dueDate: string | null;
-}
-
-export interface PlannedPurchase extends PlannedPurchaseInput {
-  id: string;
-  ordered: boolean;
-}
-
-export interface PurchaseComment {
-  id: string;
-  purchaseId: string;
-  body: string;
-  author: string;
-  createdAt: number;
-}
-
 export interface SplitRequest {
   op: string;
   src: string;
@@ -214,12 +199,6 @@ export interface DataStore {
   splitModel(request: SplitRequest): Promise<void>;
   undoSplit(op: string): Promise<void>;
   modelMoves(id: string): Promise<ModelMove[]>;
-  subscribePlannedPurchases(cb: (items: PlannedPurchase[]) => void, onError: (e: unknown) => void): () => void;
-  addPlannedPurchase(input: PlannedPurchaseInput): Promise<void>;
-  updatePlannedPurchase(id: string, patch: Partial<Omit<PlannedPurchase, 'id'>>): Promise<void>;
-  deletePlannedPurchase(id: string): Promise<void>;
-  subscribePurchaseComments(purchaseId: string, cb: (items: PurchaseComment[]) => void, onError: (error: unknown) => void): () => void;
-  addPurchaseComment(purchaseId: string, body: string): Promise<PurchaseComment>;
   /** Создаёт базовые направления при первом входе. */
   init(): Promise<LedgerRole>;
   subscribeCategories(cb: (items: Category[]) => void, onError: (e: unknown) => void): () => void;
@@ -230,6 +209,7 @@ export interface DataStore {
   listArchivedExpenses(page?: number): Promise<Expense[]>;
   listLedgerAudit(): Promise<LedgerAuditEntry[]>;
   hasOriginalReference(hash: string): Promise<boolean>;
+  hasArchivedProductLines(productId: string): Promise<boolean>;
   addCategory(data: { name: string; color: string; monthlyBudget: number | null }): Promise<void>;
   /** При переименовании обновляет и денормализованное название в расходах. */
   updateCategory(id: string, patch: { name?: string; color?: string; monthlyBudget?: number | null }): Promise<void>;
@@ -243,6 +223,7 @@ export interface DataStore {
   subscribeLines(cb: (items: ExpenseLine[]) => void, onError: (e: unknown) => void): () => void;
   addProduct(p: { name: string; unit: BaseUnit; aliases?: string[] }): Promise<Product>;
   updateProduct(id: string, patch: { name?: string; unit?: BaseUnit; aliases?: string[] }): Promise<void>;
+  appendProductAliases(id: string, aliases: string[]): Promise<void>;
   deleteProduct(id: string): Promise<void>;
   /** Переносит позиции и алиасы товара fromId в intoId и удаляет fromId. */
   mergeProducts(fromId: string, intoId: string): Promise<void>;

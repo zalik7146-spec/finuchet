@@ -1,4 +1,6 @@
-import { conflictingProductIds, unitName } from './modelIdentity';
+import { priceText } from './format';
+import { quantityIssue } from './packaging';
+import { conflictingProductIds, priceVariant, unitName } from './modelIdentity';
 import { priceBasis } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
 import { priceExclusion } from './priceExclusions';
@@ -6,6 +8,8 @@ import type { Expense, ExpenseLine, Product } from '../types';
 
 export interface PricePoint {
   lineId?: string;
+  lineIds?: string[];
+  variant?: string;
   rawName?: string;
   docUnit?: string;
   docQuantity?: number | null;
@@ -40,73 +44,54 @@ export function priceTotal(value: number) {
 }
 
 /** Одна средневзвешенная цена товара на документ. Неполную партию нельзя оценить целиком. */
-export function pricePoints(lines: ExpenseLine[], expenses: Expense[]): PurchasePrice[] {
-  type Batch = { quantityMillis: number; totalCents: number; complete: boolean };
-  const verified: PurchasePrice[] = [];
-  const documents = new Map(expenses.map((e) => [e.id, e]));
+export function pricePoints(lines: ExpenseLine[], expenses: Expense[], products: Product[] = []): PurchasePrice[] {
+  const documents = new Map(expenses.map(e => [e.id, e]));
+  const catalog = new Map(products.map(p => [p.id, p]));
   const supplierKey = supplierKeyResolver(expenses);
-  const batches = new Map<string, Map<string, Batch>>();
+  const batches = new Map<string, { point: PurchasePrice; millis: number; complete: boolean }>();
   for (const line of lines) {
-    if (!line.productId) continue;
-    const e = documents.get(line.expenseId);
-    if (!e || priceExclusion(line, e)) continue;
-    if (line.meta) {
-      if (!priceQuantity(line.baseQuantity) || !priceTotal(line.lineTotal)) continue;
-      verified.push({
-        productId: line.productId,
-        lineId: line.id,
-        rawName: line.rawName,
-        docUnit: line.docUnit,
-        docQuantity: line.docQuantity,
-        vendorId: supplierKey(e) ?? 'expense:' + e.id,
-        basis: priceBasis(line.meta),
-        date: e.date,
-        expenseId: e.id,
-        vendor: e.vendor,
-        documentNumber: e.documentNumber,
-        quantity: line.baseQuantity,
-        unitPrice: line.lineTotal / line.baseQuantity,
-        totalCents: Math.round(line.lineTotal * 100),
-      });
-      continue;
+    const doc = documents.get(line.expenseId);
+    if (!doc || doc.currency !== 'RUB' || !line.productId || line.meta?.service || priceExclusion(line, doc)) continue;
+    const product = catalog.get(line.productId);
+    const vendorId = supplierKey(doc) ?? 'expense:' + doc.id;
+    const variant = priceVariant(line, product?.unit ?? line.docUnit, vendorId);
+    const basis = priceBasis(line.meta);
+    const key = JSON.stringify([doc.id, line.productId, basis, variant]);
+    const batch = batches.get(key) ?? {
+      point: {
+        productId: line.productId, expenseId: doc.id, documentNumber: doc.documentNumber, date: doc.date,
+        vendor: doc.vendor, vendorId, basis, variant, lineId: line.id, lineIds: [] as string[],
+        rawName: line.rawName, docUnit: line.docUnit, docQuantity: line.docQuantity,
+        totalCents: 0, quantity: 0, unitPrice: 0,
+      } as PurchasePrice, millis: 0, complete: true,
+    };
+    const point = batch.point;
+    if (point.lineIds!.length) {
+      // Не выдаём первую упаковку и её количество за всю покупку.
+      point.docUnit = undefined;
+      point.docQuantity = undefined;
+      point.rawName = undefined;
     }
-    const products = batches.get(line.expenseId) ?? new Map<string, Batch>();
-    const batch = products.get(line.productId) ?? { quantityMillis: 0, totalCents: 0, complete: true };
-    if (priceQuantity(line.baseQuantity) && priceTotal(line.lineTotal)) {
-      batch.quantityMillis += Math.round(line.baseQuantity * 1000);
-      batch.totalCents += Math.round(line.lineTotal * 100);
-    } else {
-      batch.complete = false;
+    point.lineIds!.push(line.id);
+    if (!priceQuantity(line.baseQuantity) || !priceTotal(line.lineTotal) || Math.round(line.lineTotal * 100) <= 0 ||
+        line.meta?.reviewPrice || line.meta?.reviewProduct || (product && quantityIssue(line, product.unit))) batch.complete = false;
+    else {
+      batch.millis += Math.round(line.baseQuantity * 1000);
+      point.totalCents += Math.round(line.lineTotal * 100);
     }
-    products.set(line.productId, batch);
-    batches.set(line.expenseId, products);
+    batches.set(key, batch);
   }
   const result: PurchasePrice[] = [];
-  const ordered = [...expenses].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  for (const expense of ordered) {
-    for (const [productId, batch] of batches.get(expense.id) ?? []) {
-      if (!batch.complete || !Number.isSafeInteger(batch.quantityMillis) || !Number.isSafeInteger(batch.totalCents)) continue;
-      const quantity = batch.quantityMillis / 1000;
-      result.push({
-        expenseId: expense.id,
-        date: expense.date,
-        documentNumber: expense.documentNumber,
-        vendor: expense.vendor,
-        vendorId: supplierKey(expense) ?? 'expense:' + expense.id,
-        productId,
-        quantity,
-        totalCents: batch.totalCents,
-        unitPrice: batch.totalCents / 100 / quantity,
-      });
-    }
+  for (const { point, millis, complete } of batches.values()) {
+    if (!complete || !Number.isSafeInteger(millis) || !Number.isSafeInteger(point.totalCents)) continue;
+    point.quantity = millis / 1000;
+    point.unitPrice = point.totalCents * 10 / millis;
+    result.push(point);
   }
-  return [...result, ...verified].sort(
-    (a, b) =>
-      a.date.localeCompare(b.date) ||
-      a.documentNumber.localeCompare(b.documentNumber, 'ru', { numeric: true }) ||
-      a.expenseId.localeCompare(b.expenseId) ||
-      (a.lineId ?? '').localeCompare(b.lineId ?? ''),
-  );
+  return result.sort((a, b) => a.date.localeCompare(b.date) ||
+    a.documentNumber.localeCompare(b.documentNumber, 'ru', { numeric: true }) ||
+    documents.get(a.expenseId)!.createdAt - documents.get(b.expenseId)!.createdAt ||
+    a.expenseId.localeCompare(b.expenseId) || (a.lineId ?? '').localeCompare(b.lineId ?? ''));
 }
 
 export interface PriceImpact {
@@ -157,7 +142,7 @@ export function priceImpacts(
   const earlier = new Map<string, PurchasePrice>();
   const result: PriceImpact[] = [];
   for (const current of points) {
-    const key = JSON.stringify([current.productId, current.basis, scope === 'vendor' ? (current.vendorId ?? current.vendor) : null]);
+    const key = JSON.stringify([current.productId, current.basis, current.variant, scope === 'vendor' ? (current.vendorId ?? current.vendor) : null]);
     const last = latest.get(key);
     if (last && last.date < current.date) earlier.set(key, last);
     latest.set(key, current);
@@ -187,8 +172,8 @@ export function priceInsight(productId: string, unitPrice: number, date: string,
   const cheapest = recent.length ? recent.reduce((a, b) => (b.unitPrice < a.unitPrice ? b : a)) : null;
   return {
     last,
-    best90: cheapest && cheapest.unitPrice < unitPrice ? cheapest : null,
-    deltaPct: last.unitPrice > 0 ? ((unitPrice - last.unitPrice) / last.unitPrice) * 100 : null,
+    best90: cheapest && priceText(cheapest.unitPrice) !== priceText(unitPrice) && cheapest.unitPrice < unitPrice ? cheapest : null,
+    deltaPct: priceText(last.unitPrice) === priceText(unitPrice) ? 0 : last.unitPrice > 0 ? ((unitPrice - last.unitPrice) / last.unitPrice) * 100 : null,
   };
 }
 
@@ -262,14 +247,14 @@ export function productSummaries(
     const history = [...(byProduct.get(product.id) ?? [])].sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
     const last = history.at(-1) ?? null;
     const prev = last
-      ? (companyPoints.filter((point) => point.productId === product.id && point.date < last.date && point.basis === last.basis).at(-1) ?? null)
+      ? (companyPoints.filter((point) => point.productId === product.id && point.date < last.date && point.basis === last.basis && point.variant === last.variant).at(-1) ?? null)
       : null;
     const volume = bought.get(product.id);
     return {
       product,
       last,
       prev,
-      changePct: last && prev && prev.unitPrice > 0 ? ((last.unitPrice - prev.unitPrice) / prev.unitPrice) * 100 : null,
+      changePct: last && prev && priceText(last.unitPrice) === priceText(prev.unitPrice) ? 0 : last && prev && prev.unitPrice > 0 ? ((last.unitPrice - prev.unitPrice) / prev.unitPrice) * 100 : null,
       boughtQuantity: (volume?.baseMillis ?? 0) / 1000,
       documentQuantities: Array.from(volume?.documentMillis ?? [], ([unit, millis]) => ({ unit, quantity: millis / 1000 })),
       missingQuantityCount: volume?.missing ?? 0,

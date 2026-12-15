@@ -10,6 +10,8 @@ export function DocumentReviewQueue({
   onView,
   onEdit,
   onCompareDuplicates,
+  onAutoLink,
+  autoLinking = false,
 }: {
   items: ReturnType<typeof documentsForReview>;
   loading: boolean;
@@ -17,15 +19,25 @@ export function DocumentReviewQueue({
   onView: (id: string) => void;
   onCompareDuplicates: () => void;
   onEdit: (expense: Expense, lineId?: string) => void;
+  onAutoLink?: () => void;
+  autoLinking?: boolean;
 }) {
   const [reason, setReason] = useState<DocumentReviewReason | 'all'>('all');
   const visible = reason === 'all' ? items : items.filter((item) => item.reasons.includes(reason));
+  const hasUnlinked = items.some((item) => item.reasons.includes('product'));
 
   return (
     <section className="card min-w-0" aria-labelledby="document-review-title" aria-busy={loading}>
       <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3">
         <h2 id="document-review-title" className="text-base font-bold">Сверка накладных</h2>
-        <p className="text-sm text-slate-600">Документы по {formatDate(today)}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          {hasUnlinked && onAutoLink && (
+            <button type="button" className="btn !h-8 !px-3 !text-xs" disabled={autoLinking} onClick={onAutoLink}>
+              {autoLinking ? 'Привязываем…' : 'Автопривязать по справочнику'}
+            </button>
+          )}
+          <p className="text-sm text-slate-600">Документы по {formatDate(today)}</p>
+        </div>
       </header>
       <p className="px-4 pb-3 text-sm text-slate-600">Здесь видно, в каких накладных расходятся данные и что нужно уточнить.</p>
       {loading ? <div className="skeleton m-4 h-20" /> : (
@@ -42,7 +54,7 @@ export function DocumentReviewQueue({
           </div>
           {visible.length ? (
             <ul className="divide-y divide-line border-t border-line">
-              {visible.map(({ expense, reasons, result, unlinkedLines, quantityLine }) => (
+              {visible.map(({ expense, reasons, result, unlinkedLines, quantityLine, quantityUnit, quantityReason, quantityCount }) => (
                 <li key={expense.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                   <div className="min-w-0">
                     <p className="wrap-anywhere font-semibold">{expense.vendor || 'Без контрагента'}</p>
@@ -57,9 +69,12 @@ export function DocumentReviewQueue({
                       ))}
                     </div>
                     {quantityLine && <p className="mt-1 text-sm text-warn">
-                      {quantityLine.rawName} · в накладной {quantityLine.docQuantity} {quantityLine.docUnit}, после пересчёта {quantityLine.baseQuantity} {quantityLine.docUnit}.
+                      {quantityLine.rawName} · {quantityReason}
+                      <br />В документе {quantityLine.docQuantity ?? '—'} {quantityLine.docUnit}
+                      {quantityUnit && <> · Для сравнения {quantityLine.baseQuantity ?? '—'} {quantityUnit}</>}
+                      {quantityCount > 1 && <> · Ещё строк для сверки {quantityCount - 1}</>}
                     </p>}
-                    {(quantityLine || reasons.includes('duplicate')) && <p className="mt-1 text-sm text-slate-600">До сверки цены этой накладной исключены из сравнения.</p>}
+                    {reasons.includes('duplicate') && <p className="mt-1 text-sm text-slate-600">До сверки накладная не участвует в сравнении цен.</p>}
                     {reasons.includes('duplicate') && <button className="link min-h-10" onClick={onCompareDuplicates}>Открыть дубли в реестре</button>}
                     {result && reasons.includes('totals') && (
                       <p className="num mt-1 text-sm text-slate-600">

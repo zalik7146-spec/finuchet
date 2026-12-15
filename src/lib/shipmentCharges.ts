@@ -4,6 +4,11 @@ export const shipmentPriceReason = 'Стоимость зависит от ко�
 
 // These captions describe work on a shipment, even in old imports with the unit «шт».
 const shipmentCaptions = [
+  /^(?:забор груза|прием груза|выдача груза|перевозка сборного груза|адресная доставка|доставление груза|экспедиторские услуги|услуги транспортной экспедиции|транспортно[- ]экспедиционное обслуживание|страховая премия за (?:перевозку|груз|страхование груза)|топливная надбавка|погрузочно[- ]разгрузочные работы)(?:\s|$)/u,
+  /^(?:оказание (?:транспортных услуг|услуг (?:по )?(?:перевозк[еи]|транспортировке|доставк[еи]))|организация (?:авиа)?перевозк[еи]|простой (?:по маршруту|транспорта|автомобиля)|сбор за оформление (?:транспортной )?накладной)(?:\s|$)/u,
+  /^(?:(?:оплата|сбор|плата|тариф)\s+(?:за\s+)?)?(?:доставк[ауи]|страховани[ея]\s+(?:перевозимого\s+)?груза|перевозк[ауи]|транспортировк[ауи]|экспедировани[ея]|грузоперевозк[аиу])(?:\s|$)/u,
+  /^(?:услуг[аи]\s+(?:по\s+)?)?(?:страховани[ею]|погрузк[ае]|хранени[ею]|разгрузк[ае]) (?:сборного )?груза(?:\s|$)/u,
+  /^(?:транспортн[а-я]+ (?:расходы|издержки)|транспортно[- ]экспедиторские услуги|доставка до получателя)(?:\s|$)/u,
   /^(?:доставка|перевозка|грузоперевозка|экспедирование|фрахт)(?:\s|$)/u,
   /^(?:услуг[аи]\s+(?:по\s+)?(?:организации\s+)?)?(?:доставк[еи]|перевозк[еи]|экспедированию|транспортировке)(?:\s|$)/u,
   /^(?:транспортные|транспортно[- ]экспедиционные|курьерские) услуги(?:\s|$)/u,
@@ -12,10 +17,9 @@ const shipmentCaptions = [
   /^терминальная обработка (?:специального )?груза(?:\s|$)/u,
 ];
 
-export function isShipmentCharge(line: ExpenseLine, document?: Pick<Expense, 'categoryId' | 'categoryName'>) {
-  const logistics = document?.categoryId === 'default-logistics' || document?.categoryName === 'Логистика и транспорт';
+export function isShipmentCharge(line: Pick<ExpenseLine, 'rawName' | 'docUnit' | 'meta'>, document?: Pick<Expense, 'categoryId' | 'categoryName'>) {
+  const logistics = document?.categoryId === 'default-logistics' || document?.categoryName?.trim().toLowerCase() === 'логистика и транспорт';
   if (logistics && (line.meta?.service || /^(?:усл\.?|услуга|рейс[а-я]*)$/iu.test(line.docUnit.trim()))) return true;
-  const name = line.rawName.toLowerCase().trim().replace(/\s+/gu, ' ');
-  return shipmentCaptions.some(pattern => pattern.test(name)) ||
-    (logistics && /^сбор за оформление (?:транспортной )?накладной(?:\s|$)/u.test(name));
+  const name = line.rawName.toLowerCase().replace(/[.,:;()«»/]+/gu, ' ').trim().replace(/\s+/gu, ' ');
+  return shipmentCaptions.some(pattern => pattern.test(name));
 }
