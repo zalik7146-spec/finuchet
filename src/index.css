@@ -618,9 +618,14 @@ textarea.field {
 }
 dialog > div { max-height: min(96dvh, 100%); }
 dialog > .h-dvh { max-height: 100%; }
-dialog > div > :is(header, footer) { overflow-wrap: anywhere; }
+dialog > div > :is(header, footer) { flex-shrink: 0; overflow-wrap: anywhere; }
 dialog > div > header { max-height: 32dvh; overflow-y: auto; }
 dialog > div > footer { max-height: 40dvh; overflow-y: auto; }
+@media (max-width: 520px) {
+  dialog > div > footer > .review-total { width: 100%; }
+  dialog > div > footer > .btn { padding-inline: 8px; }
+  dialog > div > footer > .review-confirm { flex: 1; white-space: normal; height: auto; }
+}
 @media (max-height: 480px) {
   dialog[open] { padding-block: 0; align-items: stretch; }
   dialog > div { max-height: 100%; }

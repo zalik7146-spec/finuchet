@@ -173,14 +173,14 @@ export function ReviewDialog({
       footer={
         <>
           {saveError && <p className="w-full text-sm font-semibold text-bad" role="alert">{saveError}</p>}
-          <span className="mr-auto text-sm text-slate-600">
+          <span className="review-total mr-auto text-sm text-slate-600">
             Итого <span className="num font-semibold text-ink">{formatRub(total)}</span>
             {drafts.length > 1 && ` · ${drafts.length} поз.`}
           </span>
           <button className="btn" onClick={onClose} disabled={saving}>
             Отмена
           </button>
-          <button className="btn btn-primary" onClick={save} disabled={saving || !drafts.length}>
+          <button className="review-confirm btn btn-primary" onClick={save} disabled={saving || !drafts.length}>
             {saving ? 'Сохранение…' : mode === 'edit' ? 'Сохранить изменения' : 'Подтвердить и сохранить'}
           </button>
         </>
