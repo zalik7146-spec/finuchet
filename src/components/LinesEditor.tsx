@@ -6,7 +6,7 @@ import { assignDraftProduct, draftIssue, editMainQuantity, fillMissingVat, needs
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount, priceText } from '../lib/format';
-import { unitName } from '../lib/packaging';
+import { unitName, variableWeight, weightSignature } from '../lib/packaging';
 import { quantitySignature } from '../lib/unitCodes';
 import { VAT_LABEL, vatLabel } from '../lib/priceTerms';
 import { categoryByName, categoryOptions } from '../lib/itemCategories';
@@ -130,6 +130,7 @@ export function LinesEditor({
           const hint = canCompare && !issue ? renderHint?.(l, product ?? null) : null;
           const focus = !!focusLineId && l.savedId === focusLineId;
           const vat = l.meta?.vat;
+          const byWeight = variableWeight(l.rawName,l.docUnit,unit);
           const rate = l.vatRateInput ?? quantityToInput(l.meta?.vatRate ?? null);
           const factor = l.factorInput ?? quantityToInput(l.meta?.factor ?? null);
           const category = l.meta?.category ?? categoryByName(l);
@@ -158,7 +159,7 @@ export function LinesEditor({
                       onChange={e => patch(l.key, assignDraftProduct(l,e.target.value,byName.get(key(e.target.value))))} />
                   </label>}
                 {l.notGoods ? <div className="invoice-skip" /> :
-                  <label><span>{sameQuantity(l,unit) ? 'Кол-во по документу' : 'Количество'}</span>
+                  <label><span>{byWeight ? 'Вес партии, кг' : sameQuantity(l,unit) ? 'Кол-во по документу' : 'Количество'}</span>
                     <div className="flex items-center gap-1">
                       <input className={numberField} inputMode="decimal" id={l.key+'-baseQuantity'} aria-label="Количество в единицах товара"
                         data-state={state('baseQuantity')} value={l.baseQuantity}
@@ -199,6 +200,10 @@ export function LinesEditor({
               </div>
               {issue && <div className="invoice-issue">
                 <button type="button" className={issue.invalid && showErrors ? 'text-bad' : 'text-warn'} onClick={() => visitField(l.key+'-'+issue.field)}>{issue.text}</button>
+                {byWeight && issue.field === 'baseQuantity' && !issue.invalid && parseQuantity(l.docQuantity) && parseQuantity(l.baseQuantity) &&
+                  <button type="button" className="link" onClick={()=>patch(l.key,{factorInput:undefined,meta:{...l.meta,factor:undefined,
+                    weightCheck:weightSignature(l.rawName,l.docUnit,parseQuantity(l.docQuantity),parseQuantity(l.baseQuantity)),
+                  }})}>Вес партии сверен</button>}
                 {l.meta?.reviewPrice && !issue.invalid && <button type="button" className="link" onClick={() => patch(l.key,{meta:{
                   ...l.meta,reviewPrice:undefined,
                   quantityCheck:quantitySignature({docUnit:l.docUnit,docQuantity:parseQuantity(l.docQuantity),lineTotal:parseAmount(l.lineTotal)}),
@@ -244,7 +249,7 @@ export function LinesEditor({
                       <input className={field} id={l.key+'-docUnit'} data-state={state('docUnit')} value={l.docUnit} maxLength={20}
                         onChange={e => patch(l.key,quantityPatch(l,unit,e.target.value,l.docQuantity))} />
                     </label>
-                    <label>Коэффициент {unit && l.docUnit && '(' + unit + '/' + l.docUnit + ')'}
+                    {!byWeight && <label>Коэффициент {unit && l.docUnit && '(' + unit + '/' + l.docUnit + ')'}
                       <input className={field} id={l.key+'-factor'} data-state={state('factor')} inputMode="decimal" placeholder="Например, 50" value={factor}
                         onChange={e => {
                           const raw = e.target.value;
@@ -253,7 +258,7 @@ export function LinesEditor({
                           const baseQuantity = value && qty ? quantityToInput(Math.round(qty * value * 1000) / 1000) : unitName(l.docUnit) === unit ? l.docQuantity : '';
                           patch(l.key,{factorInput:raw,baseQuantity,meta:{...l.meta,factor:value}});
                         }} />
-                    </label>
+                    </label>}
                     <label>Артикул поставщика
                         <input className={field} value={l.meta?.sku ?? ''} maxLength={80} onBlur={refresh} onChange={e => patch(l.key,{meta:{...l.meta,sku:e.target.value}})} />
                     </label>

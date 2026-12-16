@@ -10,6 +10,7 @@ const columns = {
   qty:/^(?:количество(?: \(объем\))?|кол[- ]?во)$/,
   unit:/^(?:ед(?:\.? изм(?:ерения)?)?|единица(?: измерения)?|условное обозначение \(национальное\))$/,
   total:/^(?:(?:сумма|стоимость|всего|итого|стоимость товаров \(работ, услуг\)) (?:с (?:ндс|налогом)|включая ндс)|сумма к оплате|к оплате)$/,
+  amount:/^сумма$/,
   price:/^цена(?: за (?:единицу|ед))?(?: (?:с|без) ндс)?$/,
   rate:/^(?:ставка ндс|ндс ставка|налоговая ставка|ставка налога)(?:,? %)?$/,
   tax:/^ндс(?:,? %)?$/,
@@ -28,6 +29,7 @@ function heading(row: string[]) {
     if (indexes[field] !== undefined) return;
     indexes[field] = i;
   }
+  if (indexes.total === undefined) indexes.total = indexes.amount;
   if (['name','qty','unit','total'].every(k=>indexes[k as Col] !== undefined)) return indexes;
 }
 
@@ -40,6 +42,11 @@ function numberCell(raw: string, digits: number, zero=false) {
 const totalLabel = /^(?:итого|всего|всего к оплате|итого к оплате|к оплате|итого с ндс|всего с ндс)$/;
 const noTax = /^(?:без ндс|без налога \(ндс\)|(?:ндс )?не облагается(?: ндс)?|не подлежит обложению ндс)\.?$/;
 
+// В типовом счёте из 1С «Сумма» не указывает базу налога. Считаем её итоговой
+// только при совпадении сумм строк, промежуточного итога и строки «К оплате».
+const payableLabel = /^(?:всего к оплате|итого к оплате|к оплате)$/;
+const inclusiveTax = /^(?:в том числе|в т\.? ?ч\.?|включая)\s+ндс(?:\s*\(?(\d{1,2}(?:[.,]\d{1,2})?)\s*%\)?)?$/;
+
 // Только однозначная одиночная таблица с собственной итоговой суммой. Любая
 // неоднозначность структуры оставляет обычную проверку распознанного документа.
 export function readInvoiceTable(text: string) {
@@ -49,10 +56,13 @@ export function readInvoiceTable(text: string) {
   if (headers.length !== 1) return;
   const {i,idx} = headers[0];
   const read = (row:string[],k:Col) => row[idx?.[k] ?? -1] ?? '';
+  const plainAmount = idx?.amount !== undefined && idx.total === idx.amount;
   const priceLabel = caption(read(grid[i],'price'));
   const unitPriceBasis = priceLabel.endsWith('без ндс') ? 'net' : priceLabel.endsWith('с ндс') ? 'gross' : undefined;
   const lines: Field[] = [];
   let total: number | undefined;
+  let payable = false;
+  let footer: { mark:string; tax:number } | undefined;
   let cents = 0;
   for (const row of grid.slice(i+1)) {
     const amount = numberCell(read(row,'total'),2,true);
@@ -62,12 +72,26 @@ export function readInvoiceTable(text: string) {
     const position = read(row,'pos');
     const first = caption(row.find(Boolean) ?? '');
     if (totalLabel.test(first) && !docUnit) {
-      if (total !== undefined || !amount || !lines.length || !validAmount(amount,1)) return;
+      if (!amount || !lines.length || !validAmount(amount,1)) return;
+      if (total !== undefined) {
+        if (payable || !payableLabel.test(first)) return;
+        if (amount !== total) throw new HttpError(422,'excel_payable','Итог таблицы и сумма к оплате в Excel расходятся. Сверьте НДС, доставку и скидки.');
+      }
+      payable = payableLabel.test(first);
       total = amount;
       continue;
     }
     if (total !== undefined) {
-      if (amount !== null || qty || docUnit || position || row.some(cell=>/^\d+[.,]?\d*$/.test(cell))) return;
+      const taxLine = inclusiveTax.exec(first);
+      const exempt = noTax.test(first);
+      if (taxLine || exempt) {
+        if (footer || (exempt ? amount !== null && amount !== 0 : amount === null || amount > total)) return;
+        footer = {mark:exempt ? 'Без НДС' : taxLine?.[1] ? taxLine[1]+'%' : '',tax:amount ?? 0};
+        continue;
+      }
+      if (/^(?:руководитель|главный бухгалтер|бухгалтер|директор|индивидуальный предприниматель|ответственный|отпустил)(?: |$)/u.test(first)
+          && row.every(cell=>!/[\d]/u.test(cell))) continue;
+      if (amount !== null || qty || docUnit || /^\d+[.)]?$/.test(position) || row.some(cell=>/^\d+[.,]?\d*$/.test(cell))) return;
       continue;
     }
     const docQuantity = numberCell(qty,3);
@@ -91,7 +115,19 @@ export function readInvoiceTable(text: string) {
     cents += toCents(amount);
   }
   if (!total) return;
+  if (plainAmount && (!payable || !footer)) return;
   if (toCents(total) !== cents) throw new HttpError(422, 'excel_total', 'В Excel суммы позиций с НДС не сходятся с итогом. Проверьте строки, скидки и итог к оплате.');
+  if (footer?.mark && idx?.rate === undefined && idx?.tax === undefined) {
+    const exempt = noTax.test(plain(footer.mark));
+    const rate = exempt ? 0 : Number(footer.mark.replace('%','').replace(',','.'));
+    // Используем только напечатанный процент, проверенный по итогам. Не делим сумму налога на сумму счёта.
+    if (Math.abs(Math.round(cents * rate / (100+rate)) - toCents(footer.tax)) <= Math.ceil(lines.length / 2)) {
+      for (const line of lines) {
+        line.vatMark = footer.mark;
+        line.vatBasis = exempt ? 'none' : 'gross';
+      }
+    }
+  }
   return {lines,total};
 }
 

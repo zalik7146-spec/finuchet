@@ -71,8 +71,8 @@ export function PriceImpactReport({
         ))}
       </dl>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
-        <span>Сравнили {comparedLines} из {coverage.length} строк · изменений {rows.length - unchanged}</span>
-        {unchanged > 0 && <label className="flex cursor-pointer items-center gap-2 py-1">
+        <span className="flex flex-wrap gap-x-4 tabular-nums"><span>Сравнений · {rows.length}</span><span>Изменений · {rows.length - unchanged}</span></span>
+        {unchanged > 0 && <label className="flex min-h-10 cursor-pointer items-center gap-2 py-1">
           <input type="checkbox" className="size-4 accent-accent" checked={includeFlat}
             onChange={e => { setIncludeFlat(e.target.checked); setPage(0); }} />Показать без изменений · {unchanged}
         </label>}
@@ -128,7 +128,8 @@ export function PriceImpactReport({
             : 'Объединяем одинаковые позиции в накладной. За предыдущий день закупки у всех поставщиков делим общую сумму на общее количество этого товара.'}
           {' '}Разницу цен умножаем на купленное количество. Предыдущая закупка может быть до начала периода.
         </p>
-        <p className="mt-2 text-slate-600">В расчёте {eligibleCount} подходящих строк. Без предыдущей цены · {Math.max(0, eligibleCount - comparedLines)}.</p>
+        <p className="mt-2 text-slate-600">Для расчёта подошло {eligibleCount} из {coverage.length} строк. С предыдущей ценой · {comparedLines}. Без неё · {Math.max(0, eligibleCount - comparedLines)}.</p>
+        {comparedLines > rows.length && <p className="mt-2 text-slate-600">Строк до объединения · {comparedLines}. Сравнений после объединения · {rows.length}.</p>}
         {rows.some(r => r.roundingOnly) && <p className="mt-2 text-slate-600">Если разница до копейки объясняется округлением сумм двух накладных, считаем цену прежней.</p>}
       </details>
       <CoverageList key={mode} coverage={coverage} estimated={estimated} onOpenDocument={onOpenDocument} onEditLine={onEditLine} />

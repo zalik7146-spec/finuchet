@@ -12,7 +12,7 @@ import { IconArchive, IconCategories, IconMembers, IconMenu, IconOverview, IconR
 import { SideMenu } from './components/SideMenu';
 import { Duplicates } from './components/Duplicates';
 import { DocumentReviewQueue } from './components/DocumentReviewQueue';
-import { documentsForReview, invoicePriceWarning, invoicePriceWarnings } from './lib/documentReview';
+import { documentsForReview, equalTotalWarning, invoicePriceWarning, invoicePriceWarnings } from './lib/documentReview';
 import { checkImport, findDuplicatePairs } from './lib/duplicates';
 import { aliasUpdates, draftLinesToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate, parseQuantity } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
@@ -24,7 +24,7 @@ import { supplierKeyResolver } from './lib/suppliers';
 import { quantityIssue } from './lib/packaging';
 import { priceExclusion } from './lib/priceExclusions';
 import { applyCatalogMatch, priceVariant, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
-import { itemClassifier } from './lib/itemCategories';
+import { itemClassifier, nonGoodsCategories } from './lib/itemCategories';
 import { createLinePrefill, createLineRefresh } from './lib/recognitionCatalog';
 import { reconcileDocuments } from './lib/reconciliation';
 import { fileDigest, stageOriginal, syncOriginal } from './lib/originals';
@@ -427,7 +427,7 @@ function Ledger({ user }: { user: AppUser }) {
       if (saved && saved.productId === line.productId && saved.rawName === line.rawName && saved.docUnit === line.docUnit &&
           saved.baseQuantity === parseQuantity(line.baseQuantity) && saved.docQuantity === parseQuantity(line.docQuantity) &&
           saved.lineTotal === parseAmount(line.lineTotal) && saved.meta?.sku === line.meta?.sku && saved.meta?.vat === line.meta?.vat &&
-          saved.meta?.quantityCheck === line.meta?.quantityCheck) {
+          saved.meta?.quantityCheck === line.meta?.quantityCheck && saved.meta?.weightCheck === line.meta?.weightCheck) {
         const reason = priceWarnings.get(draft.id)?.reasons?.get(line.savedId);
         if (reason && !saved.meta?.reviewPrice && !saved.meta?.reviewProduct) return reason;
       }
@@ -477,7 +477,7 @@ function Ledger({ user }: { user: AppUser }) {
         const prefill = createLinePrefill(draft, products, eligible, actualExpenses);
         draft.lines = draft.lines.map(line => {
           const categorized = classify(line);
-          const service = line.notGoods || ['Доставка и логистика', 'Коммунальные расходы', 'Авансы и доплаты', 'Работы и услуги'].includes(categorized.category ?? '');
+          const service = line.notGoods || nonGoodsCategories.has(categorized.category ?? '');
           const ready = service
             ? { ...line, productId: null, notGoods: true, newProduct: undefined, baseQuantity: '' }
             : prefill(line);
@@ -650,7 +650,9 @@ function Ledger({ user }: { user: AppUser }) {
             .filter((l) => l.expenseId === e.id)
             .sort((a, b) => a.position - b.position)
             .map(line => {
-              const warning = !line.meta?.service && !priceExclusion(line,e) && legacyUnitWarning(line, e.sourceType);
+              const similarTotal = priceWarnings.get(e.id)?.reasons?.get(line.id) === equalTotalWarning;
+              const warning = !line.meta?.service && !priceExclusion(line,e) &&
+                (legacyUnitWarning(line, e.sourceType) || (similarTotal && equalTotalWarning));
               return lineToDraft(warning && !line.meta?.reviewPrice ? { ...line, meta:{ ...line.meta, reviewPrice:warning } } : line);
             }),
         },
@@ -915,8 +917,8 @@ function Ledger({ user }: { user: AppUser }) {
                         if (store) run(() => store.dismissDuplicate(a.id, b.id), 'Пара отмечена: не дубль.');
                       }}
                     />
-                    {futureExpenses.length > 0 && <p className="text-sm text-slate-600">Документы от будущих дат ({futureExpenses.length}) видны в реестре. Отчёт включает даты по {formatDate(today)} (МСК).</p>}
-                    <Registry key={JSON.stringify(filter)} {...registryProps} expenses={registryExpenses} onView={setViewingId} />
+                    <Registry key={JSON.stringify(filter)} {...registryProps} expenses={registryExpenses} onView={setViewingId}
+                      split={futureExpenses.length ? { today, actual: filteredExpenses, future: futureExpenses } : undefined} />
                   </>
                 )}
               </div>

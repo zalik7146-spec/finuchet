@@ -4,7 +4,8 @@ import { sumAmounts } from '../lib/filters';
 import { SOURCE_LABEL, formatDate, formatRub } from '../lib/format';
 
 export function Registry({
-  expenses,
+  expenses: all,
+  split,
   categories,
   limit,
   loading,
@@ -15,6 +16,7 @@ export function Registry({
   onShowAll,
 }: {
   expenses: Expense[];
+  split?: { today: string; actual: Expense[]; future: Expense[] };
   categories: Category[];
   limit?: number;
   loading?: boolean;
@@ -25,6 +27,9 @@ export function Registry({
   onShowAll?: () => void;
 }) {
   const [page, setPage] = useState(0);
+  const [part, setPart] = useState<'all' | 'actual' | 'future'>('all');
+  const selected = split && (part === 'all' || split[part].length) ? part : 'all';
+  const expenses = split && selected !== 'all' ? split[selected] : all;
   const registry = useRef<HTMLElement>(null);
   const pageSize = limit ?? 40;
   const pageCount = Math.ceil(expenses.length / pageSize);
@@ -53,11 +58,27 @@ export function Registry({
     <section ref={registry} tabIndex={-1} aria-label={limit ? 'Недавние документы' : 'Документы за период'} className="card scroll-mt-24 overflow-hidden">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
         <h2 className="text-base font-bold">{limit ? 'Последние документы' : 'Реестр'}</h2>
-        <span className="text-sm text-slate-600 tabular-nums">
+        {!split && <span className="text-sm text-slate-600 tabular-nums">
           Документов: {expenses.length} · {formatRub(sumAmounts(expenses))}
-        </span>
+        </span>}
         {navigation && <div className="ml-auto">{navigation}</div>}
       </header>
+      {split && !loading && <div className="grid gap-2 border-b border-line p-3 text-sm sm:grid-cols-3" role="group" aria-label="Дата учёта документов">
+        {([
+          ['all', 'Все документы', all],
+          ['actual', 'В Excel по ' + formatDate(split.today), split.actual],
+          ['future', 'Будущие даты', split.future],
+        ] as const).map(([id, label, list]) => (
+          <button key={id} type="button" aria-pressed={selected === id} disabled={!list.length}
+            className={'min-w-0 rounded-lg border px-3 py-2 text-left tabular-nums ' + (selected === id
+              ? 'border-accent bg-blue-50 text-accent' : 'border-line text-slate-600 hover:bg-slate-50')}
+            onClick={() => { setPart(id); setPage(0); }}>
+            <span>{label} · {list.length}</span>
+            <strong className="wrap-anywhere block">{formatRub(sumAmounts(list))}</strong>
+          </button>
+        ))}
+        <p className="text-slate-600 sm:col-span-3">Документы с будущей датой попадут в обзор и Excel в день, указанный в документе (МСК).</p>
+      </div>}
 
       {loading ? (
         <div className="flex flex-col gap-3 p-4" aria-busy="true">
@@ -83,7 +104,9 @@ export function Registry({
             <tbody>
               {rows.map((e) => (
                 <tr key={e.id} className="border-b border-line last:border-b-0 hover:bg-slate-50/60" role="row">
-                  <td className="registry-date num px-4 py-2.5 align-top text-[13px] text-slate-600" role="cell">{formatDate(e.date)}</td>
+                  <td className="registry-date num px-4 py-2.5 align-top text-[13px] text-slate-600" role="cell">
+                    {formatDate(e.date)}{split && e.date > split.today && <span className="block font-sans font-medium text-warn">Будущая дата</span>}
+                  </td>
                   <td className="registry-partner max-w-0 px-4 py-2.5 align-top" role="cell">
                     <button className="registry-open link block max-w-full truncate text-left font-semibold" onClick={() => onOpen(e)}>
                       {e.vendor || 'Без контрагента'} <span className="sr-only">· открыть документ</span>

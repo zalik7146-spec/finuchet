@@ -16,6 +16,53 @@ const item = { amount:3704,currency:'RUB',vendor:'Тест',documentNumber:'01',
     {rawName:'Мука пшеничная в/с',docQuantity:166,baseQuantity:166,sku:'Т-11',lineTotal:3160,productId:'flour' }] };
 const tab = (rows:unknown[][]=lines,h=headers)=>'# Лист: Счёт\n'+[h,...rows,['Всего к оплате','','','','','','','','',3704]].map(row=>row.join('\t')).join('\n');
 
+const invoice = (tax = 'В том числе НДС:', amount = '220', total = '1220') => [
+  '# Лист: Счёт',
+  '№\tТовары (работы, услуги)\tКол-во\tЕд.\tЦена\tСумма',
+  '1\tСтаканы\t10\tуп.\t73.8\t738',
+  '2\tКрышки\t2\tуп.\t241\t482',
+  '\t\t\t\tИтого:\t1220',
+  '\t\t\t\t'+tax+'\t'+amount,
+  '\t\t\t\tВсего к оплате:\t'+total,
+  'Всего наименований 2, на сумму 1220 руб.',
+  'Руководитель\t\tПодпись',
+].join('\n');
+
+test('обычный счёт с суммой налога в подвале не наследует процент и неверные цены модели',()=>{
+  const parsed = reconcileExcel({items:[{...item,amount:1220,lines:[{rawName:'Стаканы',lineTotal:738,unitPrice:76,vatMark:'18%'}]}]},invoice());
+  const rows = sanitizeItems(parsed,[{id:'x',name:'Сырьё'}],new Set())[0].lines;
+  expect(rows.map(r=>[r.docQuantity,r.docUnit,r.unitPrice,r.lineTotal,r.priceTerms,r.reviewPrice])).toEqual([
+    [10,'уп.',73.8,738,{vat:'gross'},undefined],
+    [2,'уп.',241,482,{vat:'gross'},undefined],
+  ]);
+});
+
+test('общая ставка должна быть явно напечатана и согласована с итогом',()=>{
+  for (const label of ['В том числе НДС (22%):','В т.ч. НДС 22 %','Включая НДС 22%']) {
+    expect(readInvoiceTable(invoice(label))?.lines.map(x=>x.vatMark)).toEqual(['22%','22%']);
+  }
+  expect(readInvoiceTable(invoice('В том числе НДС 18%'))?.lines.map(x=>x.vatMark)).toEqual(['','']);
+  expect(readInvoiceTable(invoice('Без налога (НДС)',''))?.lines.map(x=>x.vatBasis)).toEqual(['none','none']);
+  expect(readInvoiceTable(invoice('В том числе НДС 0%','0'))?.lines.map(x=>x.vatMark)).toEqual(['0%','0%']);
+  expect(readInvoiceTable(invoice('Налог дополнительно'))).toBeUndefined();
+  expect(readInvoiceTable(invoice().replace('Всего к оплате:','Итого без НДС:'))).toBeUndefined();
+  expect(()=>readInvoiceTable(invoice('В том числе НДС','220','1230'))).toThrow(/расходятся/);
+});
+
+test('разреженная таблица с объединёнными ячейками и формулой цены',async()=>{
+  const book = new ExcelJS.Workbook();
+  const s = book.addWorksheet('Счёт');
+  for (const [i,row] of invoice().split('\n').slice(1).entries()) {
+    for (const [k,v] of row.split('\t').entries()) if (v) {
+      s.getCell(i+7,[2,4,25,28,30,34][k]).value = /^\d+(?:\.\d+)?$/.test(v) ? Number(v) : v;
+    }
+  }
+  s.mergeCells('D7:X7');s.mergeCells('D8:X8');s.mergeCells('D9:X9');
+  s.getCell('AH10').value = {formula:'SUM(AH8:AH9)',result:1220};
+  const text = await xlsxToText(Buffer.from(await book.xlsx.writeBuffer()));
+  expect(readInvoiceTable(text)?.lines.map(l=>l.lineTotal)).toEqual([738,482]);
+});
+
 test('считывает исходные строки из XLSX с результатами формул и процентным форматом независимо от перестановки и пропусков в ответе',async()=>{
   const book = new ExcelJS.Workbook();
   const sheet = book.addWorksheet('Счёт');

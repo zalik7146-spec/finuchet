@@ -59,6 +59,7 @@ interface ExtractedLine {
   printedTotal?: number;
   reviewPrice?: string;
   unitPrice?: number;
+  unitPriceBasis?: 'net' | 'gross';
   priceTerms?: RecognizedPriceTerms;
 }
 
@@ -77,6 +78,7 @@ function toDraftLine(l: ExtractedLine): DraftLine {
         baseQuantity: l.baseQuantity,
         lineTotal: l.printedTotal ?? l.lineTotal,
         ...(l.unitPrice !== undefined && {unitPrice: l.unitPrice}),
+        ...(l.unitPriceBasis && {unitPriceBasis: l.unitPriceBasis}),
         ...(l.priceTerms && { priceTerms: l.printedTerms ?? l.priceTerms }),
       },
     },

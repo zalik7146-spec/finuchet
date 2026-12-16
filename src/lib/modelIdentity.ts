@@ -1,5 +1,5 @@
 import { parseQuantity, quantityToInput } from './draftLines';
-import { unitName, metricConversionQuantity, packageIdentity, packingFactor, quantityIssue, sameQuantity } from './packaging';
+import { unitName, metricConversionQuantity, packageIdentity, packingFactor, quantityIssue, sameQuantity, variableWeight } from './packaging';
 import { priceBasis } from './priceTerms';
 import { priceExclusion } from './priceExclusions';
 import { poultryPriceGroup } from './poultryPrices';
@@ -221,6 +221,7 @@ export function matchQuantity(line: DraftLine, p: Product, exact: ExpenseLine[])
     return { product: p, quantity: metric.quantity, factor: metric.factor, ...(priceName && { priceName }) };
   }
   if (metric || ['г', 'кг', 'т', 'л', 'мл', 'м', 'т.шт'].includes(unit)) return null;
+  if (variableWeight(line.rawName,line.docUnit,p.unit)) return null;
   const printed = packingFactor(line.rawName, line.docUnit, p.unit);
   const source = exact.filter(l => l.productId === p.id && unitName(l.docUnit) === unit);
   if (source.some(l => l.meta?.factor !== undefined && quantityIssue(l, p.unit))) return null;
@@ -402,7 +403,7 @@ export function inconsistentPackLineIds(lines: ExpenseLine[], products: Product[
   for (const l of lines) {
     const p = l.productId ? catalog.get(l.productId) : undefined;
     const u = unitName(l.docUnit);
-    if (!p || l.meta?.service || !u || u === p.unit || inconsistentQuantity(l, p)) continue;
+    if (!p || l.meta?.service || !u || u === p.unit || inconsistentQuantity(l, p) || variableWeight(l.rawName,u,p.unit)) continue;
     if (!l.docQuantity || l.docQuantity <= 0 || !l.baseQuantity || l.baseQuantity <= 0) continue;
     const k = JSON.stringify([p.id, technicalName(nameForPrice(l)), u]);
     const list = groups.get(k) ?? [];

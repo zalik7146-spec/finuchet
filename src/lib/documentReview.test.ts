@@ -3,10 +3,31 @@ import type { ExpenseLine } from '../types';
 import { documentsForReview, invoicePriceWarnings } from './documentReview';
 import { reconcileDocuments } from './reconciliation';
 import { exp } from './test-helpers';
+import { quantitySignature } from './unitCodes';
 
 const line = (expenseId: string, patch: Partial<ExpenseLine> = {}): ExpenseLine => ({
   id: expenseId, expenseId, position: 0, rawName: 'Товар',
   lineTotal: 50, productId: 'item', docQuantity: 1, docUnit: 'кг', baseQuantity: 1, ...patch,
+});
+
+test('при одинаковой сумме и разном количестве сверяем только неподтверждённую строку скана', () => {
+  const product = {id:'item',name:'Товар',unit:'кг' as const,aliases:[],createdAt:0};
+  const docs = [exp({id:'old',sourceType:'image'}),exp({id:'next',sourceType:'pdf'})];
+  const rows = [line('old',{docQuantity:200,baseQuantity:200,lineTotal:3300}),
+    line('next',{docQuantity:100,baseQuantity:100,lineTotal:3300,meta:{confirmed:true,recognized:{
+      rawName:'Товар',docQuantity:100,baseQuantity:100,docUnit:'кг',lineTotal:3300,
+      unitPrice:30,priceTerms:{vat:'gross',vatRate:10},
+    }}})];
+  const check=(r=rows,d=docs)=>invoicePriceWarnings(r,[product],[],d);
+  expect([...check().keys()]).toEqual(['old']);
+  expect(check().get('old')?.reasons?.get('old')).toContain('При той же сумме');
+  expect(check([{...rows[0],meta:{quantityCheck:quantitySignature(rows[0])}},rows[1]]).size).toBe(0);
+  expect(check([{...rows[0],lineTotal:3300.01},rows[1]]).size).toBe(0);
+  expect(check([{...rows[0],docQuantity:149,baseQuantity:149},rows[1]]).size).toBe(0);
+  expect(check(rows,[docs[0],{...docs[1],vendor:'Другой'}]).size).toBe(0);
+  expect(check([{...rows[0],meta:{sku:'A'}},rows[1]]).size).toBe(0);
+  expect(check(rows,docs.map(d=>({...d,sourceType:'manual'}))).size).toBe(0);
+  expect(check([rows[0],{...rows[1],meta:{}}]).size).toBe(2);
 });
 
 test('очередь включает документ один раз, даже если у него несколько причин', () => {

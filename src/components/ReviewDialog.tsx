@@ -4,6 +4,7 @@ import { splitExpense, type SplitPlan } from '../lib/splitExpense';
 import { matchingModel } from '../lib/modelIdentity';
 import { readOriginal } from '../lib/originals';
 import { SourcePreview } from './SourcePreview';
+import { SourceReviewPanel } from './SourceReviewPanel';
 import { validateLine } from '../lib/draftLines';
 import { LinesEditor } from './LinesEditor';
 import { findMatchesFor, isDuplicate, type DupFields } from '../lib/duplicates';
@@ -88,7 +89,7 @@ export function ReviewDialog({
   onSave: (drafts: Draft[]) => Promise<string | undefined>;
   onClose: () => void;
 }) {
-  // Оригинал при сверке загружается по запросу и никогда не участвует в повторной отправке файла.
+  // Просмотр загружает оригинал только на устройство. Повторная сверка запускается отдельно.
   const [original, setOriginal] = useState<File>();
   const [loadingOriginal,setLoadingOriginal] = useState(false);
   const [originalError,setOriginalError] = useState('');
@@ -278,6 +279,9 @@ export function ReviewDialog({
                   )}
                 </div>
 
+                {mode === 'edit' && original && initial.length === 1 && !!d.lines.length &&
+                  <SourceReviewPanel file={original} categories={categories} products={products} saving={saving}
+                    initial={initial[0]} draft={d} onApply={lines=>setLines(d,lines)} />}
                 {(savedMatches.length > 0 || batchMatch >= 0) && (
                   <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[13px]" role="note">
                     {savedMatches.map((m) => (
@@ -431,10 +435,10 @@ export function ReviewDialog({
                 )}
 
                 <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-                  <label className="flex cursor-pointer items-center gap-2">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
-                      className="h-4 w-4 accent-[#2563EB]"
+                      className="size-5 accent-accent"
                       checked={d.isPurchase}
                       onChange={(e) => patch(d.key, { isPurchase: e.target.checked, purchaseTouched: true })}
                     />
