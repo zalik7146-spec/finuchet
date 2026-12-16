@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from 'recharts';
 import { BASE_UNITS, type BaseUnit, type Expense, type ExpenseLine, type DataStore, type ModelMove, type Product } from '../types';
 import { comparisonIssue, conflictingModels, conflictingProductIds } from '../lib/modelIdentity';
-import { pricePoints, priceImpacts, type PurchasePrice, type PricePoint } from '../lib/prices';
+import { pricePoints, priceImpacts, summarizePriceImpacts, type PurchasePrice, type PricePoint } from '../lib/prices';
 import { PALETTE } from '../lib/defaults';
 import { changeText, comparedPriceText, formatDate, formatRub, unitRub } from '../lib/format';
 import { PriceComparison } from './PriceComparison';
@@ -157,8 +157,8 @@ export function ProductCard({
       after = priceImpacts(pricePoints(eligible, expenses, catalog), catalog, expenseIds);
     return catalog.map((p) => ({
       name: p.name,
-      before: before.filter((r) => r.product.id === p.id).reduce((v, r) => v + r.amount, 0),
-      after: after.filter((r) => r.product.id === p.id).reduce((v, r) => v + r.amount, 0),
+      before: summarizePriceImpacts(before.filter((r) => r.product.id === p.id)).net,
+      after: summarizePriceImpacts(after.filter((r) => r.product.id === p.id)).net,
     }));
   }, [selected, destination, newName, lines, expenses, points, product, products, priceWarnings]);
 
@@ -313,10 +313,14 @@ export function ProductCard({
                         <span className="font-semibold text-ink">{String(label)}:</span>{' '}
                         {row ? (
                           <>
-                            {row.previous.rawName || product.name} · {row.previous.vendor} · № {row.previous.documentNumber} · {formatDate(row.previous.date)} ·{' '}
+                            {row.previous.rawName || product.name} · {row.previous.vendor} ·{' '}
+                            {row.baselineRows && row.baselineRows.length > 1 ? 'Средняя за день' : row.previous.documentNumber && '№ ' + row.previous.documentNumber + ' ·'}{' '}
+                            {formatDate(row.previous.date)} ·{' '}
                             <span className="num">
-                              ({comparedPriceText(p.unitPrice, row.previous.unitPrice)} − {comparedPriceText(row.previous.unitPrice,p.unitPrice)}) × {p.quantity} {product.unit} · {row.percent === null ? '—' : changeText(row.percent)}
-                              · {formatRub(row.amount)}
+                              {row.roundingOnly ? 'В пределах округления' : <>
+                                ({comparedPriceText(p.unitPrice, row.previous.unitPrice)} − {comparedPriceText(row.previous.unitPrice,p.unitPrice)}) × {p.quantity} {product.unit} · {row.percent === null ? '—' : changeText(row.percent)}
+                                {' · '}{formatRub(row.amount)}
+                              </>}
                             </span>{' '}
                             <button className="link" onClick={() => setComparison(row)}>
                               Сравнить строки
@@ -555,7 +559,10 @@ export function ProductCard({
         </div>
       </div>
 
-      {comparison && <PriceComparison change={comparison} onClose={() => setComparison(null)} />}
+      {comparison && <PriceComparison change={comparison} onClose={() => setComparison(null)} onOpenDocument={(id) => {
+        setComparison(null);
+        onOpenExpense(id);
+      }} />}
       {confirm === 'merge' && target && (
         <Confirm
           title="Объединить товары?"

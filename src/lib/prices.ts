@@ -98,16 +98,22 @@ export interface PriceImpact {
   product: Product;
   current: PurchasePrice;
   previous: PurchasePrice;
+  /** Арифметическая разница, включая возможную копейку округления двух исходных сумм. */
   amount: number;
   percent: number | null;
+  roundingOnly?: true;
+  /** Накладные предыдущего дня закупки при расчёте у того же поставщика. */
+  baselineRows?: PurchasePrice[];
 }
+
+export const priceChangeAmount = (row: PriceImpact) => row.roundingOnly ? 0 : row.amount;
 
 export function summarizePriceImpacts(rows: PriceImpact[]) {
   let riseCents = 0;
   let fallCents = 0;
   let unchanged = 0;
   for (const row of rows) {
-    const cents = Math.round(row.amount * 100);
+    const cents = Math.round(priceChangeAmount(row) * 100);
     if (cents > 0) riseCents += cents;
     else if (cents < 0) fallCents += cents;
     else unchanged++;
@@ -121,16 +127,35 @@ export function comparePrices(product: Product, current: PurchasePrice, previous
   const numerator = BigInt(current.totalCents) * priorQuantity - BigInt(previous.totalCents) * currentQuantity;
   const magnitude = numerator < 0n ? -numerator : numerator;
   const cents = (2n * magnitude + priorQuantity) / (2n * priorQuantity);
+  // Каждая сумма округлена до копейки. Возможные цены перекрываются, если
+  // |S1/Q1 − S2/Q2| < 0,5/Q1 + 0,5/Q2 (S в копейках). Значимые суммы сохраняем.
+  const roundingOnly = magnitude > 0n && cents <= 1n && 2n * magnitude < priorQuantity + currentQuantity
+    && priceText(current.unitPrice) === priceText(previous.unitPrice);
   return {
     product,
     current,
     previous,
     amount: Number(numerator < 0n ? -cents : cents) / 100,
-    percent: previous.unitPrice > 0 ? ((current.unitPrice - previous.unitPrice) / previous.unitPrice) * 100 : null,
+    percent: roundingOnly || numerator === 0n ? 0 : previous.unitPrice > 0 ? ((current.unitPrice - previous.unitPrice) / previous.unitPrice) * 100 : null,
+    ...(roundingOnly ? { roundingOnly: true } : {}),
   };
 }
 
-/** Цены передаются в порядке документов. Для всех счетов одного дня база — последний счёт более ранней даты. */
+/** Общая цена дня взвешена по объёму. Не переносим реквизиты одной накладной на несколько. */
+export function weightedDay(rows: PurchasePrice[]): PurchasePrice | undefined {
+  if (!rows.length) return;
+  if (rows.length === 1) return rows[0];
+  const totalCents = rows.reduce((sum, p) => sum + p.totalCents, 0);
+  const millis = rows.reduce((sum, p) => sum + Math.round(p.quantity * 1000), 0);
+  if (!Number.isSafeInteger(totalCents) || !Number.isSafeInteger(millis) || millis <= 0) return;
+  return {
+    ...rows[0], totalCents, quantity: millis / 1000, unitPrice: totalCents * 10 / millis,
+    documentNumber: '', rawName: undefined, lineId: undefined, lineIds: undefined,
+    docQuantity: undefined, docUnit: undefined,
+  };
+}
+
+/** У поставщика берём среднюю цену предыдущего дня закупки, по предприятию — последний счёт более ранней даты. */
 export function priceImpacts(
   points: PurchasePrice[],
   products: Product[],
@@ -138,18 +163,23 @@ export function priceImpacts(
   scope: 'company' | 'vendor' = 'company',
 ): PriceImpact[] {
   const catalog = new Map(products.map((p) => [p.id, p]));
-  const latest = new Map<string, PurchasePrice>();
-  const earlier = new Map<string, PurchasePrice>();
+  const latest = new Map<string, PurchasePrice[]>();
+  const earlier = new Map<string, { previous: PurchasePrice; baselineRows?: PurchasePrice[] }>();
   const result: PriceImpact[] = [];
   for (const current of points) {
     const key = JSON.stringify([current.productId, current.basis, current.variant, scope === 'vendor' ? (current.vendorId ?? current.vendor) : null]);
-    const last = latest.get(key);
-    if (last && last.date < current.date) earlier.set(key, last);
-    latest.set(key, current);
-    const previous = earlier.get(key);
+    const day = latest.get(key);
+    if (day && day[0].date < current.date) {
+      const previous = scope === 'vendor' ? weightedDay(day) : day[day.length - 1];
+      if (previous) earlier.set(key, { previous, ...(scope === 'vendor' && { baselineRows: day }) });
+      else earlier.delete(key);
+    }
+    if (day && day[0].date === current.date) day.push(current);
+    else latest.set(key, [current]);
+    const base = earlier.get(key);
     const product = catalog.get(current.productId);
-    if (!previous || !product || !currentIds.has(current.expenseId)) continue;
-    result.push(comparePrices(product, current, previous));
+    if (!base || !product || !currentIds.has(current.expenseId)) continue;
+    result.push({ ...comparePrices(product, current, base.previous), ...base });
   }
   return result.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || b.current.date.localeCompare(a.current.date));
 }
@@ -202,6 +232,7 @@ export function productSummaries(
   from: string,
   to: string,
   companyPoints: PricePoint[] = points,
+  checkedLines?: ReadonlySet<string>,
 ): ProductSummary[] {
   const dateById = new Map(expenses.map((e) => [e.id, e.date]));
   const byProduct = new Map<string, PricePoint[]>();
@@ -232,9 +263,10 @@ export function productSummaries(
       const direct = unit === product.unit && (base === null || base === quantity);
       const converted = line.meta?.confirmed && factor !== undefined && Number.isFinite(factor) && factor > 0
         && priceQuantity(base) && Math.abs(quantity * factor - base) < 0.00051;
-      if (!conflicts.has(product.id) && direct) {
+      const verified = !conflicts.has(product.id) && (!checkedLines || checkedLines.has(line.id));
+      if (verified && direct) {
         volume.baseMillis += Math.round(quantity * 1000);
-      } else if (!conflicts.has(product.id) && converted && base !== null) {
+      } else if (verified && converted && base !== null) {
         volume.baseMillis += Math.round(base * 1000);
       } else {
         const originalUnit = line.docUnit.trim();

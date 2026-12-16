@@ -10,7 +10,7 @@ export function PriceComparison({ change, onClose, onOpenDocument }: {
   onOpenDocument?: (id: string) => void;
 }) {
   const { product, current, previous, amount, percent } = change;
-  const baseline = 'baselineRows' in change ? change.baselineRows : null;
+  const baseline = change.baselineRows;
   return (
     <Modal title={product.name} subtitle="Сравнение строк документов" onClose={onClose}>
       <div className="grid gap-4 p-5 sm:grid-cols-2">
@@ -39,8 +39,10 @@ export function PriceComparison({ change, onClose, onOpenDocument }: {
           </section>
         ))}
         <p className="font-semibold sm:col-span-2">
-          Разница из-за цены · {formatSignedRub(amount)} ·{' '}
-          {percent === null ? 'процент не определён' : changeText(percent)}
+          {change.roundingOnly ? 'Цена не изменилась в пределах округления' : <>
+            Разница из-за цены · {formatSignedRub(amount)} ·{' '}
+            {percent === null ? 'процент не определён' : changeText(percent)}
+          </>}
         </p>
       </div>
     </Modal>

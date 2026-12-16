@@ -34,6 +34,24 @@ test('старые строки без метаданных и справочн�
   ]);
 });
 
+test('пересечение интервалов округления сумм не порождает рост на копейку', () => {
+  // Одна и та же цена 17,32158 при разных объёмах.
+  const rows = [row('old',13,225.18),row('next',16,277.15)];
+  const {impacts} = invoicePriceReport(rows,[old,latest],current);
+  expect(impacts[0]).toMatchObject({amount:0.01,roundingOnly:true,percent:0});
+  expect(summarizePriceImpacts(impacts)).toEqual({net:0, rise:0, fall:0, unchanged:1});
+  expect(priceImpactTimeline(impacts)).toEqual([{date:latest.date,rise:0,fall:0}]);
+});
+
+test('реальные копейки, в том числе при одной и той же видимой цене, остаются в расчёте', () => {
+  for (const [qty, delta] of [[100,0.01],[10000,25]]) {
+    const rows = [row('old',qty,10*qty),row('next',qty,10*qty + delta)];
+    const {impacts} = invoicePriceReport(rows,[old,latest],current);
+    expect(impacts[0].roundingOnly).toBeUndefined();
+    expect(summarizePriceImpacts(impacts).net).toBe(delta);
+  }
+});
+
 test('допущенная строка без базы и сравнение с нулевым влиянием различаются', () => {
   const terms = { vat: 'gross', vatRate: 20 } as const;
   const rows = [row('old', 1, 25, { meta: terms }), row('next', 2, 50, { meta: terms }),
