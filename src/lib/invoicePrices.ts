@@ -6,7 +6,7 @@ import {
   outlierPriceLineIds,
 } from './modelIdentity';
 import { priceExclusion } from './priceExclusions';
-import { comparePrices, priceQuantity, priceTotal, type PriceImpact, type PurchasePrice } from './prices';
+import { comparePrices, priceChangeAmount, priceQuantity, priceTotal, weightedDay, type PriceImpact, type PurchasePrice } from './prices';
 
 export interface InvoicePriceImpact extends PriceImpact {
   baselineRows: PurchasePrice[];
@@ -89,10 +89,7 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
           });
         }
       }
-      const totalCents = rows.reduce((sum, row) => sum + row.totalCents, 0);
-      const quantityMillis = rows.reduce((sum, row) => sum + Math.round(row.quantity * 1000), 0);
-      const quantity = quantityMillis / 1000;
-      previous = { ...rows[0], totalCents, quantity, unitPrice: totalCents / 100 / quantity };
+      previous = weightedDay(rows);
       baselineRows = rows;
     }
   }
@@ -102,7 +99,9 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
 
 export function priceImpactTimeline(impacts: PriceImpact[]) {
   const days = new Map<string, { date: string; rise: number; fall: number }>();
-  for (const { current, amount } of impacts) {
+  for (const impact of impacts) {
+    const { current } = impact;
+    const amount = priceChangeAmount(impact);
     const day = days.get(current.date) ?? { date: current.date, rise: 0, fall: 0 };
     const cents = Math.round(amount * 100);
     day.rise += Math.max(0, cents);

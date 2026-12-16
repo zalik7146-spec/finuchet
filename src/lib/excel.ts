@@ -6,7 +6,7 @@ import type { PositionHistory } from './positionHistory';
 import { invoicePriceReport } from './invoicePrices';
 import { coverageStatus, priceCoverage } from './priceCoverage';
 import { vatLabel } from './priceTerms';
-import { summarizePriceImpacts, type PriceImpact } from './prices';
+import { priceChangeAmount, summarizePriceImpacts, type PriceImpact } from './prices';
 import { reconcileDocuments, reconciliationLabel } from './reconciliation';
 import { allocateDocuments, groupAllocations } from './allocation';
 import type { Worksheet } from 'exceljs';
@@ -246,8 +246,10 @@ export async function downloadExcel(
     'Изменение, %',
     'Разница, ₽',
     'Единица в документе',
+    'В пределах округления, ₽',
   ]);
-  for (const { product, current, previous, percent, amount } of impacts)
+  for (const impact of impacts) {
+    const { product, current, previous, percent } = impact;
     effect.addRow([
       safeCellText(product.name),
       safeCellText(current.rawName),
@@ -263,24 +265,29 @@ export async function downloadExcel(
       safeCellText(previous.documentNumber),
       previous.unitPrice,
       percent,
-      amount,
+      priceChangeAmount(impact),
       safeCellText(current.docUnit),
+      impact.roundingOnly ? impact.amount : null,
     ]);
+  }
   effect.getColumn(15).numFmt = RUB;
+  effect.getColumn(17).numFmt = RUB;
   styleHeader(effect);
-  autoWidth(effect, [15]);
+  autoWidth(effect, [15, 17]);
   const invoiceEffect = wb.addWorksheet('Оценка цен по накладным');
-  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Оценка влияния, ₽']);
-  for (const { product, current, previous, baselineRows, percent, amount } of invoicePrices.impacts) {
+  invoiceEffect.addRow(['Товар', 'Поставщик', 'Дата', 'Счёт', 'Ед.', 'Количество', 'Сумма строки', 'Цена за ед.', 'Дата базы', 'Счета базы', 'Средняя цена базы', 'Изменение, %', 'Разница, ₽', 'В пределах округления, ₽']);
+  for (const impact of invoicePrices.impacts) {
+    const { product, current, previous, baselineRows, percent } = impact;
     invoiceEffect.addRow([
       safeCellText(current.rawName), safeCellText(current.vendor), current.date, safeCellText(current.documentNumber), safeCellText(product.unit),
       current.quantity, current.totalCents / 100, current.unitPrice, previous.date,
-      safeCellText([...new Set(baselineRows.map((row) => row.documentNumber || row.expenseId))].join(', ')), previous.unitPrice, percent, amount,
+      safeCellText([...new Set(baselineRows.map((row) => row.documentNumber || row.expenseId))].join(', ')), previous.unitPrice, percent, priceChangeAmount(impact),
+      impact.roundingOnly ? impact.amount : null,
     ]);
   }
-  for (const c of [7, 13]) invoiceEffect.getColumn(c).numFmt = RUB;
+  for (const c of [7, 13, 14]) invoiceEffect.getColumn(c).numFmt = RUB;
   styleHeader(invoiceEffect);
-  autoWidth(invoiceEffect, [7, 13]);
+  autoWidth(invoiceEffect, [7, 13, 14]);
   const coverage = wb.addWorksheet('Охват сравнения');
   coverage.addRow([
     'Документ',
@@ -311,13 +318,14 @@ export async function downloadExcel(
   styleHeader(coverage);
   autoWidth(coverage, [6]);
   const priceSummary = wb.addWorksheet('Итоги анализа цен');
-  priceSummary.addRow(['Метод', 'Допущено строк', 'Сравнений', 'Без изменения', 'Подорожание', 'Удешевление', 'Итого', 'Всего строк']);
+  priceSummary.addRow(['Метод', 'Допущено строк', 'Сравнений', 'Без изменения', 'Подорожание', 'Удешевление', 'Итого', 'Всего строк', 'Сопоставлено строк']);
   for (const [label, rows, eligibleCount] of [
     ['У того же поставщика', invoicePrices.impacts, invoicePrices.currentEligibleCount],
     ['По товару у всех поставщиков', impacts, covered.filter((row) => !row.confirmedIssue).length],
   ] as const) {
     const { rise, fall, net, unchanged } = summarizePriceImpacts(rows);
-    priceSummary.addRow([label, eligibleCount, rows.length, unchanged, rows.length ? rise : null, rows.length ? fall : null, rows.length ? net : null, covered.length]);
+    const comparedLines = rows.reduce((n, r) => n + (r.current.lineIds?.length ?? 1), 0);
+    priceSummary.addRow([label, eligibleCount, rows.length, unchanged, rows.length ? rise : null, rows.length ? fall : null, rows.length ? net : null, covered.length, comparedLines]);
   }
   for (const column of [5, 6, 7]) priceSummary.getColumn(column).numFmt = RUB;
   styleHeader(priceSummary);

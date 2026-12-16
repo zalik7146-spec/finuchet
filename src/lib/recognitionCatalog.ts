@@ -105,9 +105,10 @@ export function createLinePrefill(
     const known = baseUnitForDocument(unit);
     const byWeight = packingFactor(name, line.docUnit, 'кг');
     const byVolume = packingFactor(name, line.docUnit, 'л');
-    const target = known || (byWeight ? 'кг' : byVolume ? 'л' : '');
+    const byPiece = !known && !byWeight && !byVolume ? packingFactor(name, line.docUnit, 'шт') : undefined;
+    const target = known || (byWeight ? 'кг' : byVolume ? 'л' : byPiece ? 'шт' : '');
     const metric = target && metricConversionQuantity(doc, unit, target);
-    const factor = metric ? metric.factor : !known ? (byWeight ?? byVolume) : undefined;
+    const factor = metric ? metric.factor : !known ? (byWeight ?? byVolume ?? byPiece) : undefined;
     const quantity = doc && target && (unit === target || factor) ? doc * (factor ?? 1) : null;
     const rounded = quantity ? Math.round(quantity * 1000) / 1000 : null;
     const agrees = rounded && quantity && Math.abs(rounded - quantity) < 1e-8 &&

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { comparedPriceText, formatDate, formatSignedRub } from '../lib/format';
 import type { InvoicePriceImpact } from '../lib/invoicePrices';
 import { coverageStatus, type PriceCoverageRow } from '../lib/priceCoverage';
-import { summarizePriceImpacts, type PriceImpact, type PurchasePrice } from '../lib/prices';
+import { priceChangeAmount, summarizePriceImpacts, type PriceImpact, type PurchasePrice } from '../lib/prices';
 
 const pageSize = 15;
 const quantity = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
@@ -44,7 +44,7 @@ export function PriceImpactReport({
   const eligibleCount = estimated ? estimateEligibleCount : confirmedEligibleCount;
   const { rise, fall, net, unchanged } = summarizePriceImpacts(rows);
   const comparedLines = rows.reduce((n,r) => n + (r.current.lineIds?.length ?? 1), 0);
-  const shown = includeFlat ? rows : rows.filter(r => r.amount !== 0);
+  const shown = includeFlat ? rows : rows.filter(r => priceChangeAmount(r) !== 0);
   const pages = Math.ceil(shown.length / pageSize);
   const currentPage = Math.min(page, Math.max(0, pages - 1));
   const visible = shown.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
@@ -86,8 +86,9 @@ export function PriceImpactReport({
             </thead>
             <tbody>
               {visible.map((row) => {
-                const { product, current, previous, amount } = row;
-                const baseline = 'baselineRows' in row ? row.baselineRows : [previous];
+                const { product, current, previous } = row;
+                const amount = priceChangeAmount(row);
+                const baseline = row.baselineRows ?? [previous];
                 const documents = [...new Map(baseline.map((point) => [point.expenseId, point])).values()];
                 return (
                   <tr className="border-b border-line align-top last:border-b-0" key={current.lineId ?? JSON.stringify([current.expenseId, current.productId])}>
@@ -101,7 +102,9 @@ export function PriceImpactReport({
                       <p className="num">{comparedPriceText(previous.unitPrice,current.unitPrice)} ₽/{product.unit}</p>
                       <ul className="text-xs">{documents.map((point) => <li key={point.expenseId}><DocumentLink point={point} open={onOpenDocument} /></li>)}</ul>
                     </td>
-                    <td className={'px-3 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap ' + (amount > 0 ? 'text-warn' : amount < 0 ? 'text-ok' : '')} data-label="Разница">{formatSignedRub(amount)}</td>
+                    <td className={'px-3 py-2.5 text-right font-semibold tabular-nums ' + (amount > 0 ? 'text-warn' : amount < 0 ? 'text-ok' : '')} data-label="Разница">
+                      {row.roundingOnly ? <span className="text-sm font-normal text-slate-600">В пределах округления</span> : formatSignedRub(amount)}
+                    </td>
                   </tr>
                 );
               })}
@@ -125,6 +128,7 @@ export function PriceImpactReport({
           {' '}Разницу цен умножаем на купленное количество. Предыдущая закупка может быть до начала периода.
         </p>
         <p className="mt-2 text-slate-600">В расчёте {eligibleCount} подходящих строк. Без предыдущей цены · {Math.max(0, eligibleCount - comparedLines)}.</p>
+        {rows.some(r => r.roundingOnly) && <p className="mt-2 text-slate-600">Если разница до копейки объясняется округлением сумм двух накладных, считаем цену прежней.</p>}
       </details>
       <CoverageList key={mode} coverage={coverage} estimated={estimated} onOpenDocument={onOpenDocument} onEditLine={onEditLine} />
     </section>

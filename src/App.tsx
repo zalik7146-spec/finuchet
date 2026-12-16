@@ -395,7 +395,8 @@ function Ledger({ user }: { user: AppUser }) {
   }, [expenses, today]);
   const summaries = useMemo(() => {
     const { from, to } = periodRange(reportScope);
-    return productSummaries(products, scopedPoints, lines, scopedExpenses, from, to, points);
+    const checkedLines = new Set(scopedPoints.flatMap(p => p.lineIds ?? []));
+    return productSummaries(products, scopedPoints, lines, scopedExpenses, from, to, points, checkedLines);
   }, [products, scopedPoints, lines, scopedExpenses, reportScope, points]);
   const viewing = viewingId ? expenses.find((e) => e.id === viewingId) : undefined;
 

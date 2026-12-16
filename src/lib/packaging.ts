@@ -24,6 +24,10 @@ const unitAliases: Record<string, string> = {
   коробка: 'кор',
   коробки: 'кор',
   короб: 'кор',
+  коробов: 'кор',
+  ящик: 'ящ',
+  ящика: 'ящ',
+  ящиков: 'ящ',
   упак: 'уп',
   упаковка: 'уп',
   упаковки: 'уп',
@@ -76,6 +80,7 @@ export function baseUnitForDocument(docUnit: string): BaseUnit | '' {
 }
 
 const metricSizes = (raw: string) => [...raw.toLowerCase().normalize('NFKC')
+  .replace(/(розлив|разлив|фасовка|фас|объем|объём)\.(?=\d)/gu, '$1 ')
   .matchAll(/(?<![\d.,])(\d+(?:[,.]\d+)?)\s*(кг|гр\.?|г|мл|л|kg|g|ml|l)(?![\p{L}\d])/gu)].map(([, amount, token]) => {
     const unit = /^(мл|л|ml|l)$/u.test(token) ? 'л' : 'кг';
     const value = Number(amount.replace(',', '.')) / (/^(кг|kg|л|l)$/u.test(token) ? 1 : 1000);
@@ -97,14 +102,47 @@ export function packageIdentity(raw: string, unit: string) {
   return [...sizes, count && count + 'шт', multi && multi + '×', model].filter(Boolean).join(' ');
 }
 
+/** Число штук в конкретной таре. Не используем «1х6» или число в скобках как доказательство. */
+function unitsInPack(name: string) {
+  const counts: { unit: string; count: number }[] = [];
+  for (const match of name.matchAll(/(?<![\d.,])1\s*(кор(?:об(?:ка)?)?|уп(?:ак(?:овка)?)?|ящ(?:ик)?|рул(?:он)?)\.?\s*[/=]\s*(\d+)\s*шт(?!\p{L})/gu)) {
+    counts.push({ unit:unitName(match[1]), count:Number(match[2]) });
+  }
+  for (const match of name.matchAll(/(?<![\d.,])(\d+)\s*шт\.?\s*\/\s*(кор(?:об(?:ка)?)?|уп(?:ак(?:овка)?)?|ящ(?:ик)?|рул(?:он)?)(?!\p{L})/gu)) {
+    counts.push({ unit:unitName(match[2]), count:Number(match[1]) });
+  }
+  return counts;
+}
+
 export function packingFactor(rawName: string, docUnit: string, target: BaseUnit): number | undefined {
-  if (target !== 'кг' && target !== 'л') return;
-  const unit = unitName(docUnit.split(/[\s(]/u)[0]);
-  if (!['меш','уп','кор','бут','шт','бан','пак','пач','вед','ящ','ящик'].includes(unit)) return;
-  const name = rawName + ' ' + docUnit;
-  if (/этикетк|\d\s*(?:[×xх*–—/-]\s*\d|\s\d{3}(?!\d))|\d+\s*шт\.?\s*\/\s*(?:уп|кор)/iu.test(name)) return;
+  if (target !== 'кг' && target !== 'л' && target !== 'шт') return;
+  const unit = unitName(docUnit.trim().split(/[\s(]/u)[0]);
+  if (!['меш','уп','кор','бут','шт','бан','пак','пач','вед','ящ','рул'].includes(unit) || unit === target) return;
+  const name = (rawName + ' ' + docUnit).toLowerCase().normalize('NFKC');
+  if (/этикетк|\d\s*(?:[×xх*–—/-]\s*\d|\s\d{3}(?!\d))/u.test(name)) return;
+  const packs = unitsInPack(name);
+  if (packs.length > 1 || (packs.length && (!Number.isSafeInteger(packs[0].count) || packs[0].count < 1))) return;
+  // Несколько количеств, бонусы и вложенная тара не доказывают число штук на единицу.
+  const counts = name.match(/\d+\s*шт(?:ук[аи]?)?(?!\p{L})/gu) ?? [];
+  if (counts.length > packs.length || /(?:\d+\s*(?:короб(?:ка)?|уп(?:ак(?:овка)?)?|ящ(?:ик)?)\.?\s*[/=]\s*\d+\s*(?:уп|пач|пак)|\d+\s*(?:уп|пач|пак)(?:ак)?\.?\s*\/\s*(?:кор|ящ))/u.test(name)) return;
+  const pack = packs[0];
+  if (target === 'шт') return pack?.unit === unit ? pack.count : undefined;
+  // Вместимость пустой тары не является массой или объёмом приобретённого продукта.
+  if (/^(?:бутылк[аи]|ведр[оа]|мешки|мешок|канистра|контейнер|банка|пакеты?|бак|ёмкость|емкость|тара|лоток|форма|крышка)(?:\s|$)/u.test(name.trim()) || unit === 'рул') return;
   const sizes = metricSizes(name);
-  if (sizes.length !== 1 || sizes[0].unit !== target || sizes[0].value <= 0) return;
+  if (sizes.length !== 1 || sizes[0].unit !== target || !Number.isFinite(sizes[0].value) || sizes[0].value <= 0) return;
+  if (/(?:брутто|(?:кг|м?л|г)\s*\/\s*(?:мин|час|сек|м[²2³3]?)(?!\p{L}))/u.test(name)) return;
+  if (pack) {
+    if (unit === pack.unit) {
+      if (/(?:(?:нетто|вес|масса|объем|объём) (?:короб|ящик|упаков)|(?:кг|м?л|г)\s*\/\s*(?:кор|ящ|уп))/u.test(name)) return;
+      // Приводим к точности поля коэффициента без хвоста 0.1 × 3 → 0.30000000000000004.
+      const factor = sizes[0].value * pack.count;
+      const scaled = Math.round(factor * 1_000_000);
+      return Number.isSafeInteger(scaled) && scaled > 0 && Math.abs(scaled / 1_000_000 - factor) < 1e-10
+        ? scaled / 1_000_000 : undefined;
+    }
+    if (!['шт','бут','бан'].includes(unit)) return;
+  }
   return sizes[0].value;
 }
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine, Product } from '../types';
-import { priceImpacts, priceInsight, pricePoints, productSummaries, type PricePoint } from './prices';
+import { priceImpacts, priceInsight, pricePoints, productSummaries, summarizePriceImpacts, type PricePoint } from './prices';
 import { exp } from './test-helpers';
 
 const line = (over: Partial<ExpenseLine>): ExpenseLine => ({
@@ -177,6 +177,33 @@ test('одинаковые цены дают нулевой эффект, оди
   const points = pricePoints([line({ expenseId: 'a' }), line({ expenseId: 'b' })], [exp({ id: 'a' }), exp({ id: 'b', date: '2026-11-02' })]);
   expect(priceImpacts(points, [product('flour')], new Set(['a']))).toEqual([]);
   expect(priceImpacts(points, [product('flour')], new Set(['b']))[0].amount).toBe(0);
+});
+
+test('карточка поставщика сравнивает со всем предыдущим днём, разделяя даты и контрагентов', () => {
+  const expenses = ['a','b','c','d','e','f'].map((id,i)=>exp({
+    id, vendor:i === 1 ? 'Чужой поставщик' : 'Мельница', documentNumber:String(1+i),
+    date:i < 3 ? '2026-11-01' : i < 5 ? '2026-11-03' : '2026-11-04',
+  }));
+  const p = product('flour');
+  const points = pricePoints(expenses.map(({id},i)=>line({
+    expenseId:id, id, docUnit:'кг', docQuantity:[10,5,30,2,8,2][i], baseQuantity:[10,5,30,2,8,2][i],
+    lineTotal:[100,550,600,40,120,40][i],
+  })),expenses,[p]);
+  const scope = new Set(['d','e','f']);
+  const changes = priceImpacts(points,[p],scope,'vendor');
+  const byId = (id: string) => changes.find(r=>r.current.expenseId===id)!;
+  expect(byId('d').previous).toMatchObject({quantity:40,unitPrice:17.5,documentNumber:''});
+  expect(byId('e').baselineRows?.map(r=>r.expenseId)).toEqual(['a','c']);
+  expect(byId('f').previous).toMatchObject({quantity:10,unitPrice:16});
+  expect(summarizePriceImpacts(changes)).toEqual({rise:13,fall:-20,net:-7,unchanged:0});
+  expect(priceImpacts(points,[p],scope).find(r=>r.current.expenseId==='d')?.previous.unitPrice).toBe(20);
+});
+
+test('расходы спорных строк остаются, их исходное количество не увеличивает проверенный объём', () => {
+  const rows = [line({id:'suspect',docQuantity:2,docUnit:'кг',baseQuantity:null,lineTotal:80000}),
+    line({id:'good',docQuantity:1000,docUnit:'кг',baseQuantity:1000,lineTotal:80000})];
+  const [summary] = productSummaries([product('flour')],[],rows,[exp({id:'e1'})],'','',[],new Set(['good']));
+  expect(summary).toMatchObject({boughtQuantity:1000,documentQuantities:[{unit:'кг',quantity:2}],boughtTotal:160000});
 });
 
 test('эффект ровно в половину копейки округляется симметрично', () => {
