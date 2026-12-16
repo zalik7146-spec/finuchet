@@ -196,7 +196,14 @@ test('карточка поставщика сравнивает со всем �
   expect(byId('e').baselineRows?.map(r=>r.expenseId)).toEqual(['a','c']);
   expect(byId('f').previous).toMatchObject({quantity:10,unitPrice:16});
   expect(summarizePriceImpacts(changes)).toEqual({rise:13,fall:-20,net:-7,unchanged:0});
-  expect(priceImpacts(points,[p],scope).find(r=>r.current.expenseId==='d')?.previous.unitPrice).toBe(20);
+  const company = priceImpacts(points,[p],scope).find(r=>r.current.expenseId==='d')!;
+  expect(company.previous.unitPrice).toBeCloseTo(1250/45);
+  expect(company.baselineRows?.map(r=>r.expenseId)).toEqual(['a','b','c']);
+  expect(company.previous.expenseId).toBe('');
+  expect(priceInsight(p.id,20,'2026-11-03',points).last?.unitPrice).toBeCloseTo(1250/45);
+  const summary = productSummaries([p],points,[],expenses,'','2026-11-03')[0];
+  expect(summary.last?.unitPrice).toBe(16);
+  expect(summary.prev?.unitPrice).toBeCloseTo(1250/45);
 });
 
 test('расходы спорных строк остаются, их исходное количество не увеличивает проверенный объём', () => {

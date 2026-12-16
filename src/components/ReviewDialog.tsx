@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Category, Draft, DraftLine, Expense, ExpenseLine, Product } from '../types';
 import { splitExpense, type SplitPlan } from '../lib/splitExpense';
 import { matchingModel } from '../lib/modelIdentity';
+import { readOriginal } from '../lib/originals';
 import { SourcePreview } from './SourcePreview';
 import { validateLine } from '../lib/draftLines';
 import { LinesEditor } from './LinesEditor';
@@ -87,6 +88,22 @@ export function ReviewDialog({
   onSave: (drafts: Draft[]) => Promise<string | undefined>;
   onClose: () => void;
 }) {
+  // Оригинал при сверке загружается по запросу и никогда не участвует в повторной отправке файла.
+  const [original, setOriginal] = useState<File>();
+  const [loadingOriginal,setLoadingOriginal] = useState(false);
+  const [originalError,setOriginalError] = useState('');
+  const preview = sourceFile ?? original;
+  const showOriginal = async (draft: Draft) => {
+    if (!draft.sourceHash || loadingOriginal) return;
+    setLoadingOriginal(true);
+    setOriginalError('');
+    try {
+      setOriginal(await readOriginal(draft.sourceHash,draft.sourceFileName));
+      requestAnimationFrame(()=>document.querySelector('dialog[open] [aria-label="Оригинал документа"]')?.scrollIntoView({block:'start'}));
+    } catch (error) {
+      setOriginalError(error instanceof Error ? error.message : 'Оригинал недоступен.');
+    } finally {setLoadingOriginal(false);}
+  };
   const [drafts, setDrafts] = useState<Draft[]>(initial);
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -169,7 +186,7 @@ export function ReviewDialog({
       title={title}
       subtitle={subtitle}
       onClose={() => { if (!savingRef.current) onClose(); }}
-      width={sourceFile ? 'max-w-[1640px]' : 'max-w-[1280px]'}
+      width={preview ? 'max-w-[1640px]' : 'max-w-[1280px]'}
       footer={
         <>
           {saveError && <p className="w-full text-sm font-semibold text-bad" role="alert">{saveError}</p>}
@@ -186,8 +203,8 @@ export function ReviewDialog({
         </>
       }
     >
-      <div className={sourceFile ? 'lg:grid lg:grid-cols-[minmax(260px,1fr)_minmax(0,2.15fr)]' : ''}>
-        {sourceFile && <SourcePreview file={sourceFile} />}
+      <div className={preview ? 'lg:grid lg:grid-cols-[minmax(260px,1fr)_minmax(0,2.15fr)]' : ''}>
+        {preview && <SourcePreview file={preview} onHide={original ? ()=>setOriginal(undefined) : undefined} />}
         <div className="min-w-0">
           {drafts.length === 0 && (
             <div className="px-5 py-10 text-center">
@@ -224,6 +241,7 @@ export function ReviewDialog({
                   )}
                   <span className="min-w-0 truncate">
                     {SOURCE_LABEL[d.sourceType]}
+                    {d.fromCells && <span className="font-semibold text-ok"> · Строки из ячеек Excel</span>}
                     {displayFileName(d.sourceFileName) && ` · ${displayFileName(d.sourceFileName)}`}
                     {d.sourceType !== 'manual' && (
                       <>
@@ -242,6 +260,10 @@ export function ReviewDialog({
                       </>
                     )}
                   </span>
+                  {mode === 'edit' && d.sourceHash && !preview && <button className="link ml-auto" disabled={loadingOriginal} onClick={()=>void showOriginal(d)}>
+                    {loadingOriginal ? 'Открываем…' : 'Показать оригинал'}
+                  </button>}
+                  {originalError && <p className="w-full text-warn" role="alert">{originalError}</p>}
                   {mode === 'new' && (
                     <span className="ml-auto flex gap-4">
                       {d.lines.length > 1 && categories.length > 1 && !splitPlan && (

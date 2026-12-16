@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import type { Category, Expense } from '../types';
 import { sumAmounts } from '../lib/filters';
 import { SOURCE_LABEL, formatDate, formatRub } from '../lib/format';
@@ -23,15 +24,39 @@ export function Registry({
   onDelete?: (e: Expense) => void;
   onShowAll?: () => void;
 }) {
-  const rows = limit ? expenses.slice(0, limit) : expenses;
+  const [page, setPage] = useState(0);
+  const registry = useRef<HTMLElement>(null);
+  const pageSize = limit ?? 40;
+  const pageCount = Math.ceil(expenses.length / pageSize);
+  const current = limit ? 0 : Math.min(page, Math.max(0, pageCount - 1));
+  const start = current * pageSize;
+  const rows = expenses.slice(start, start + pageSize);
+  const go = (next: number) => {
+    setPage(next);
+    registry.current?.scrollIntoView({block:'start'});
+    registry.current?.focus({preventScroll:true});
+  };
+  const navigation = !loading && !limit && pageCount > 1 && (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <button type="button" className="btn" aria-label="Предыдущая страница реестра" disabled={current === 0} onClick={() => go(current - 1)}>Назад</button>
+      <label className="inline-flex items-center gap-1">
+        <select className="field w-auto" aria-label="Страница реестра" value={current} onChange={(e) => go(Number(e.target.value))}>
+          {Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>{index+1}</option>)}
+        </select>
+        <span>из {pageCount}</span>
+      </label>
+      <button type="button" className="btn" aria-label="Следующая страница реестра" disabled={current + 1 >= pageCount} onClick={() => go(current + 1)}>Далее</button>
+    </div>
+  );
 
   return (
-    <section className="card overflow-hidden">
+    <section ref={registry} tabIndex={-1} aria-label={limit ? 'Недавние документы' : 'Документы за период'} className="card scroll-mt-24 overflow-hidden">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
         <h2 className="text-base font-bold">{limit ? 'Последние документы' : 'Реестр'}</h2>
         <span className="text-sm text-slate-600 tabular-nums">
           Документов: {expenses.length} · {formatRub(sumAmounts(expenses))}
         </span>
+        {navigation && <div className="ml-auto">{navigation}</div>}
       </header>
 
       {loading ? (
@@ -107,6 +132,10 @@ export function Registry({
         </div>
       )}
 
+      {navigation && <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5">
+        <span className="text-sm tabular-nums text-slate-600" role="status">{start + 1}–{start + rows.length} из {expenses.length}</span>
+        {navigation}
+      </footer>}
       {limit && expenses.length > limit && onShowAll && (
         <footer className="border-t border-line px-4 py-2.5">
           <button className="link" onClick={onShowAll}>

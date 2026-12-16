@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { sanitizeItems } from './server/documents';
+import { reconcileExcel } from './server/invoiceTable';
 import { documentDay } from './src/lib/format';
 import { xlsxToText } from './server/xlsx';
 import { RecognitionError, recognizeWithFallback } from './server/recognition';
@@ -155,13 +156,17 @@ function buildSystemInstruction(source: Source): string {
     `- date — дата документа в формате YYYY-MM-DD. Сегодня ${documentDay()} (МСК); если дата отсутствует или неоднозначна, верни пустую строку.`,
     '- vendor — продавец, поставщик или исполнитель (НИКОГДА не покупатель, плательщик или грузополучатель). Если продавец не виден — пустая строка.',
     '- vendorInn — только явно напечатанный ИНН продавца, не покупателя. Если его нет или он неразборчив, верни пустую строку.',
-    '- documentNumber — номер счёта, чека или накладной; если нет — пустая строка.',
+    '- documentNumber — номер из шапки счёта, чека или накладной. На продолжении смотри «Универсальный передаточный документ №». Не используй код товара (колонка А), номер ТТН или номер заказа вместо номера документа. Если нет — пустая строка.',
+    '- Просмотри все страницы, включая фотографии боком. Несколько страниц одного документа объединяй в один items, строки сохраняй однократно, итог бери один раз. pages: partial при недостающих страницах, complete при полном комплекте, unknown при неясности. Сравни «Лист», «Документ составлен на … листах» и номера позиций. Одна фотография листа 2 из 2 — partial. Укажи firstPosition по первой видимой товарной строке и positionCount только если явно напечатано общее количество разных позиций (не штук товара).',
+    '- Для многостраничного документа pageCount — общее число листов по явной пометке, visiblePages — число разных видимых листов именно этого документа. Не путай номер последнего листа с количеством загруженных. Для заметок укажи pages=unknown и пропусти поля страниц и позиций.',
     '- description — краткое назначение платежа на русском, до 200 символов.',
     '- categoryId — строго один из id направлений из reference.categories, наиболее подходящий по смыслу.',
     '- confidence — high только если сумма, дата и контрагент прочитаны однозначно, без догадок; medium, если хоть что-то пришлось додумывать или выбирать из нескольких вариантов; low, если документ неразборчив или сумма сомнительна. Не ставь high по умолчанию.',
     '- Если расходов нет, верни пустой список items.',
     '',
     'Позиции (lines) — каждая строка товаров или услуг документа:',
+    '- УПД и счёт-фактура: графа А — артикул, 1 — номер строки, 1а — название, 2 — КОД единицы ОКЕИ (166, 796, 112 и т. п.), 2а — сама единица, 3 — количество, 4 — цена до налога, 5 — стоимость до налога, 7 — ставка НДС, 8 — сумма налога, 9 — стоимость позиции с НДС. Бери количество строго из графы 3. Например, «166 | кг | 1 000,000» означает тысячу кг. Если указано количество коробок и отдельно масса в кг, используй количество в единице напечатанной цены. Сверь цену × количество с суммой на той же налоговой базе.',
+    '- Не переноси «Всего к оплате» в lineTotal позиции, даже если на листе одна строка. На второй странице итог может включать первую. Перепиши сумму позиции из её собственной строки.',
     '- rawName — полное название строки как в документе. Сохраняй сорт, марку, модель, размеры и фасовку. sku — артикул поставщика из отдельной колонки этой строки, если он читается.',
     '- docQuantity и docUnit — количество и единица как в документе (например 10 и «меш»); если не указаны — 0 и пустая строка. В выгрузках 1С количество в кг часто записано с тремя нулями или точкой-разделителем тысяч («1.000», «2.000», «3.000»): обязательно проверяй цена × количество ≈ lineTotal, чтобы не прочитать 1000 кг как 1 кг.',
     '- lineTotal — перепиши сумму строки после скидки с НДС. Если напечатана только стоимость до НДС, скопируй её без пересчёта и укажи net. Не подгоняй суммы под итог, не распределяй разницу и не начисляй налог самостоятельно.',
@@ -211,6 +216,8 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
     });
     disconnected.signal.throwIfAborted();
     const file = req.file;
+    const bundle = file?.mimetype === 'application/pdf' && typeof req.body?.invoicePages === 'string' &&
+      /^(?:[2-9]|10)$/.test(req.body.invoicePages) ? Number(req.body.invoicePages) : undefined;
     let text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (text.length > 20_000) throw new HttpError(413, 'text_limit', 'Текст длиннее 20 000 символов. Разделите его на несколько частей.');
     const categories = parseCategories(req.body?.categories);
@@ -267,7 +274,7 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
           type: Type.ARRAY,
           items: {
             type: Type.OBJECT,
-            required: ['vendor', 'date', 'amount', 'description', 'documentNumber', 'categoryId', 'confidence', 'lines'],
+            required: ['vendor', 'date', 'amount', 'currency', 'description', 'documentNumber', 'categoryId', 'confidence', 'lines', 'pages'],
             properties: {
               vendor: { type: Type.STRING },
               vendorInn: { type: Type.STRING },
@@ -276,6 +283,11 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
               currency: { type: Type.STRING, enum: ['RUB', 'OTHER'] },
               description: { type: Type.STRING },
               documentNumber: { type: Type.STRING },
+              pages: { type: Type.STRING, enum: ['complete', 'partial', 'unknown'] },
+              pageCount: { type: Type.NUMBER },
+              visiblePages: { type: Type.NUMBER },
+              firstPosition: { type: Type.NUMBER },
+              positionCount: { type: Type.NUMBER },
               categoryId: { type: Type.STRING },
               confidence: { type: Type.STRING, enum: ['high', 'medium', 'low'] },
               lines: {
@@ -316,7 +328,8 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
         config: {
           abortSignal: signal,
           temperature: 0,
-          systemInstruction: buildSystemInstruction(source),
+          systemInstruction: buildSystemInstruction(source) + (bundle ?
+            '\nПользователь собрал '+bundle+' фото одного документа. Проверь номера листов, продавца, номер и дату. Если это разные документы, перечисли отдельно. Не объединяй разных продавцов или разные номера.' : ''),
           responseMimeType: 'application/json',
           responseSchema,
         },
@@ -325,11 +338,13 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
       disconnected.signal,
     );
 
-    const items = sanitizeItems(parsed, categories, new Set(products.map((p) => p.id)), source === 'text');
+    const fromTable = source === 'xlsx' ? reconcileExcel(parsed, text) : undefined;
+    const items = sanitizeItems(fromTable ?? parsed, categories, new Set(products.map((p) => p.id)), source === 'text',
+      file?.mimetype.startsWith('image/') === true, bundle);
     if (!items.length) {
       throw new HttpError(422, 'no_expenses', 'Не удалось извлечь расход. Проверьте, видна ли сумма к оплате, или добавьте расход вручную.');
     }
-    res.json({ items });
+    res.json({ items, ...(fromTable && { fromCells:true }) });
   } catch (err) {
     if (!disconnected.signal.aborted) next(err);
   } finally {

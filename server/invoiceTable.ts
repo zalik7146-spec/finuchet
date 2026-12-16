@@ -1,0 +1,116 @@
+import { baseUnitForDocument, metricConversionQuantity, unitName } from '../src/lib/packaging';
+import { toCents, validAmount } from '../src/lib/money';
+import { numericField } from './lines';
+import { HttpError } from './extractAccess';
+
+const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
+const caption = (s: string) => plain(s).replace(/(?:[, ]+(?:руб(?:лей)?\.?|₽|руб\. коп\.))?[:.]?$/u,'').trim();
+const columns = {
+  name:/^(?:наименование(?: (?:товара|товаров|товара \(работ, услуг\)|товаров \(работ, услуг\)|продукции|номенклатуры))?|товар|товары \(работы, услуги\)|номенклатура|товары \(работы, услуги\), имущественные права)$/,
+  qty:/^(?:количество(?: \(объем\))?|кол[- ]?во)$/,
+  unit:/^(?:ед(?:\.? изм(?:ерения)?)?|единица(?: измерения)?|условное обозначение \(национальное\))$/,
+  total:/^(?:(?:сумма|стоимость|всего|итого|стоимость товаров \(работ, услуг\)) (?:с (?:ндс|налогом)|включая ндс)|сумма к оплате|к оплате)$/,
+  price:/^цена(?: за (?:единицу|ед))?(?: (?:с|без) ндс)?$/,
+  rate:/^(?:ставка ндс|ндс ставка|налоговая ставка|ставка налога)(?:,? %)?$/,
+  tax:/^ндс(?:,? %)?$/,
+  sku:/^(?:артикул|код товара|артикул поставщика)$/,
+  pos:/^(?:(?:№|no?)(?: п\/п)?|номер позиции)$/,
+} as const;
+type Col = keyof typeof columns;
+type Field = Record<string, unknown>;
+const keys = Object.keys(columns) as Col[];
+
+function heading(row: string[]) {
+  const indexes: Partial<Record<Col,number>> = {};
+  for (const [i, s] of row.entries()) {
+    const field = keys.find(k=>columns[k].test(caption(s)));
+    if (!field) continue;
+    if (indexes[field] !== undefined) return;
+    indexes[field] = i;
+  }
+  if (['name','qty','unit','total'].every(k=>indexes[k as Col] !== undefined)) return indexes;
+}
+
+function numberCell(raw: string, digits: number, zero=false) {
+  const s = plain(raw).replace(/ *(?:руб\.?|₽)$/u,'');
+  if (!/^(?:\d+|\d{1,3}(?: \d{3})+)(?:[,.]\d+)?$/u.test(s)) return null;
+  return numericField(Number(s.replace(/ /g,'').replace(',','.')), digits, zero);
+}
+
+const totalLabel = /^(?:итого|всего|всего к оплате|итого к оплате|к оплате|итого с ндс|всего с ндс)$/;
+const noTax = /^(?:без ндс|без налога \(ндс\)|(?:ндс )?не облагается(?: ндс)?|не подлежит обложению ндс)\.?$/;
+
+// Только однозначная одиночная таблица с собственной итоговой суммой. Любая
+// неоднозначность структуры оставляет обычную проверку распознанного документа.
+export function readInvoiceTable(text: string) {
+  const grid = text.split('\n').map(row=>row.split('\t').map(s=>s.trim())).filter(r=>r.some(Boolean));
+  if (grid.filter(row=>row[0].startsWith('# Лист:')).length !== 1) return;
+  const headers = grid.map((row,i)=>({i,idx:heading(row)})).filter(h=>h.idx);
+  if (headers.length !== 1) return;
+  const {i,idx} = headers[0];
+  const read = (row:string[],k:Col) => row[idx?.[k] ?? -1] ?? '';
+  const priceLabel = caption(read(grid[i],'price'));
+  const unitPriceBasis = priceLabel.endsWith('без ндс') ? 'net' : priceLabel.endsWith('с ндс') ? 'gross' : undefined;
+  const lines: Field[] = [];
+  let total: number | undefined;
+  let cents = 0;
+  for (const row of grid.slice(i+1)) {
+    const amount = numberCell(read(row,'total'),2,true);
+    const name = read(row,'name');
+    const qty = read(row,'qty');
+    const docUnit = read(row,'unit');
+    const position = read(row,'pos');
+    const first = caption(row.find(Boolean) ?? '');
+    if (totalLabel.test(first) && !docUnit) {
+      if (total !== undefined || !amount || !lines.length || !validAmount(amount,1)) return;
+      total = amount;
+      continue;
+    }
+    if (total !== undefined) {
+      if (amount !== null || qty || docUnit || position || row.some(cell=>/^\d+[.,]?\d*$/.test(cell))) return;
+      continue;
+    }
+    const docQuantity = numberCell(qty,3);
+    const sku = read(row,'sku');
+    if (!name || name.length > 300 || !docQuantity || !docUnit || docUnit.length > 20 || sku.length > 80 ||
+        amount === null || !validAmount(amount) || lines.length >= 200 ||
+        (position && !new RegExp('^0*'+(lines.length+1)+'[.)]?$').test(position))) return;
+    const rate = read(row,'rate');
+    const tax = read(row,'tax');
+    // В колонке «НДС» нередко стоит сумма налога в рублях. Без знака процента
+    // принимаем число только из явно подписанной колонки ставки.
+    const mark = idx?.rate !== undefined ? rate : /%$/.test(tax) || noTax.test(plain(tax)) ? tax : '';
+    const vatMark = /^[0-9]+(?:[.,]\d+)?$/.test(mark) && Number(mark.replace(',','.')) > 0 && Number(mark.replace(',','.')) < 1 ? '' : mark;
+    const vatBasis = noTax.test(plain(vatMark)) ? 'none' : 'gross';
+    const unitPrice = numberCell(read(row,'price'),8);
+    const suggestedUnit = baseUnitForDocument(docUnit);
+    const baseQuantity = !suggestedUnit ? null : suggestedUnit === unitName(docUnit)
+      ? docQuantity : metricConversionQuantity(docQuantity,docUnit,suggestedUnit)?.quantity ?? null;
+    lines.push({ rawName:name, sku, docQuantity, docUnit, lineTotal:amount, unitPrice, unitPriceBasis,
+      vatMark, vatBasis, baseQuantity, suggestedUnit, suggestedName:name.length <= 120 ? name : '' });
+    cents += toCents(amount);
+  }
+  if (!total) return;
+  if (toCents(total) !== cents) throw new HttpError(422, 'excel_total', 'В Excel суммы позиций с НДС не сходятся с итогом. Проверьте строки, скидки и итог к оплате.');
+  return {lines,total};
+}
+
+export function reconcileExcel(parsed:unknown, text:string) {
+  const items = (parsed as {items?:unknown[]})?.items;
+  if (!Array.isArray(items) || items.length !== 1 || !items[0]) return;
+  const item = items[0] as Field;
+  if (item.currency !== 'RUB' || item.pages === 'partial') return;
+  const table = readInvoiceTable(text);
+  if (!table) return;
+  if (table.total !== item.amount) {
+    throw new HttpError(422,'excel_amount','Распознанная сумма отличается от итога таблицы Excel. Сверьте сумму к оплате в исходном файле.');
+  }
+  const model = Array.isArray(item.lines) ? item.lines as Field[] : [];
+  const lines = table.lines.map(l=>{
+    const candidates = model.filter(o=>typeof o?.rawName === 'string' && plain(o.rawName) === plain(String(l.rawName)) &&
+      (!l.sku || !o.sku || l.sku === o.sku) && o.lineTotal === l.lineTotal);
+    const hint = candidates.length === 1 ? candidates[0] : undefined;
+    return { ...l, productId:hint?.productId, notGoods:hint?.notGoods === true };
+  });
+  return { items:[{...item, lines}] };
+}

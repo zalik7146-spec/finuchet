@@ -2,11 +2,12 @@ import { useId, useState, type ReactNode } from 'react';
 import { BASE_UNITS, type BaseUnit, type DraftLine, type PriceTerms, type Product } from '../types';
 import { emptyLine } from '../lib/extract';
 import { lineUnitPrice, parseFactor, parseQuantity, parseVatRate, quantityToInput } from '../lib/draftLines';
-import { assignDraftProduct, draftIssue, fillMissingVat, needsRate, needsVat, quantityPatch } from '../lib/draftEditing';
+import { assignDraftProduct, draftIssue, editMainQuantity, fillMissingVat, needsRate, needsVat, quantityPatch, sameQuantity } from '../lib/draftEditing';
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount, priceText } from '../lib/format';
 import { unitName } from '../lib/packaging';
+import { quantitySignature } from '../lib/unitCodes';
 import { VAT_LABEL, vatLabel } from '../lib/priceTerms';
 import { categoryByName, categoryOptions } from '../lib/itemCategories';
 
@@ -157,14 +158,11 @@ export function LinesEditor({
                       onChange={e => patch(l.key, assignDraftProduct(l,e.target.value,byName.get(key(e.target.value))))} />
                   </label>}
                 {l.notGoods ? <div className="invoice-skip" /> :
-                  <label><span>Количество</span>
+                  <label><span>{sameQuantity(l,unit) ? 'Кол-во по документу' : 'Количество'}</span>
                     <div className="flex items-center gap-1">
                       <input className={numberField} inputMode="decimal" id={l.key+'-baseQuantity'} aria-label="Количество в единицах товара"
-                        data-state={state('baseQuantity')} value={l.baseQuantity} onChange={e => {
-                          const value = e.target.value;
-                          const manual = !recognized && !l.savedId && unit && (!l.docUnit || unitName(l.docUnit) === unit);
-                          patch(l.key, manual ? {baseQuantity:value,docQuantity:value,docUnit:unit} : {baseQuantity:value});
-                        }} />
+                        data-state={state('baseQuantity')} value={l.baseQuantity}
+                        onChange={e => patch(l.key, editMainQuantity(l,unit,e.target.value))} />
                       <span className="shrink-0 text-sm">{unit}</span>
                     </div>
                   </label>}
@@ -180,7 +178,10 @@ export function LinesEditor({
               </div>
               <div className="invoice-facts">
                 <span>№ {i+1}</span>
-                {l.docQuantity && <span>В документе {l.docQuantity} {l.docUnit}</span>}
+                {l.docQuantity && (!sameQuantity(l,unit) || parseQuantity(l.baseQuantity) !== parseQuantity(l.docQuantity)) &&
+                  <button type="button" onClick={() => visitField(l.key+'-docQuantity')}>В документе {l.docQuantity} {l.docUnit}</button>}
+                {recognized && recognized.docQuantity !== null && recognized.docQuantity !== parseQuantity(l.docQuantity) &&
+                  <span>Распознано {quantityToInput(recognized.docQuantity)} {recognized.docUnit}</span>}
                 <button type="button" title="Изменить категорию" onClick={() => visitField(l.key+'-category')}>{category || 'Выбрать категорию'}</button>
                 {product && <span className="text-ok">Из справочника</span>}
                 {!!l.newProduct?.name.trim() && !l.notGoods && <label className="inline-flex items-center gap-2 font-semibold text-accent">Новый товар
@@ -198,7 +199,10 @@ export function LinesEditor({
               </div>
               {issue && <div className="invoice-issue">
                 <button type="button" className={issue.invalid && showErrors ? 'text-bad' : 'text-warn'} onClick={() => visitField(l.key+'-'+issue.field)}>{issue.text}</button>
-                {l.meta?.reviewPrice && <button type="button" className="link" onClick={() => patch(l.key,{meta:{...l.meta,reviewPrice:undefined}})}>Цена и количество сверены</button>}
+                {l.meta?.reviewPrice && !issue.invalid && <button type="button" className="link" onClick={() => patch(l.key,{meta:{
+                  ...l.meta,reviewPrice:undefined,
+                  quantityCheck:quantitySignature({docUnit:l.docUnit,docQuantity:parseQuantity(l.docQuantity),lineTotal:parseAmount(l.lineTotal)}),
+                }})}>Цена и количество сверены</button>}
               </div>}
               {(inlineRate || !vat) && <div className="invoice-tax">
                 {inlineRate && rateControl}

@@ -1,9 +1,7 @@
+import { fileDigest, previewFile } from './fileContent';
+export { fileDigest } from './fileContent';
 import { originalBucket } from './supabase';
 
-export async function fileDigest(file: File) {
-  const bytes = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
-}
 async function localFile(key: string, file?: File): Promise<Blob> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open('finuchet-originals', 1);
@@ -37,7 +35,7 @@ export async function syncOriginal(key: string, source?: Blob) {
   const { error } = await originalBucket.upload(key, file, { upsert: false });
   if (error && String((error as { statusCode?: string }).statusCode) !== '409' && error.message !== 'The resource already exists') throw error;
 }
-export async function downloadOriginal(key: string, name: string) {
+async function getBlob(key: string, retrySync = false) {
   let blob: Blob;
   if (originalBucket) {
     const { error, data } = await originalBucket.download(key);
@@ -47,9 +45,19 @@ export async function downloadOriginal(key: string, name: string) {
       } catch {
         throw new Error('Оригинал недоступен. Если файл есть, прикрепите его заново.');
       }
-      await syncOriginal(key, blob).catch(() => undefined);
+      if (retrySync) await syncOriginal(key, blob).catch(() => undefined);
     } else blob = data!;
   } else blob = await localFile(key);
+  return blob;
+}
+
+export async function readOriginal(key: string, name: string) {
+  if (!/^[\da-f]{64}$/i.test(key)) throw new Error('Не удалось проверить ссылку на оригинал.');
+  return previewFile(await getBlob(key), name, key);
+}
+
+export async function downloadOriginal(key: string, name: string) {
+  const blob = await getBlob(key, true);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

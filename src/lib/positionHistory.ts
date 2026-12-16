@@ -1,6 +1,7 @@
 import type { Expense, ExpenseLine, Product } from '../types';
 import {
   linePriceIssue,
+  oilUsage,
   priceIdentityResolver,
   inconsistentPackLineIds,
   outlierPriceLineIds,
@@ -14,6 +15,8 @@ import { itemClassifier, uncategorized } from './itemCategories';
 import { priceText } from './format';
 
 export interface DocumentPrice {
+  /** У дневной точки сохраняются все исходные счета и их собственные цены. */
+  purchases?: DocumentPrice[];
   doc: Expense;
   rawNames: string[];
   category?: string;
@@ -33,6 +36,80 @@ export interface PositionHistory {
   marking?: string;
   family?: string;
   history: DocumentPrice[];
+}
+
+type Totals = { cents:number; millis:number };
+
+function movement(current:Totals, previous?:Totals) {
+  if (!previous || !Number.isSafeInteger(previous.cents) || !Number.isSafeInteger(previous.millis) ||
+      !Number.isSafeInteger(current.cents) || !Number.isSafeInteger(current.millis)) return {delta:null,percent:null};
+  if (priceText(current.cents * 10 / current.millis) === priceText(previous.cents * 10 / previous.millis)) return {delta:0,percent:0};
+  const difference = Number(BigInt(current.cents)*BigInt(previous.millis)-BigInt(previous.cents)*BigInt(current.millis));
+  return {delta:difference * 10 / current.millis / previous.millis, percent:difference * 100 / current.millis / previous.cents};
+}
+
+function sumPoints(rows:DocumentPrice[]) {
+  return rows.reduce((s,p)=>({cents:s.cents+Math.round(p.total*100),millis:s.millis+Math.round(p.quantity*1000)}),{cents:0,millis:0});
+}
+
+function dayPoint(rows:DocumentPrice[], previous?:Totals):DocumentPrice {
+  if (rows.length === 1 && !previous) return rows[0];
+  const sum = sumPoints(rows);
+  const point = rows[0];
+  const change = movement(sum,previous);
+  if (rows.length === 1) return {...point,...change};
+  const categories = new Set(rows.map(p=>p.category));
+  return {
+    ...point, ...change, purchases:rows, total:sum.cents/100,quantity:sum.millis/1000,price:sum.cents*10/sum.millis,
+    category:categories.size===1 ? point.category : 'Разные категории',rawNames:[...new Set(rows.flatMap(r=>r.rawNames))],
+  };
+}
+
+export function dayTitle(point:DocumentPrice) {
+  return point.purchases ? 'Средняя за день · счетов ' + point.purchases.length : point.doc.vendor;
+}
+
+/** Документы одного дня образуют одну точку, независимо от номера и порядка загрузки. */
+export function dailyPositions(list:PositionHistory[]):PositionHistory[] {
+  return list.map(series=>{
+    const days = new Map<string,DocumentPrice[]>();
+    for (const p of series.history) {
+      const day = days.get(p.doc.date) ?? [];
+      day.push(p);
+      days.set(p.doc.date,day);
+    }
+    let previous:Totals|undefined;
+    const history = Array.from(days.values(),rows=>{
+      const point = dayPoint(rows,previous);
+      previous = sumPoints(rows);
+      return point;
+    });
+    return {...series,history};
+  });
+}
+
+/** Ограничиваем только выбранную дату. Для сравнения доступна и предыдущая закупка до начала периода. */
+export function inScopeOnDate(series:PositionHistory,ids:ReadonlySet<string>) {
+  for (let index=series.history.length-1; index>=0; index--) {
+    const point=series.history[index];
+    const selected=(point.purchases ?? [point]).filter(p=>ids.has(p.doc.id));
+    if (!selected.length) continue;
+    if (!point.purchases || selected.length===point.purchases.length) return {point,index,series};
+    const previous=index>0 ? sumPoints([series.history[index-1]]) : undefined;
+    const adjusted=dayPoint(selected,previous);
+    const history=series.history.slice(0,index+1);
+    history[index]=adjusted;
+    return {point:adjusted,index,series:{...series,history}};
+  }
+}
+
+export function previousForPrice(history:DocumentPrice[],index:number) {
+  let i=index-1;
+  while (i>=0 && history[i].doc.date===history[index].doc.date) i--;
+  if (i<0) return;
+  const end=i+1;
+  while (i>0 && history[i-1].doc.date===history[i].doc.date) i--;
+  return dayPoint(history.slice(i,end));
 }
 
 const physicalUnits = new Set(['шт', 'кг', 'г', 'л', 'мл', 'м', 'м2', 'м3', 'см2', 'т', 'км', 'квт.ч', 'т.шт']);
@@ -68,6 +145,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
       : undefined;
     const pack = packageIdentity(line.rawName, unit);
     const terms = [
+      oilUsage(line.rawName),
       product && pack && pack !== packageIdentity(product.name, unit) && (/этикетк|^\d+×\d+мм/u.test(pack) ? line.rawName : pack.replace(/(\d)(кг|л|шт)/gu, '$1 $2').replace(/(\d)\.(\d)/gu, '$1,$2')),
       poultry?.condition,
       poultry?.marking,
@@ -94,14 +172,18 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
   for (const [id, { name, unit, terms, service, family, marking, batches }] of groups) {
     const ordered = [...batches.values()].filter(b => b.complete && b.cents > 0 && Number.isSafeInteger(b.cents) && Number.isSafeInteger(b.millis))
       .sort((a, b) => byDocument(a.doc, b.doc));
+    let prev: Totals | undefined;
+    let day: Totals = {cents:0,millis:0};
     const history = ordered.map(({ doc, cents, millis, rawNames, categories }, i) => {
-      const prev = ordered[i - 1];
+      if (i > 0 && ordered[i-1].doc.date < doc.date) {
+        prev=day;
+        day={cents:0,millis:0};
+      }
+      day.cents+=cents;
+      day.millis+=millis;
       const price = cents * 10 / millis;
       const point = { doc, category: categories.size === 1 ? [...categories][0] : 'Разные категории', rawNames: [...rawNames], price, total: cents / 100, quantity: millis / 1000 };
-      if (!prev) return { ...point, delta: null, percent: null };
-      if (priceText(price) === priceText(prev.cents * 10 / prev.millis)) return { ...point, delta: 0, percent: 0 };
-      const difference = Number(BigInt(cents) * BigInt(prev.millis) - BigInt(prev.cents) * BigInt(millis));
-      return { ...point, delta: difference * 10 / millis / prev.millis, percent: difference * 100 / millis / prev.cents };
+      return {...point,...movement({cents,millis},prev)};
     });
     if (history.length) result.push({ id, name, unit, terms, service, family, marking, history });
   }
