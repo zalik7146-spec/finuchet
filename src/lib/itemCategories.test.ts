@@ -2,6 +2,7 @@ import { expect,test } from 'vitest';
 import { categoryByName, itemClassifier, uncategorized } from './itemCategories';
 import { allocateDocuments } from './allocation';
 import { priceExclusion } from './priceExclusions';
+import { poultryPriceGroup } from './poultryPrices';
 import { exp } from './test-helpers';
 import type { ExpenseLine } from '../types';
 
@@ -32,12 +33,46 @@ test.each([
   ['Лопатка говядины','Мясо и мясные изделия'],
   ['Мука пшеничная в/с','Мука и смеси для выпечки'],
   ['Филе ЦБ малое','Птица'],
+  ['Тушка цыплёнка-бройлера замороженная','Птица'],
+  ['Тележка для расстойки теста','Оборудование и запчасти'],
+  ['Тележка-чан 200 л','Оборудование и запчасти'],
+  ['Блоки из мяса говяжьи замороженные','Мясо и мясные изделия'],
+  ['Печень говяжья','Мясо и мясные изделия'],
+  ['Карбонад свиной охлажденный','Мясо и мясные изделия'],
+  ['Окорок свиной в вакууме','Мясо и мясные изделия'],
+  ['Кнопка смыва матовая','Материалы для ремонта'],
+  ['Сифон для мойки','Материалы для ремонта'],
   ['Филе сельди','Рыба и морепродукты'],
   ['Кофе зерновой','Бакалея'],
   ['Перец сладкий меланж','Овощи, зелень и грибы'],
   ['Меланж яичный','Яичные продукты'],
   ['Бекон нарезка','Мясо и мясные изделия'],
 ])('категория позиции %s', (rawName, category) => expect(categoryByName(row(rawName))).toBe(category));
+
+test('состав набора берём из привязанной карточки, не из названия блюда', () => {
+  const item = row('Набор для шаурмы из тушки ФС (зам.)',{productId:'p'});
+  expect(categoryByName(item)).toBeUndefined();
+  expect(itemClassifier([{id:'p', name:'Тушка цыпленка‑бройлера бескостная', aliases:[], unit:'кг',createdAt:0}],[])(item).category).toBe('Птица');
+  expect(poultryPriceGroup(item.rawName,'София')).toBeUndefined();
+  expect(categoryByName(row('Набор для шаурмы из говядины'))).toBe('Мясо и мясные изделия');
+});
+
+test('штраф, пеня и неустойка не образуют цену даже при ошибочной единице шт', () => {
+  for (const name of ['Штраф за недопоставку молока','Уплата пеней','Неустойка за простой','Штрафные санкции по договору']) {
+    const charge = row(name,{meta:{category:'Работы и услуги',categorySource:'rule',service:true}});
+    expect(itemClassifier([],[])(charge).category).toBe('Штрафы и пени');
+    expect(priceExclusion(row(name))).toContain('Штрафы');
+  }
+  for (const name of ['Пенне 400 г','Пенистое средство','Этикетка «Штраф»']) expect(priceExclusion(row(name))).toBeNull();
+});
+
+test('категория услуги в черновике не меняется после сохранения', () => {
+  const service = row('Обработка по заявке');
+  const classify = itemClassifier([],[]);
+  expect(classify({...service,notGoods:true}).category).toBe('Работы и услуги');
+  expect(classify({...service,meta:{service:true}}).category).toBe('Работы и услуги');
+  expect(classify({...service,notGoods:false}).category).toBeUndefined();
+});
 
 test('кубометры воды и энергии отделяем от питьевой воды в бутылках и от технических газов', () => {
   for (const [name,unit] of [['Вода питьевая','м³'],['Тариф СН2','кВт·ч'],['Потребление','Гкал'],['Газ природный','куб. м']]) {

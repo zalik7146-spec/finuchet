@@ -114,8 +114,21 @@ function unitsInPack(name: string) {
   return counts;
 }
 
+/** У весового товара масса головки, круга или куска в названии может быть номинальной. */
+export function variableWeight(rawName: string, docUnit: string, target?: BaseUnit | '') {
+  if (target !== 'кг' || !['шт','уп','кор','ящ','пак','пач'].includes(unitName(docUnit))) return false;
+  const name = rawName.normalize('NFKC').toLowerCase().replace(/ё/gu,'е');
+  return /(?:^|[ ,(])(?:весов(?:ой|ая|ые|ое)|на вес|переменн\p{L}* вес)(?=$|[\s,.)])/u.test(name)
+    || /(?:около|примерно|~|≈)\s*\d+(?:[.,]\d+)?\s*(?:кг|г|гр|kg|g)(?!\p{L})|(?:кг|гр?)\s*(?:±|\+\/-)/u.test(name)
+    || /(?:^|[ ,(])сыр(?:$|[\s,."«)])/u.test(name) && /(?:^|[ ,(])(?:круг|головк[аи]|головок)(?=$|[\s,.)])/u.test(name);
+}
+
+export const weightSignature = (rawName: string, unit: string, qty: number | null, base: number | null) =>
+  JSON.stringify([rawName.trim(),unitName(unit),qty,base]);
+
 export function packingFactor(rawName: string, docUnit: string, target: BaseUnit): number | undefined {
   if (target !== 'кг' && target !== 'л' && target !== 'шт') return;
+  if (variableWeight(rawName,docUnit,target)) return;
   const unit = unitName(docUnit.trim().split(/[\s(]/u)[0]);
   if (!['меш','уп','кор','бут','шт','бан','пак','пач','вед','ящ','рул'].includes(unit) || unit === target) return;
   const name = (rawName + ' ' + docUnit).toLowerCase().normalize('NFKC');
@@ -128,7 +141,7 @@ export function packingFactor(rawName: string, docUnit: string, target: BaseUnit
   const pack = packs[0];
   if (target === 'шт') return pack?.unit === unit ? pack.count : undefined;
   // Вместимость пустой тары не является массой или объёмом приобретённого продукта.
-  if (/^(?:бутылк[аи]|ведр[оа]|мешки|мешок|канистра|контейнер|банка|пакеты?|бак|ёмкость|емкость|тара|лоток|форма|крышка)(?:\s|$)/u.test(name.trim()) || unit === 'рул') return;
+  if (/^(?:бутылк[аи]|ведр[оа]|мешки|мешок|канистра|контейнер|банка|пакеты?|бак|ёмкость|емкость|тара|лоток|форма|крышка|тележка[ ‐‑–-]чан)(?:\s|$)/u.test(name.trim()) || unit === 'рул') return;
   const sizes = metricSizes(name);
   if (sizes.length !== 1 || sizes[0].unit !== target || !Number.isFinite(sizes[0].value) || sizes[0].value <= 0) return;
   if (/(?:брутто|(?:кг|м?л|г)\s*\/\s*(?:мин|час|сек|м[²2³3]?)(?!\p{L}))/u.test(name)) return;
@@ -150,12 +163,16 @@ export const sameQuantity = (a: number, b: number) =>
   Number.isSafeInteger(Math.round(a * 1000)) && Math.round(a * 1000) === Math.round(b * 1000);
 
 export function quantityIssue(
-  row: {docUnit: string; docQuantity: number | null; baseQuantity: number | null; rawName: string; meta?: {factor?: number; confirmed?: boolean}},
+  row: {docUnit: string; docQuantity: number | null; baseQuantity: number | null; rawName: string; meta?: {factor?: number; confirmed?: boolean; weightCheck?:string}},
   target: BaseUnit,
 ): string | null {
   const u = unitName(row.docUnit);
   const qty = row.docQuantity;
   const base = row.baseQuantity;
+  const byWeight = variableWeight(row.rawName,u,target);
+  if (byWeight && (!base || row.meta?.weightCheck !== weightSignature(row.rawName,u,qty,base))) {
+    return 'Сверьте фактический вес в накладной. Вес из названия может быть примерным';
+  }
   if (!base || base <= 0 || !Number.isSafeInteger(Math.round(base * 1000))) return 'Уточнить количество';
   if (!u || !qty || qty <= 0 || !Number.isSafeInteger(Math.round(qty * 1000))) return 'Уточните количество и единицу в накладной';
   if (u === target && !sameQuantity(qty, base)) return 'Расходится количество в одной единице измерения';
@@ -163,7 +180,7 @@ export function quantityIssue(
   if (factor !== undefined && (!Number.isFinite(factor) || factor <= 0 || !sameQuantity(qty * factor, base))) {
     return 'Коэффициент не совпадает с количеством';
   }
-  if (u === target) return null;
+  if (u === target || byWeight) return null;
   const direct = baseUnitForDocument(u);
   if (direct && direct !== target && !['шт', 'уп'].includes(direct)) return 'Уточнить пересчёт фасовки';
   const expected = metricConversionQuantity(qty, u, target)?.quantity;

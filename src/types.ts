@@ -31,6 +31,7 @@ export interface LineMeta extends PriceTerms {
     baseQuantity: number | null;
     lineTotal: number;
     unitPrice?: number;
+    unitPriceBasis?: 'net' | 'gross';
     priceTerms?: RecognizedPriceTerms;
   };
   confirmed?: boolean;
@@ -43,6 +44,8 @@ export interface LineMeta extends PriceTerms {
   reviewPrice?: string;
   /** Явно сверены единица, количество и сумма. Смена любого поля отменяет сверку. */
   quantityCheck?: string;
+  /** Для весового товара сверено количество килограммов всей партии. */
+  weightCheck?: string;
   factor?: number;
   /** Явно проверенное название для истории цены. Исходная строка остаётся в rawName. */
   priceName?: string;

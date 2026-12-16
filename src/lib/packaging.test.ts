@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { packingFactor, quantityIssue, unitName } from './packaging';
+import { packingFactor, quantityIssue, unitName, weightSignature } from './packaging';
+import { editMainQuantity } from './draftEditing';
 import { matchQuantity } from './modelIdentity';
 import { emptyLine } from './extract';
 import { prefillRecognizedLine } from './recognitionCatalog';
@@ -10,6 +11,26 @@ const oil = 'Масло подсолнечное рафинированное д
 const sauce = 'Соус 500 мл 6 шт./кор.';
 const product: Product = { id:'vinegar', name:'Уксус', unit:'л', aliases:[vinegar], createdAt:0 };
 const draft = { ...emptyLine(), rawName:vinegar, docUnit:'кор', docQuantity:'3', lineTotal:'1224' };
+
+test('масса круга сыра не доказывает вес партии и не переходит из истории', () => {
+  const rawName = 'Сыр твёрдый, круг 8 кг';
+  const cheese = {...product,name:'Сыр',unit:'кг' as const};
+  const row = {rawName, docUnit:'шт', docQuantity:16, baseQuantity:128,meta:{factor:8,confirmed:true}};
+  const line = {...draft,rawName,docUnit:'шт',docQuantity:'16',baseQuantity:'128',meta:row.meta};
+  expect(packingFactor(rawName,'шт','кг')).toBeUndefined();
+  expect(quantityIssue(row,'кг')).toContain('фактический вес');
+  expect(matchQuantity(line,cheese,[{...row,productId:cheese.id,id:'old',expenseId:'doc',position:0,lineTotal:800}])).toBeNull();
+  const manual = editMainQuantity(line,'кг','122,55');
+  expect(manual.meta?.factor).toBeUndefined();
+  const checked = {...row, baseQuantity:122.55,meta:{weightCheck:weightSignature(rawName,'шт',16,122.55)}};
+  expect(quantityIssue(checked,'кг')).toBeNull();
+  expect(quantityIssue({...checked,docQuantity:17},'кг')).toContain('фактический вес');
+  expect(quantityIssue({...checked,baseQuantity:100},'кг')).toContain('фактический вес');
+  expect(quantityIssue({...row,docUnit:'кг',docQuantity:128,meta:{}},'кг')).toBeNull();
+  expect(packingFactor('Сыр в пачках 250 г','шт','кг')).toBe(0.25);
+  expect(packingFactor('Рыба весовая 1 кг','шт','кг')).toBeUndefined();
+  expect(packingFactor('Тележка-чан 200 л','шт','л')).toBeUndefined();
+});
 
 test('в пересчёте имеет значение купленная единица — штука, бутылка или короб', () => {
   for (const [source, unit, value] of [[vinegar,'коробка',12],[vinegar,'бут.',1],[sauce,'кор',3],[sauce,'шт.',0.5],[oil,'бут',5]] as const) {

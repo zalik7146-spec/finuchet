@@ -1,7 +1,7 @@
 import type { RecognizedPriceTerms } from '../src/types';
 import { validVatRate } from '../src/lib/priceTerms';
 import { toCents, validAmount } from '../src/lib/money';
-import { unitCodeWarning } from '../src/lib/unitCodes';
+import { printedPriceCheck, unitCodeWarning } from '../src/lib/unitCodes';
 
 export type BaseUnit = 'кг' | 'л' | 'шт' | 'м' | 'уп';
 const UNITS = new Set<string>(['кг', 'л', 'шт', 'м', 'уп']);
@@ -22,6 +22,7 @@ export interface SanitizedLine {
   printedTotal?: number;
   printedTerms?: RecognizedPriceTerms;
   unitPrice?: number;
+  unitPriceBasis?: 'net' | 'gross';
   reviewPrice?: string;
 }
 
@@ -40,17 +41,9 @@ function checkUnitPrice(o: Record<string, unknown>, qty: number | null, unit: nu
   if (unit === null) return collision;
   const netPrice = o.unitPriceBasis === 'net';
   const grossPrice = o.unitPriceBasis === 'gross';
-  const rate = terms.vatRate;
-  let amount = qty * unit;
-  // Если цена указана до налога, сравниваем с суммой на той же основе.
-  if (netPrice && terms.vat === 'gross' && rate !== undefined) amount *= 1 + rate / 100;
-  if (grossPrice && terms.vat === 'net' && rate !== undefined) amount /= 1 + rate / 100;
-  const gap = Math.abs(toCents(amount) - toCents(total));
-  // Цена за единицу может быть округлена до копеек. Это не оправдывает ошибку в разряде.
-  const rounding = Math.max(1, Math.ceil(qty * 0.5 * (netPrice ? 1 + (rate ?? 0) / 100 : 1)));
-  if (gap <= rounding && (gap <= 1 || gap <= toCents(total) * 0.01)) return;
+  const {matches, ratio} = printedPriceCheck(qty,unit,total,terms,netPrice ? 'net' : grossPrice ? 'gross' : undefined);
+  if (matches) return;
   if (collision) return collision;
-  const ratio = amount / total;
   if (ratio >= 5 || ratio <= 0.2 || (o.hasDiscount !== true && (netPrice || grossPrice || terms.vat === 'none')))
     return 'Цена за единицу × количество расходятся с суммой строки';
 }
@@ -91,6 +84,7 @@ export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedL
       rawName,
       docQuantity,
       ...(unitPrice !== null && { unitPrice }),
+      ...(unitPrice !== null && (o.unitPriceBasis === 'net' || o.unitPriceBasis === 'gross') && { unitPriceBasis: o.unitPriceBasis }),
       ...(reviewPrice && { reviewPrice }),
       docUnit: str(o.docUnit, 20),
       baseQuantity: numericField(o.baseQuantity, 3),

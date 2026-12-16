@@ -2,8 +2,43 @@ import type { Expense, ExpenseLine, Product } from '../types';
 import type { reconcileDocuments } from './reconciliation';
 
 import { priceExclusion } from './priceExclusions';
-import { legacyUnitWarning } from './unitCodes';
-import { inconsistentPackLineIds, linePriceIssue, outlierPriceLineIds } from './modelIdentity';
+import { corroboratedQuantity, legacyUnitWarning } from './unitCodes';
+import { inconsistentPackLineIds, linePriceIssue, outlierPriceLineIds, priceIdentityResolver } from './modelIdentity';
+import { unitName } from './packaging';
+import { toCents } from './money';
+
+export const equalTotalWarning = 'При той же сумме у поставщика количество отличается в 1,5 раза или больше. Сверьте количество по оригиналу';
+
+/** Одинаковая сумма не доказывает ошибку. До сверки убираем из аналитики только неподтверждённый скан. */
+function equalTotalIssues(lines: ExpenseLine[], products: Product[], expenses: Expense[]) {
+  const byId = new Map(expenses.map(doc => [doc.id,doc]));
+  const resolve = priceIdentityResolver(lines,products,expenses);
+  type Point = { line: ExpenseLine; quantity: number; trusted: boolean; scanned: boolean };
+  const groups = new Map<string,Point[]>();
+  const flagged = new Set<string>();
+  for (const line of lines) {
+    const doc = byId.get(line.expenseId);
+    if (!doc || line.lineTotal <= 0 || !line.docQuantity || !line.baseQuantity) continue;
+    const {key, product, vendorId, unit} = resolve(line,doc);
+    if (!vendorId || !product || linePriceIssue(line,product) || unitName(line.docUnit) !== unit) continue;
+    const scanned = doc.sourceType === 'image' || doc.sourceType === 'pdf';
+    const identity = JSON.stringify([key,vendorId,doc.currency,toCents(line.lineTotal)]);
+    const values = groups.get(identity) ?? [];
+    values.push({line,quantity:line.docQuantity,scanned,trusted:corroboratedQuantity(line)});
+    groups.set(identity,values);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const entry of group) {
+      if (!entry.scanned || entry.trusted) continue;
+      const conflict = group.some(other => other.line.expenseId !== entry.line.expenseId &&
+        (other.trusted || other.scanned || other.line.meta?.confirmed) &&
+        Math.max(entry.quantity,other.quantity) >= 1.5 * Math.min(entry.quantity,other.quantity));
+      if (conflict) flagged.add(entry.line.id);
+    }
+  }
+  return flagged;
+}
 
 export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], pairs: Array<[Expense, Expense]>, expenses: Expense[] = []) {
   const catalog = new Map(products.map(product => [product.id, product]));
@@ -15,11 +50,14 @@ export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], 
   const goods = lines.filter(l => !l.meta?.service && !priceExclusion(l, docs.get(l.expenseId)));
   const history = goods.filter(l => !warnings.has(l.expenseId));
   const packIssues = inconsistentPackLineIds(history, products);
-  const outlierIssues = outlierPriceLineIds(history.filter(line => !packIssues.has(line.id)), products, expenses);
+  const ready = history.filter(line => !packIssues.has(line.id) && !legacyUnitWarning(line,docs.get(line.expenseId)?.sourceType));
+  const totalIssues = equalTotalIssues(ready,products,expenses);
+  const outlierIssues = outlierPriceLineIds(ready.filter(line=>!totalIssues.has(line.id)), products, expenses);
   for (const line of goods) {
     const product = catalog.get(line.productId ?? '');
     const issue = linePriceIssue(line, product) || legacyUnitWarning(line, docs.get(line.expenseId)?.sourceType)
       || (packIssues.has(line.id) && 'Разный пересчёт одной фасовки')
+      || (totalIssues.has(line.id) && equalTotalWarning)
       || (outlierIssues.has(line.id) && 'Цена отличается в 10 раз или больше');
     if (!issue) continue;
     const warning = warnings.get(line.expenseId) ?? {};

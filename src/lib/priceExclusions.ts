@@ -3,6 +3,10 @@ import { isShipmentCharge, shipmentPriceReason } from './shipmentCharges';
 
 type Item = Pick<ExpenseLine, 'rawName' | 'docUnit' | 'meta'>;
 type Direction = Pick<Expense, 'categoryId' | 'categoryName'>;
+export function isPenalty(line: Item): boolean {
+  return /^(?:(?:оплата|уплата|начисление|взыскание)\s+)?(?:штраф(?:а|ы|ов|ные санкции|ных санкций)?|пеня|пени|пеней|неустойк[аиу])(?:$|[\s.,:;()])/iu.test(line.rawName.trim());
+}
+
 export function isUtility(line: Item, document?: Direction): boolean {
   const name = line.rawName.toLowerCase().replace(/ё/gu, 'е').replace(/[.,:;()«»/]+/gu, ' ').trim().replace(/\s+/gu, ' ');
   const unit = line.docUnit.toLowerCase().replace(/[\s·.*⋅×]/gu, '');
@@ -19,6 +23,7 @@ export function isUtility(line: Item, document?: Direction): boolean {
 
 export function priceExclusion(line: Item, document?: Direction): string | null {
   const name = line.rawName.toLowerCase().replace(/ё/gu, 'е').replace(/[.,:;()«»/]+/gu, ' ').trim().replace(/\s+/gu, ' ');
+  if (isPenalty(line)) return 'Штрафы и пени учитываются только в расходах';
   if (isUtility(line, document)) return 'Коммунальные расходы учитываются отдельно от закупочных цен';
   if (isShipmentCharge(line, document)) return shipmentPriceReason;
   if (/^(?:ремонт|монтаж|экспертиза документов|услуга по|услуги по|по договору)(?:\s|$)/u.test(name))
