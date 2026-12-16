@@ -2,6 +2,7 @@ import type { Expense, ExpenseLine, Product } from '../types';
 import type { reconcileDocuments } from './reconciliation';
 
 import { priceExclusion } from './priceExclusions';
+import { legacyUnitWarning } from './unitCodes';
 import { inconsistentPackLineIds, linePriceIssue, outlierPriceLineIds } from './modelIdentity';
 
 export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], pairs: Array<[Expense, Expense]>, expenses: Expense[] = []) {
@@ -17,7 +18,7 @@ export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], 
   const outlierIssues = outlierPriceLineIds(history.filter(line => !packIssues.has(line.id)), products, expenses);
   for (const line of goods) {
     const product = catalog.get(line.productId ?? '');
-    const issue = linePriceIssue(line, product)
+    const issue = linePriceIssue(line, product) || legacyUnitWarning(line, docs.get(line.expenseId)?.sourceType)
       || (packIssues.has(line.id) && 'Разный пересчёт одной фасовки')
       || (outlierIssues.has(line.id) && 'Цена отличается в 10 раз или больше');
     if (!issue) continue;

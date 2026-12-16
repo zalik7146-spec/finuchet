@@ -122,7 +122,7 @@ export function serializeProductsForExtract(products: Product[], maxCount = 1500
 }
 
 export async function extractExpenses(
-  input: { file?: File; text?: string },
+  input: { file?: File; text?: string; pageCount?:number },
   categories: Category[],
   products: Product[],
   accessToken?: string | null,
@@ -131,6 +131,7 @@ export async function extractExpenses(
   if (signal?.aborted) throw new Error('Распознавание отменено.');
   const body = new FormData();
   if (input.file) body.append('file', input.file);
+  if (input.pageCount) body.append('invoicePages',String(input.pageCount));
   if (input.text) body.append('text', input.text);
   body.append('categories', JSON.stringify(categories.map((c) => ({ id: c.id, name: c.name }))));
   body.append('products', serializeProductsForExtract(products));
@@ -140,7 +141,7 @@ export async function extractExpenses(
   signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => abort.abort(), 90_000);
   let res: Response;
-  let data: { items?: ExtractedItem[]; message?: string } | null = null;
+  let data: { items?: ExtractedItem[]; message?: string; fromCells?: boolean } | null = null;
   try {
     res = await fetch('/api/expenses/extract', {
       method: 'POST',
@@ -182,6 +183,7 @@ export async function extractExpenses(
     sourceType,
     sourceFileName: input.file?.name.slice(0, 200) ?? '',
     aiConfidence: it.confidence,
+    fromCells: data?.fromCells === true && sourceType === 'excel',
     // Покупка товара — если среди строк есть товар
     isPurchase: (it.lines ?? []).some((l) => !l.notGoods),
     lines: (it.lines ?? []).map(toDraftLine),

@@ -32,6 +32,17 @@ export function quantityPatch(l: DraftLine, unit: BaseUnit | '', docUnit: string
   return { docUnit, docQuantity, baseQuantity: same ? docQuantity : converted, factorInput: undefined, meta: { ...l.meta, factor } };
 }
 
+/** Количество на основной строке совпадает с накладной только при прямой единице без пересчёта. */
+export function sameQuantity(line: DraftLine, unit?: BaseUnit | '') {
+  return !!unit && !line.meta?.factor && !line.factorInput?.trim() &&
+    (unitName(line.docUnit) === unit || (!line.docUnit && !line.meta?.recognized && !line.savedId));
+}
+
+export function editMainQuantity(line: DraftLine, unit: BaseUnit | '' | undefined, value: string): Partial<DraftLine> {
+  if (!unit || !sameQuantity(line,unit)) return { baseQuantity:value };
+  return { baseQuantity:value, docQuantity:value, docUnit:line.docUnit || unit };
+}
+
 export function assignDraftProduct(line: DraftLine, text: string, found?: Product): Partial<DraftLine> {
   if (!found && line.newProduct && !line.productId) {
     return { newProduct: { ...line.newProduct, name: text }, catalogIssue: undefined, candidate: undefined, catalogContext: undefined };

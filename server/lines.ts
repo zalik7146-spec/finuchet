@@ -1,6 +1,7 @@
 import type { RecognizedPriceTerms } from '../src/types';
 import { validVatRate } from '../src/lib/priceTerms';
 import { toCents, validAmount } from '../src/lib/money';
+import { unitCodeWarning } from '../src/lib/unitCodes';
 
 export type BaseUnit = 'кг' | 'л' | 'шт' | 'м' | 'уп';
 const UNITS = new Set<string>(['кг', 'л', 'шт', 'м', 'уп']);
@@ -34,7 +35,9 @@ export const numericField = (v: unknown, digits: number, allowZero = false) => {
 };
 
 function checkUnitPrice(o: Record<string, unknown>, qty: number | null, unit: number | null, total: number, terms: RecognizedPriceTerms) {
-  if (unit === null || !qty || !total) return;
+  if (!qty || !total) return;
+  const collision = unitCodeWarning(qty, str(o.docUnit, 20));
+  if (unit === null) return collision;
   const netPrice = o.unitPriceBasis === 'net';
   const grossPrice = o.unitPriceBasis === 'gross';
   const rate = terms.vatRate;
@@ -46,6 +49,7 @@ function checkUnitPrice(o: Record<string, unknown>, qty: number | null, unit: nu
   // Цена за единицу может быть округлена до копеек. Это не оправдывает ошибку в разряде.
   const rounding = Math.max(1, Math.ceil(qty * 0.5 * (netPrice ? 1 + (rate ?? 0) / 100 : 1)));
   if (gap <= rounding && (gap <= 1 || gap <= toCents(total) * 0.01)) return;
+  if (collision) return collision;
   const ratio = amount / total;
   if (ratio >= 5 || ratio <= 0.2 || (o.hasDiscount !== true && (netPrice || grossPrice || terms.vat === 'none')))
     return 'Цена за единицу × количество расходятся с суммой строки';

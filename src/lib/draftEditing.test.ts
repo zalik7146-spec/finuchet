@@ -1,5 +1,5 @@
 import {expect, test} from 'vitest';
-import {assignDraftProduct, draftIssue, fillMissingVat, needsVat, quantityPatch} from './draftEditing';
+import {assignDraftProduct, draftIssue, editMainQuantity, fillMissingVat, needsVat, quantityPatch} from './draftEditing';
 import {emptyLine} from './extract';
 
 test('массовое заполнение охватывает пропуски и сохраняет смешанные ставки, 0% и освобождение',()=>{
@@ -21,6 +21,14 @@ test('уточнение названия нового товара сохран
     docQuantity:'2', docUnit:'ящ', baseQuantity:'20', factorInput:'10', meta:{factor:10}};
   const updated = {...line,...assignDraftProduct(line,'Фасоль белая')};
   expect(updated).toEqual({...line,newProduct:{name:'Фасоль белая',unit:'кг'}});
+});
+
+test('уточнение веса в основной строке сохраняет исходное чтение и не меняет число упаковок',()=>{
+  const recognized = {rawName:'Капуста',docQuantity:166,baseQuantity:166,docUnit:'кг',lineTotal:17270};
+  const l = {...emptyLine(),savedId:'old',docUnit:'кг',docQuantity:'166',baseQuantity:'166',meta:{recognized}};
+  expect({...l,...editMainQuantity(l,'кг','100')}).toMatchObject({docQuantity:'100',baseQuantity:'100',meta:{recognized}});
+  expect(editMainQuantity({...l,docUnit:'кор'},'кг','100')).toEqual({baseQuantity:'100'});
+  expect(editMainQuantity({...l,meta:{factor:10}},'кг','100')).toEqual({baseQuantity:'100'});
 });
 
 test('правка документа не переносит коэффициент на новую единицу',()=>{

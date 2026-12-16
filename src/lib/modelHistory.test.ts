@@ -64,7 +64,7 @@ test('размеры, суффиксы и конфликтующие псевд�
   expect(matchingModel(line, 'А', undefined, [p], [{ ...row('0', 1, 2), rawName: line.rawName }], docs)).toBeNull();
 });
 
-test('две поставки в один день используют общую более раннюю базу, следующая выбирает прошлый номер документа', () => {
+test('две поставки в один день используют общую более раннюю базу, следующая использует обе поставки', () => {
   const list = [
     exp({ id: 'old', date: '2026-10-31' }),
     exp({ id: 'a', date: '2026-11-02', documentNumber: '20', createdAt: 1 }),
@@ -73,7 +73,10 @@ test('две поставки в один день используют общу
   ];
   const ps = pricePoints([row('old', 1, 10), row('a', 1, 15), row('z', 1, 11), row('last', 1, 17)], list);
   const effects = priceImpacts(ps, [flour], new Set(['z', 'a', 'last']));
-  expect(effects.find((r) => r.current.expenseId === 'last')?.previous.expenseId).toBe('a');
+  const last = effects.find((r) => r.current.expenseId === 'last')!;
+  expect(last.previous.unitPrice).toBe(13);
+  expect(last.amount).toBe(4);
+  expect(last.baselineRows?.map(p=>p.expenseId)).toEqual(['z','a']);
   expect(effects.find((r) => r.current.expenseId === 'z')?.previous.expenseId).toBe('old');
   expect(effects.find((r) => r.current.expenseId === 'a')?.previous.expenseId).toBe('old');
 });

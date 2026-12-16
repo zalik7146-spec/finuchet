@@ -425,11 +425,23 @@ export function inconsistentPackLineIds(lines: ExpenseLine[], products: Product[
   return bad;
 }
 
+/** Назначение, явно заявленное на одной упаковке, нельзя переносить на все поставки масла. */
+export function oilUsage(name: string) {
+  const text = technicalName(name);
+  if (!/(?:масл[оа]|жир|фритюрн)/u.test(text)) return '';
+  return [
+    /фритюр/u.test(text) && 'Для фритюра',
+    /нерафинир/u.test(text) && 'Нерафинированное',
+    /высокоолеин/u.test(text) && 'Высокоолеиновое',
+  ].filter(Boolean).join(' · ');
+}
+
 /** Стоимость упаковки сравнима только для той же фасовки и артикула поставщика. */
 export function priceVariant(line: Pick<ExpenseLine, 'rawName' | 'meta'>, unit: string, supplier = '') {
   const sku = line.meta?.sku?.normalize('NFKC').trim().toLowerCase() || '';
   const size = packageIdentity(line.rawName, unit);
-  return size || sku ? JSON.stringify([size, sku, sku && supplier]) : '';
+  const usage = oilUsage(line.rawName);
+  return size || sku || usage ? JSON.stringify([size, sku, sku && supplier, usage]) : '';
 }
 
 /** Связанная строка не имеет права подменять отсутствующее количество цифрой из другой колонки. */

@@ -259,10 +259,10 @@ export async function downloadExcel(
       safeCellText(product.unit),
       current.quantity,
       current.unitPrice,
-      safeCellText(previous.rawName),
-      safeCellText(previous.vendor),
+      safeCellText(impact.baselineRows ? 'Средняя за день' : previous.rawName),
+      safeCellText(impact.baselineRows ? [...new Set(impact.baselineRows.map(p=>p.vendor))].join(', ') : previous.vendor),
       previous.date,
-      safeCellText(previous.documentNumber),
+      safeCellText(impact.baselineRows ? impact.baselineRows.map(p=>p.documentNumber || p.expenseId).join(', ') : previous.documentNumber),
       previous.unitPrice,
       percent,
       priceChangeAmount(impact),
@@ -374,18 +374,20 @@ export async function downloadPriceHistory(series: PositionHistory[]) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Динамика цен');
   ws.addRow(['Позиция', 'Условия', 'Единица', 'Дата', 'Документ №', 'Поставщик', 'Цена, ₽/ед.', 'Изменение, ₽/ед.', 'Изменение, %',
-    'Товарная категория', 'Количество', 'Сумма', 'В накладной', 'ИНН поставщика']);
+    'Товарная категория', 'Количество', 'Сумма', 'В накладной', 'ИНН поставщика', 'Средняя за день, ₽/ед.', 'Изменение средней, %']);
   for (const s of series) {
-    for (const p of [...s.history].reverse()) {
+    for (const day of [...s.history].reverse()) for (const p of day.purchases ?? [day]) {
       ws.addRow([safeCellText(s.name), safeCellText(s.terms), safeCellText(s.unit), isoToUtcDate(p.doc.date), safeCellText(p.doc.documentNumber), safeCellText(p.doc.vendor),
         p.price, p.delta, p.percent === null ? null : p.percent / 100,
-        safeCellText(p.category), p.quantity, p.total, safeCellText(p.rawNames.join(' / ')), safeCellText(p.doc.vendorInn)]);
+        safeCellText(p.category), p.quantity, p.total, safeCellText(p.rawNames.join(' / ')), safeCellText(p.doc.vendorInn),
+        day.price,day.percent === null ? null : day.percent / 100]);
     }
   }
   ws.getColumn(4).numFmt = 'dd.mm.yyyy';
   ws.getColumn(9).numFmt = '0.0####%';
   ws.getColumn(12).numFmt = RUB;
-  ws.autoFilter = { from: 'A1', to: 'N' + ws.rowCount };
+  ws.getColumn(16).numFmt = '0.0####%';
+  ws.autoFilter = { from: 'A1', to: 'P' + ws.rowCount };
   styleHeader(ws);
   autoWidth(ws, [7, 8, 12]);
   await saveWorkbook(wb, 'zakupki_динамика_цен.xlsx');

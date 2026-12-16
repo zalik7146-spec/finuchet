@@ -17,9 +17,10 @@ function Point({ p, unit, onOpen }: { p: PricePoint; unit: BaseUnit; onOpen: (ex
           · счёт <span className="num">{p.documentNumber}</span>
         </>
       )}{' '}
-      <button className="link !text-xs" onClick={() => onOpen(p.expenseId)}>
-        Открыть
-      </button>
+      {p.sources ? <details className="mt-1">
+        <summary className="cursor-pointer font-semibold">Средняя по документам · {p.sources.length}</summary>
+        {p.sources.map(source=><div key={source.expenseId}><Point p={source} unit={unit} onOpen={onOpen}/></div>)}
+      </details> : <button className="link !text-xs" onClick={() => onOpen(p.expenseId)}>Открыть</button>}
     </>
   );
 }

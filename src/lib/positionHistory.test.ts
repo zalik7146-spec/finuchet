@@ -1,11 +1,12 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine, Product } from '../types';
 import { exp } from './test-helpers';
-import { positionHistories } from './positionHistory';
+import { dailyPositions, inScopeOnDate, positionHistories, previousForPrice } from './positionHistory';
 import { invoicePriceReport } from './invoicePrices';
 import { pricePoints } from './prices';
 import { allocateDocuments } from './allocation';
 import { invoicePriceWarnings } from './documentReview';
+import { quantitySignature } from './unitCodes';
 
 const docs = [
   exp({ id: 'a', date: '2026-09-01' }),
@@ -18,16 +19,34 @@ const line = (expenseId: string, quantity: number | null, lineTotal: number, pat
   productId: null, baseQuantity: null, position: 0, ...patch,
 });
 
-test('each document is a point, including the same day, weighted duplicate rows, zero change and latest first', () => {
+test('каждый документ виден, но все накладные одного дня сравниваются с предыдущей датой закупки', () => {
   const rows = [line('a', 2, 100), line('a', 8, 500), line('b', 1, 90), line('c', 10, 900), line('d', 2, 45),
     line('d', 1, 10, { rawName: 'Алыча' })];
   const [first, series] = positionHistories(rows.reverse(), [...docs].reverse(), []);
   expect(first.name).toBe('Алыча');
   expect(series.history.map(p => [p.doc.id, p.price, p.delta, p.percent])).toEqual([
-    ['a', 60, null, null], ['b', 90, 30, 50], ['c', 90, 0, 0], ['d', 22.5, -67.5, -75],
+    ['a', 60, null, null], ['b', 90, 30, 50], ['c', 90, 30, 50], ['d', 22.5, -67.5, -75],
   ]);
+  expect(previousForPrice(series.history,2)?.doc.id).toBe('a');
+  expect(previousForPrice(series.history,3)?.purchases?.map(p=>p.doc.id)).toEqual(['b','c']);
   const edited = positionHistories(rows.filter(l => l.expenseId !== 'c'), docs, [])[1];
   expect(edited.history.map(p => p.doc.id)).toEqual(['a', 'b', 'd']);
+});
+
+test('дневная точка и следующая база не зависят от номеров документов и не теряют объёмы',()=>{
+  const rows = [line('a',2,200),line('b',10,1000),line('c',30,3600),line('d',2,230)];
+  for (const list of [docs,docs.map(e=>({...e,documentNumber:e.id==='b'?'20':'1'}))]) {
+    const history = positionHistories(rows,list,[]);
+    const day = dailyPositions(history)[0];
+    expect(day.history.map(p=>[p.quantity,p.price,p.delta])).toEqual([[2,100,null],[40,115,15],[2,115,0]]);
+    expect(history[0].history.at(-1)?.percent).toBe(0);
+    expect(day.history[1].purchases).toHaveLength(2);
+    const filtered = inScopeOnDate(day,new Set(['c']))!;
+    expect(filtered.point).toMatchObject({quantity:30,price:120,delta:20,percent:20});
+    expect(filtered.series.history[1].doc.id).toBe('c');
+    expect(day.history[1].quantity).toBe(40);
+    expect(inScopeOnDate(day,new Set())).toBeUndefined();
+  }
 });
 
 test('точный старый синоним и карточка товара дают общий график и одинаковое сравнение у поставщика', () => {
@@ -64,6 +83,40 @@ test('цены за штуку с разным весом различимы и 
   const groups = positionHistories(rows,docs,[product]);
   expect(groups.map(g => g.terms).sort()).toEqual(['0,25 кг','0,5 кг']);
   expect(groups.every(g => g.history[0].delta === null)).toBe(true);
+});
+
+test('не сравниваем фритюрное, нерафинированное и обычное масло даже внутри одной карточки', () => {
+  const product: Product = {id:'oil',name:'Масло подсолнечное',unit:'л',aliases:[],createdAt:0};
+  const list = ['Масло подсолнечное для фритюра 5 л', 'Масло подсолнечное фритюрное 5 л',
+    'Масло подсолнечное нерафинированное', 'Масло подсолнечное рафинированное розлив.5л.'];
+  const rows = docs.map(({id},i)=>line(id,1,100+i,{productId:product.id,rawName:list[i],docUnit:'л',baseQuantity:1}));
+  const expenses = docs.map(doc=>({...doc,vendor:'Завод'}));
+  const history = positionHistories(rows,expenses,[product]);
+  expect(history).toHaveLength(3);
+  expect(history.find(h=>h.terms==='Для фритюра')?.history).toHaveLength(2);
+  expect(history.find(h=>h.history.at(-1)?.doc.id==='d')?.history.at(-1)?.delta).toBeNull();
+  const report = invoicePriceReport(rows,expenses,new Set(docs.map(doc=>doc.id)),[product]);
+  expect(report.impacts.map(row=>row.current.expenseId)).toEqual(['b']);
+  expect(new Set(pricePoints(rows,expenses,[product]).map(p=>p.variant)).size).toBe(3);
+});
+
+test('совпадение с кодом ОКЕИ при старом распознавании требует сверки именно этой строки', () => {
+  const source = exp({id:'x',sourceType:'image'});
+  const row = line('x',166,20000,{productId:'k',baseQuantity:166});
+  const p:Product = {id:'k',name:'Огурцы',aliases:[],unit:'кг',createdAt:0};
+  const check = (v:ExpenseLine) => invoicePriceWarnings([v],[p],[],[source]).get('x')?.reasons?.get('x');
+  expect(check(row)).toContain('кодом');
+  const verified = {...row,meta:{quantityCheck:quantitySignature(row)}};
+  expect(check(verified)).toBeUndefined();
+  expect(check({...verified,lineTotal:100})).toContain('кодом');
+  expect(check({...row,docQuantity:112,baseQuantity:112})).toBeUndefined();
+  expect(invoicePriceWarnings([row],[p],[],[exp({id:'x'})]).size).toBe(0);
+});
+
+test('две накладные одной датой не образуют хронологию без прошлой закупки', () => {
+  const history = positionHistories([line('b',10,600),line('c',10,900)],docs,[])[0].history;
+  expect(history.map(r=>r.delta)).toEqual([null,null]);
+  expect(previousForPrice(history,1)).toBeUndefined();
 });
 
 test('services in legacy invoices connect to explicit service units, with incomplete documents excluded', () => {

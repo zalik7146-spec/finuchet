@@ -16,7 +16,7 @@ import { documentsForReview, invoicePriceWarning, invoicePriceWarnings } from '.
 import { checkImport, findDuplicatePairs } from './lib/duplicates';
 import { aliasUpdates, draftLinesToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate, parseQuantity } from './lib/draftLines';
 import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
-import { positionHistories, type PositionHistory } from './lib/positionHistory';
+import { dailyPositions, positionHistories, type PositionHistory } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
 import { priceCoverage } from './lib/priceCoverage';
 import { priceBasis } from './lib/priceTerms';
@@ -28,6 +28,7 @@ import { itemClassifier } from './lib/itemCategories';
 import { createLinePrefill, createLineRefresh } from './lib/recognitionCatalog';
 import { reconcileDocuments } from './lib/reconciliation';
 import { fileDigest, stageOriginal, syncOriginal } from './lib/originals';
+import { legacyUnitWarning } from './lib/unitCodes';
 import { LedgerArchive } from './components/LedgerArchive';
 import { Products } from './components/Products';
 import { ExpenseView } from './components/ExpenseView';
@@ -372,7 +373,7 @@ function Ledger({ user }: { user: AppUser }) {
   }, [points, scopedExpenses]);
   const currentIds = useMemo(() => new Set(filteredExpenses.map((expense) => expense.id)), [filteredExpenses]);
   const impacts = useMemo(() => priceImpacts(points, products, currentIds), [points, products, currentIds]);
-  const histories = useMemo(() => positionHistories(reconciledLines, actualExpenses, products, classify), [reconciledLines, actualExpenses, products, classify]);
+  const histories = useMemo(() => dailyPositions(positionHistories(reconciledLines, actualExpenses, products, classify)), [reconciledLines, actualExpenses, products, classify]);
   const invoicePrices = useMemo(
     () => invoicePriceReport(reconciledLines, actualExpenses, currentIds, products),
     [reconciledLines, actualExpenses, currentIds, products],
@@ -425,7 +426,8 @@ function Ledger({ user }: { user: AppUser }) {
       const saved = draft.savedLines?.find(l => l.id === line.savedId);
       if (saved && saved.productId === line.productId && saved.rawName === line.rawName && saved.docUnit === line.docUnit &&
           saved.baseQuantity === parseQuantity(line.baseQuantity) && saved.docQuantity === parseQuantity(line.docQuantity) &&
-          saved.lineTotal === parseAmount(line.lineTotal) && saved.meta?.sku === line.meta?.sku && saved.meta?.vat === line.meta?.vat) {
+          saved.lineTotal === parseAmount(line.lineTotal) && saved.meta?.sku === line.meta?.sku && saved.meta?.vat === line.meta?.vat &&
+          saved.meta?.quantityCheck === line.meta?.quantityCheck) {
         const reason = priceWarnings.get(draft.id)?.reasons?.get(line.savedId);
         if (reason && !saved.meta?.reviewPrice && !saved.meta?.reviewProduct) return reason;
       }
@@ -451,7 +453,7 @@ function Ledger({ user }: { user: AppUser }) {
     }
   };
 
-  const recognize = async (input: { file?: File; text?: string }) => {
+  const recognize = async (input: { file?: File; text?: string; pageCount?:number }) => {
     const token = ++extractToken.current;
     pendingExtract.current?.abort();
     const controller = new AbortController();
@@ -647,7 +649,10 @@ function Ledger({ user }: { user: AppUser }) {
           lines: displayLines
             .filter((l) => l.expenseId === e.id)
             .sort((a, b) => a.position - b.position)
-            .map(lineToDraft),
+            .map(line => {
+              const warning = !line.meta?.service && !priceExclusion(line,e) && legacyUnitWarning(line, e.sourceType);
+              return lineToDraft(warning && !line.meta?.reviewPrice ? { ...line, meta:{ ...line.meta, reviewPrice:warning } } : line);
+            }),
         },
       ],
     });
@@ -754,7 +759,7 @@ function Ledger({ user }: { user: AppUser }) {
   const capture = (
     <Capture
       busy={busy || !categories.length}
-      onFile={async (file) => { if (await recognize({ file })) setIntakeOpen(false); }}
+      onFile={async (file, pageCount) => { if (await recognize({ file, pageCount })) setIntakeOpen(false); }}
       onText={async (text) => {
         const ok = await recognize({ text });
         if (ok) setIntakeOpen(false);
@@ -833,7 +838,7 @@ function Ledger({ user }: { user: AppUser }) {
               {showExport && (
                 <button className="btn" onClick={exportExcel}
                   disabled={loading || exporting || (historyExport ? !historySelection?.length : !filteredExpenses.length)}
-                  title={historyExport ? 'Вся история найденных позиций' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт за ${periodLabel(reportScope)}`}>
+                  title={historyExport ? 'Вся история найденных позиций' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт · ${periodLabel(reportScope)}`}>
                   {exporting ? 'Формируем…' : historyExport ? 'Скачать историю Excel' : view === 'purchases' && purchasesTab === 'products' ? 'Скачать отчёт Excel' : 'Скачать Excel'}
                 </button>
               )}
@@ -911,7 +916,7 @@ function Ledger({ user }: { user: AppUser }) {
                       }}
                     />
                     {futureExpenses.length > 0 && <p className="text-sm text-slate-600">Документы от будущих дат ({futureExpenses.length}) видны в реестре. Отчёт включает даты по {formatDate(today)} (МСК).</p>}
-                    <Registry {...registryProps} expenses={registryExpenses} onView={setViewingId} />
+                    <Registry key={JSON.stringify(filter)} {...registryProps} expenses={registryExpenses} onView={setViewingId} />
                   </>
                 )}
               </div>

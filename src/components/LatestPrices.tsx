@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { formatDate, priceText } from '../lib/format';
-import type { PositionHistory } from '../lib/positionHistory';
+import { dayTitle, inScopeOnDate, previousForPrice, type PositionHistory } from '../lib/positionHistory';
 import { HistoryChart, PriceChange, priceDirection } from './PriceReport';
 import { Modal } from './ui';
 
@@ -19,11 +19,10 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
   const [selection, setSelection] = useState<{ seriesId: string; documentId: string } | null>(null);
   const purchases = useMemo(() => series.flatMap((position) => {
     if (position.service) return [];
-    let index = position.history.length - 1;
-    while (index >= 0 && !documentIds.has(position.history[index].doc.id)) index--;
-    if (index < 0) return [];
-    const point = position.history[index];
-    return [{ position, point, previous: position.history[index - 1], movement: priceDirection(point.delta) }];
+    const match = inScopeOnDate(position,documentIds);
+    if (!match) return [];
+    const {point,index} = match;
+    return [{ position:match.series, point, previous: previousForPrice(position.history,index), movement: priceDirection(point.delta) }];
   }).sort((a, b) =>
     b.point.doc.date.localeCompare(a.point.doc.date) ||
     b.point.doc.createdAt - a.point.doc.createdAt ||
@@ -41,7 +40,7 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
   const filter = chosen ?? (counts.changes ? 'changes' : 'all');
   const visible = filter === 'all' ? rows : rows.filter(row => filter === 'changes'
     ? row.movement === 'up' || row.movement === 'down' : row.movement === filter);
-  const selected = selection && series.find((item) => item.id === selection.seriesId);
+  const selected = selection && purchases.find(({position}) => position.id === selection.seriesId)?.position;
 
   return (
     <section className="card latest-list min-w-0" aria-labelledby="latest-prices-title">
@@ -75,7 +74,7 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
                 <span className="latest-price-name min-w-0">
                   <strong className="block wrap-anywhere text-base sm:text-lg">{position.name}</strong>
                   <span className="block wrap-anywhere text-sm text-slate-600">
-                    {formatDate(point.doc.date)} · {point.doc.vendor}
+                    {formatDate(point.doc.date)} · {dayTitle(point)}
                   </span>
                   {position.terms && ((nameCounts.get(position.name) ?? 0) > 1 || position.terms.includes('НДС')) && <span className="block wrap-anywhere text-xs text-slate-600">{position.terms}</span>}
                 </span>
@@ -88,7 +87,7 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
                   {previous && (
                     <span className="block text-xs text-slate-500">
                       было {formatDate(previous.doc.date)}
-                      {previous.doc.vendor && previous.doc.vendor !== point.doc.vendor ? ` · ${previous.doc.vendor}` : ''}
+                      {previous.purchases || dayTitle(previous) !== dayTitle(point) ? ' · ' + dayTitle(previous) : ''}
                     </span>
                   )}
                 </span>
@@ -115,7 +114,7 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
         <Modal title={selected.name} onClose={() => setSelection(null)} width="max-w-2xl" drawer="right">
           <HistoryChart
             initial={selected}
-            siblings={selected.family ? series.filter((item) => item.family === selected.family) : [selected]}
+            siblings={selected.family ? series.filter((item) => item.family === selected.family).map(s=>s.id===selected.id ? selected : s) : [selected]}
             initialDocumentId={selection.documentId}
             onOpenDocument={onOpenDocument}
           />

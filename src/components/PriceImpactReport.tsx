@@ -100,6 +100,7 @@ export function PriceImpactReport({
                     </td>
                     <td className="px-3 py-2.5" data-label="Предыдущая цена">
                       <p className="num">{comparedPriceText(previous.unitPrice,current.unitPrice)} ₽/{product.unit}</p>
+                      {baseline.length > 1 && <p className="text-xs text-slate-600">Средняя за день · {quantity.format(previous.quantity)} {product.unit}</p>}
                       <ul className="text-xs">{documents.map((point) => <li key={point.expenseId}><DocumentLink point={point} open={onOpenDocument} /></li>)}</ul>
                     </td>
                     <td className={'px-3 py-2.5 text-right font-semibold tabular-nums ' + (amount > 0 ? 'text-warn' : amount < 0 ? 'text-ok' : '')} data-label="Разница">
@@ -124,7 +125,7 @@ export function PriceImpactReport({
         <p className="mt-2 text-slate-600">
           {estimated
             ? 'Для каждой строки берём среднюю цену того же товара у этого поставщика за предыдущий день закупки. Общую сумму делим на общее количество.'
-            : 'Объединяем одинаковые позиции в накладной. Сравниваем с последней накладной на этот товар за более раннюю дату у любого поставщика.'}
+            : 'Объединяем одинаковые позиции в накладной. За предыдущий день закупки у всех поставщиков делим общую сумму на общее количество этого товара.'}
           {' '}Разницу цен умножаем на купленное количество. Предыдущая закупка может быть до начала периода.
         </p>
         <p className="mt-2 text-slate-600">В расчёте {eligibleCount} подходящих строк. Без предыдущей цены · {Math.max(0, eligibleCount - comparedLines)}.</p>

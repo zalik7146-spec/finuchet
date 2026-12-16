@@ -41,6 +41,8 @@ export interface LineMeta extends PriceTerms {
   /** Неоднозначная строка не становится источником цены при сохранении расхода. */
   reviewProduct?: string;
   reviewPrice?: string;
+  /** Явно сверены единица, количество и сумма. Смена любого поля отменяет сверку. */
+  quantityCheck?: string;
   factor?: number;
   /** Явно проверенное название для истории цены. Исходная строка остаётся в rawName. */
   priceName?: string;
@@ -144,6 +146,7 @@ export interface DraftLine {
 /** Редактируемый черновик на экране проверки. */
 export interface Draft {
   key: string;
+  fromCells?: boolean;
   expectedVersion?: string;
   id?: string; // задан при редактировании существующей записи
   date: string;

@@ -1,5 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react';
 import { validateFile } from '../lib/extract';
+import { pageSelection } from '../lib/invoicePages';
+import { InvoicePages } from './InvoicePages';
 
 /** Добавление расхода из файла, текста или вручную. */
 export function Capture({
@@ -10,21 +12,25 @@ export function Capture({
   onInvalid,
 }: {
   busy: boolean;
-  onFile: (file: File) => void;
+  onFile: (file: File, pageCount?:number) => void;
   onText: (text: string) => Promise<boolean>;
   onManual: () => void;
   onInvalid: (message: string) => void;
 }) {
   const [over, setOver] = useState(false);
   const [fileMessage, setFileMessage] = useState('');
+  const [pages,setPages] = useState<File[]>();
   const [text, setText] = useState('');
   const [textOpen, setTextOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   const take = (files: FileList | null) => {
-    if (busy || !files?.length) return;
+    if (busy || pages || !files?.length) return;
     if (files.length > 1) {
-      setFileMessage(`Получено файлов: ${files.length}. Ничего не загружено. Добавьте файлы по одному.`);
+      const selection = Array.from(files);
+      const issue = pageSelection(selection);
+      setFileMessage(issue ?? '');
+      if (!issue) setPages(selection);
       return;
     }
     setFileMessage('');
@@ -53,7 +59,7 @@ export function Capture({
       aria-label="Добавление расхода"
       onDragOver={(e) => {
         e.preventDefault();
-        if (!busy) setOver(true);
+        if (!busy && !pages) setOver(true);
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false);
@@ -76,12 +82,13 @@ export function Capture({
         </span>
         <span className="text-base font-bold text-ink">{over ? 'Отпустите, чтобы распознать' : 'Перетащите счёт или чек сюда'}</span>
         <span className="text-sm text-slate-600">
-          <span className="font-semibold text-accent">Выбрать файл</span> · PDF, фото, Excel · 1 файл до 15 МБ
+          <span className="font-semibold text-accent">Выбрать файл</span> · PDF, фото, Excel · до 15 МБ
         </span>
       </button>
       <input
         ref={input}
         type="file"
+        multiple
         className="hidden"
         accept="application/pdf,image/jpeg,image/png,image/webp,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onChange={(e) => {
@@ -91,10 +98,15 @@ export function Capture({
       />
       {fileMessage && <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-warn">{fileMessage}</p>}
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <button className="btn" disabled={busy} onClick={onManual}>Добавить вручную</button>
-        <button className="link min-h-10" aria-expanded={textOpen} aria-controls="expense-note" onClick={() => setTextOpen(!textOpen)}>
-          Расход текстом
+      <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1 sm:justify-start sm:gap-x-3">
+        <button className="btn max-sm:px-2" aria-label="Добавить вручную" disabled={busy} onClick={onManual}>
+          <span className="sm:hidden">Вручную</span><span className="hidden sm:inline">Добавить вручную</span>
+        </button>
+        <button className="link min-h-11" aria-label="Несколько фото" disabled={busy} onClick={()=>{setFileMessage('');setPages([]);}}>
+          <span className="sm:hidden">Фото страниц</span><span className="hidden sm:inline">Несколько фото</span>
+        </button>
+        <button className="link min-h-11" aria-label="Расход текстом" aria-expanded={textOpen} aria-controls="expense-note" onClick={() => setTextOpen(!textOpen)}>
+          <span className="sm:hidden">Текстом</span><span className="hidden sm:inline">Расход текстом</span>
         </button>
       </div>
       <div id="expense-note" hidden={!textOpen}>
@@ -118,6 +130,8 @@ export function Capture({
           <button className="btn btn-primary self-start" disabled={busy || !text.trim()}>Распознать</button>
         </form>
       </div>
+      {pages && <InvoicePages files={pages} onClose={()=>setPages(undefined)}
+        onReady={(file,n)=>{setPages(undefined);onFile(file,n);}} />}
     </section>
   );
 }
