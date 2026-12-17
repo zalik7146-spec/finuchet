@@ -1,6 +1,6 @@
 import { priceText } from './format';
 import { quantityIssue } from './packaging';
-import { conflictingProductIds, priceVariant, unitName } from './modelIdentity';
+import { conflictingProductIds, priceSkuResolver, priceVariant, unitName } from './modelIdentity';
 import { priceBasis } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
 import { priceExclusion } from './priceExclusions';
@@ -50,13 +50,14 @@ export function pricePoints(lines: ExpenseLine[], expenses: Expense[], products:
   const documents = new Map(expenses.map(e => [e.id, e]));
   const catalog = new Map(products.map(p => [p.id, p]));
   const supplierKey = supplierKeyResolver(expenses);
+  const articles = priceSkuResolver(lines,expenses);
   const batches = new Map<string, { point: PurchasePrice; millis: number; complete: boolean }>();
   for (const line of lines) {
     const doc = documents.get(line.expenseId);
     if (!doc || doc.currency !== 'RUB' || !line.productId || line.meta?.service || priceExclusion(line, doc)) continue;
     const product = catalog.get(line.productId);
     const vendorId = supplierKey(doc) ?? 'expense:' + doc.id;
-    const variant = priceVariant(line, product?.unit ?? line.docUnit, vendorId);
+    const variant = priceVariant(line, product?.unit ?? line.docUnit, vendorId, articles.resolve(line,vendorId));
     const basis = priceBasis(line.meta);
     const key = JSON.stringify([doc.id, line.productId, basis, variant]);
     const batch = batches.get(key) ?? {
@@ -225,6 +226,7 @@ export function priceInsight(productId: string, unitPrice: number, date: string,
 export interface ProductSummary {
   product: Product;
   last: PricePoint | null;
+  multiplePrices?: {count:number; date:string};
   /** Предыдущая закупка — для «было → стало». */
   prev: PricePoint | null;
   /** Последняя цена к предыдущей закупке, %. */
@@ -292,7 +294,10 @@ export function productSummaries(
   }
   return products.map((product) => {
     const history = [...(byProduct.get(product.id) ?? [])].sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
-    const last = lastPurchaseDay(history);
+    const latestDate = history.at(-1)?.date;
+    const variants = new Set(history.filter(p=>p.date === latestDate).map(p=>JSON.stringify([p.variant ?? '',p.basis ?? 'payable'])));
+    const multiplePrices = latestDate && variants.size > 1 ? {count:variants.size,date:latestDate} : undefined;
+    const last = multiplePrices ? null : lastPurchaseDay(history);
     const prev = last
       ? lastPurchaseDay(companyPoints.filter((point) => point.productId === product.id && point.date < last.date && point.basis === last.basis && point.variant === last.variant))
       : null;
@@ -300,6 +305,7 @@ export function productSummaries(
     return {
       product,
       last,
+      ...(multiplePrices && {multiplePrices}),
       prev,
       changePct: last && prev && priceText(last.unitPrice) === priceText(prev.unitPrice) ? 0 : last && prev && prev.unitPrice > 0 ? ((last.unitPrice - prev.unitPrice) / prev.unitPrice) * 100 : null,
       boughtQuantity: (volume?.baseMillis ?? 0) / 1000,

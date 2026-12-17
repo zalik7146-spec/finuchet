@@ -9,6 +9,7 @@ import { Modal } from './ui';
 import { documentReconciliation, unreconciledPriceReason } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { vatLabel } from '../lib/priceTerms';
+import { PageNotice } from './PageNotice';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -100,6 +101,7 @@ export function ExpenseView({
       <div className="border-t border-line px-5 py-4 text-sm">
         <h3 className="font-semibold">Позиции и распределение суммы</h3>
         <DocumentReconciliation result={reconciliation} />
+        <PageNotice overlap={priceWarnings.get(e.id)?.overlap} />
         {documentLines.length === 0 ? (
           <p className="mt-2 text-slate-500">В документе нет отдельных позиций.</p>
         ) : (

@@ -68,7 +68,7 @@ export function Products({
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ product: p, last, changePct, boughtQuantity, documentQuantities, missingQuantityCount, boughtTotal }) => (
+              {rows.map(({ product: p, last, multiplePrices, changePct, boughtQuantity, documentQuantities, missingQuantityCount, boughtTotal }) => (
                 <tr key={p.id} className="cursor-pointer border-b border-line last:border-b-0 hover:bg-slate-50/60" onClick={() => onOpen(p.id)}>
                   <td className="table-row-main px-4 py-2.5">
                     <button className="link text-left font-semibold" onClick={(event) => { event.stopPropagation(); onOpen(p.id); }}>
@@ -76,9 +76,9 @@ export function Products({
                     </button>
                     <span className="text-slate-400"> · {p.unit}</span>
                   </td>
-                  <td className="num px-4 py-2.5 text-right" data-label="Последняя цена">{last ? `${unitRub(last.unitPrice)}/${p.unit}` : '—'}</td>
+                  <td className="num px-4 py-2.5 text-right" data-label="Последняя цена">{multiplePrices ? <button className="link" onClick={event=>{ event.stopPropagation(); onOpen(p.id); }}>Цены · {multiplePrices.count}</button> : last ? `${unitRub(last.unitPrice)}/${p.unit}` : '—'}</td>
                   <td className="px-4 py-2.5 text-[13px] text-slate-600" data-label="Поставщик">
-                    {last ? (
+                    {multiplePrices ? <span className="num">{formatDate(multiplePrices.date)}</span> : last ? (
                       <>
                         {last.vendor} · <span className="num">{formatDate(last.date)}</span>
                       </>

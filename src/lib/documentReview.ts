@@ -6,6 +6,7 @@ import { corroboratedQuantity, legacyUnitWarning } from './unitCodes';
 import { inconsistentPackLineIds, linePriceIssue, outlierPriceLineIds, priceIdentityResolver } from './modelIdentity';
 import { unitName } from './packaging';
 import { toCents } from './money';
+import { pageOverlaps, type PageOverlap } from './pageOverlap';
 
 export const equalTotalWarning = 'При той же сумме у поставщика количество отличается в 1,5 раза или больше. Сверьте количество по оригиналу';
 
@@ -43,7 +44,7 @@ function equalTotalIssues(lines: ExpenseLine[], products: Product[], expenses: E
 export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], pairs: Array<[Expense, Expense]>, expenses: Expense[] = []) {
   const catalog = new Map(products.map(product => [product.id, product]));
   const docs = new Map(expenses.map(doc => [doc.id, doc]));
-  const warnings = new Map<string, { duplicate?: boolean; quantity?: ExpenseLine; unit?: string; reasons?: Map<string, string> }>();
+  const warnings = new Map<string, { duplicate?: boolean; quantity?: ExpenseLine; unit?: string; reasons?: Map<string, string>; overlap?:PageOverlap }>();
   for (const pair of pairs) {
     for (const doc of pair) warnings.set(doc.id, { duplicate: true });
   }
@@ -68,6 +69,10 @@ export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], 
     }
     warnings.set(line.expenseId, warning);
   }
+  for (const [id,overlap] of pageOverlaps(lines,expenses)) {
+    const warning = warnings.get(id);
+    if (warning?.quantity) warning.overlap = overlap;
+  }
   return warnings;
 }
 
@@ -80,8 +85,9 @@ export function invoicePriceWarning(warnings: ReturnType<typeof invoicePriceWarn
 }
 
 export const documentReviewReasons = [
+  ['pages', 'Сверить страницы'],
   ['totals', 'Расхождение итогов'],
-  ['quantity', 'Проверить цену и количество'],
+  ['quantity', 'Цена и количество'],
   ['duplicate', 'Возможный дубль'],
   ['lines', 'Нет позиций покупки'],
   ['product', 'Привязать товар'],
@@ -112,11 +118,12 @@ export function documentsForReview(
     const unlinkedLines = unlinked.get(expense.id)?.sort((a, b) => a.position - b.position) ?? [];
     if (result?.status === 'short' || result?.status === 'over') reasons.push('totals');
     const warning = warnings.get(expense.id);
+    if (warning?.overlap) reasons.unshift('pages');
     if (warning?.quantity) reasons.push('quantity');
     if (warning?.duplicate) reasons.push('duplicate');
     if (result?.status === 'empty' && expense.isPurchase) reasons.push('lines');
     if (unlinkedLines.length) reasons.push('product');
-    return reasons.length ? [{ expense, reasons, result, unlinkedLines, quantityLine: warning?.quantity, quantityUnit: warning?.unit,
+    return reasons.length ? [{ expense, reasons, result, unlinkedLines, overlap:warning?.overlap, quantityLine: warning?.quantity, quantityUnit: warning?.unit,
       quantityReason: warning?.quantity && warning.reasons?.get(warning.quantity.id), quantityCount: warning?.reasons?.size ?? 0 }] : [];
   }).sort((a, b) => priority(a.reasons[0]) - priority(b.reasons[0]) ||
     b.expense.date.localeCompare(a.expense.date) || b.expense.createdAt - a.expense.createdAt);

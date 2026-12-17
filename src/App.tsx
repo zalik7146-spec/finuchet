@@ -4,7 +4,7 @@ import { NoAccessError, cloudEnabled, configError, createCloudStore, describeErr
 import { createLocalStore } from './lib/localStore';
 import { emptyDraft, extractExpenses, newKey } from './lib/extract';
 import { applyFilter, awaitingReceipt, periodLabel, periodRange, previousPeriod, recentFirst, reportFilter, sumAmounts } from './lib/filters';
-import { amountToInput, documentDay, formatDate, isValidIsoDate, parseAmount } from './lib/format';
+import { amountToInput, documentDay, formatDate, formatRub, isValidIsoDate, parseAmount } from './lib/format';
 import { Capture } from './components/Capture';
 import { Categories } from './components/Categories';
 import { PriceImpactReport } from './components/PriceImpactReport';
@@ -19,11 +19,11 @@ import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib
 import { dailyPositions, positionHistories, type PositionHistory } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
 import { priceCoverage } from './lib/priceCoverage';
-import { priceBasis } from './lib/priceTerms';
+import { priceBasis, vatGaps } from './lib/priceTerms';
 import { supplierKeyResolver } from './lib/suppliers';
 import { quantityIssue } from './lib/packaging';
 import { priceExclusion } from './lib/priceExclusions';
-import { applyCatalogMatch, priceVariant, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
+import { applyCatalogMatch, priceSkuResolver, priceVariant, comparisonIssue, conflictingModels, conflictingProductIds } from './lib/modelIdentity';
 import { itemClassifier, nonGoodsCategories } from './lib/itemCategories';
 import { createLinePrefill, createLineRefresh } from './lib/recognitionCatalog';
 import { reconcileDocuments } from './lib/reconciliation';
@@ -110,7 +110,7 @@ function navigationHref({ view, tab, prices }: Navigation, filter?: Filter) {
 
 const DEMO_USER: AppUser = { uid: 'demo', name: 'Демо-режим', email: 'данные хранятся в этом браузере' };
 
-type Review = { state: 'loading'; source: string; token: number } | { state: 'ready'; mode: 'new' | 'edit'; drafts: Draft[]; sourceFile?: File; focusLineId?: string };
+type Review = { state: 'loading'; source: string; token: number } | { state: 'ready'; mode: 'new' | 'edit'; drafts: Draft[]; sourceFile?: File; focusLineId?: string; focusVat?:boolean };
 
 export default function App() {
   const [user, setUser] = useState<AppUser | null>(cloudEnabled ? null : DEMO_USER);
@@ -372,6 +372,14 @@ function Ledger({ user }: { user: AppUser }) {
     return points.filter((p) => ids.has(p.expenseId));
   }, [points, scopedExpenses]);
   const currentIds = useMemo(() => new Set(filteredExpenses.map((expense) => expense.id)), [filteredExpenses]);
+  const missingVat = useMemo(()=>vatGaps(lines),[lines]);
+  const affectedPages = useMemo(()=> {
+    const records = new Map<string,Expense>();
+    for (const {expense,overlap} of reviewDocuments) {
+      if (overlap && currentIds.has(expense.id) && currentIds.has(overlap.other.id)) records.set(overlap.other.id,overlap.other);
+    }
+    return [...records.values()];
+  },[reviewDocuments,currentIds]);
   const impacts = useMemo(() => priceImpacts(points, products, currentIds), [points, products, currentIds]);
   const histories = useMemo(() => dailyPositions(positionHistories(reconciledLines, actualExpenses, products, classify)), [reconciledLines, actualExpenses, products, classify]);
   const invoicePrices = useMemo(
@@ -403,6 +411,7 @@ function Ledger({ user }: { user: AppUser }) {
 
   /** «В прошлый раз дешевле»: сравнение строки черновика с прошлыми закупками того же товара. */
   const supplierKey = useMemo(() => supplierKeyResolver(actualExpenses), [actualExpenses]);
+  const articles = useMemo(() => priceSkuResolver(eligible,actualExpenses), [eligible,actualExpenses]);
   const lineInsight = (draft: Draft, line: DraftLine) => {
     const product = line.productId ? productsById.get(line.productId) : undefined;
     if (!product || line.notGoods || !isValidIsoDate(draft.date)) return null;
@@ -414,8 +423,11 @@ function Ledger({ user }: { user: AppUser }) {
       { categoryId: draft.categoryId, categoryName: category?.name ?? '' })) return null;
     const productPoints = pointsByProduct.get(product.id) ?? [];
     const basis = priceBasis(line.meta);
-    const variant = priceVariant(line, product.unit, supplierKey(draft) ?? draft.key);
-    const comparable = productPoints.filter(p => p.basis === basis && p.variant === variant);
+    const owner = supplierKey(draft);
+    const variant = priceVariant(line, product.unit, owner ?? draft.key, articles.resolve(line,owner));
+    const plainVariant = priceVariant(line,product.unit,'','');
+    const comparable = productPoints.filter(p => p.basis === basis && (p.variant === variant ||
+      (owner && owner === p.vendorId && p.variant === plainVariant && articles.firstArticle(line,owner,p))));
     const insight = priceInsight(product.id, price, draft.date, comparable, draft.id);
     const extreme = !!insight.last && (insight.last.unitPrice >= 10 * price || price >= 10 * insight.last.unitPrice);
     return { product, insight, extreme };
@@ -621,11 +633,12 @@ function Ledger({ user }: { user: AppUser }) {
     }
   };
 
-  const openExpense = (e: Expense, focusLineId?: string) =>
+  const openExpense = (e: Expense, focusLineId?: string, focusVat = false) =>
     setReview({
       state: 'ready',
       mode: 'edit',
       focusLineId,
+      focusVat,
       drafts: [
         {
           key: newKey(),
@@ -918,6 +931,7 @@ function Ledger({ user }: { user: AppUser }) {
                       }}
                     />
                     <Registry key={JSON.stringify(filter)} {...registryProps} expenses={registryExpenses} onView={setViewingId}
+                      vatGaps={missingVat}
                       split={futureExpenses.length ? { today, actual: filteredExpenses, future: futureExpenses } : undefined} />
                   </>
                 )}
@@ -983,6 +997,7 @@ function Ledger({ user }: { user: AppUser }) {
                   }}
                 >
                   <span className="font-semibold text-warn">Проверить накладные · {reviewDocuments.length}</span>
+                  {affectedPages.length > 0 && <span className="text-warn">Возможный повтор страниц · {formatRub(sumAmounts(affectedPages))}</span>}
                   <span className="font-semibold text-accent">Посмотреть причины →</span>
                 </a>
               )}
@@ -1038,7 +1053,9 @@ function Ledger({ user }: { user: AppUser }) {
           initial={review.drafts}
           savedLines={lines}
           sourceFile={review.sourceFile}
+          overlap={review.drafts[0]?.id ? priceWarnings.get(review.drafts[0].id)?.overlap : undefined}
           focusLineId={review.focusLineId}
+          focusVat={review.focusVat}
           categories={categories}
           products={products}
           renderLineHint={renderLineHint}

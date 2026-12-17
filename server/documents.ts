@@ -40,7 +40,7 @@ export function sanitizeItems(raw: unknown, categories: Array<{id: string; name:
         throw new HttpError(422, 'missing_positions', 'Количество позиций не совпало с указанным в документе. Проверьте, все ли страницы загружены.');
       }
       if (o.lines.length > 200) throw new HttpError(422, 'line_limit', 'В одном документе больше 200 позиций. Для сверки нужен полный список строк.');
-      const source = sanitizeLines(o.lines, productIds);
+      const source = sanitizeLines(o.lines, productIds, {fields:o,amount});
       if (source.length !== o.lines.length) throw new HttpError(422, 'incomplete_lines', 'В документе есть нечитаемые строки или отрицательные суммы. Проверьте исходный файл. Часть строк сохранить нельзя.');
       const lines = reconcileVatLines(source, amount);
       const number = str(o.documentNumber, 60);
