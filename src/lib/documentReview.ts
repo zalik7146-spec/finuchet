@@ -1,5 +1,6 @@
 import type { Expense, ExpenseLine, Product } from '../types';
 import type { reconcileDocuments } from './reconciliation';
+import { validVatRate } from './priceTerms';
 
 import { priceExclusion } from './priceExclusions';
 import { corroboratedQuantity, legacyUnitWarning } from './unitCodes';
@@ -87,6 +88,7 @@ export function invoicePriceWarning(warnings: ReturnType<typeof invoicePriceWarn
 export const documentReviewReasons = [
   ['pages', 'Сверить страницы'],
   ['totals', 'Расхождение итогов'],
+  ['vat', 'Сверить НДС'],
   ['quantity', 'Цена и количество'],
   ['duplicate', 'Возможный дубль'],
   ['lines', 'Нет позиций покупки'],
@@ -105,7 +107,12 @@ export function documentsForReview(
 ) {
   const docs = new Map(expenses.map(doc => [doc.id, doc]));
   const unlinked = new Map<string, ExpenseLine[]>();
+  const netRates = new Map<string, number | null>();
   for (const line of lines) {
+    const rate = line.meta?.vatRate;
+    const prior = netRates.get(line.expenseId);
+    netRates.set(line.expenseId, line.meta?.vat==='net' && validVatRate(rate) && rate>0 &&
+      (prior===undefined || prior===rate) ? rate : null);
     if (line.productId || line.meta?.service || priceExclusion(line, docs.get(line.expenseId))) continue;
     const items = unlinked.get(line.expenseId) ?? [];
     items.push(line);
@@ -117,6 +124,7 @@ export function documentsForReview(
     const result = reconciliations.get(expense.id);
     const unlinkedLines = unlinked.get(expense.id)?.sort((a, b) => a.position - b.position) ?? [];
     if (result?.status === 'short' || result?.status === 'over') reasons.push('totals');
+    if (result?.status === 'exact' && netRates.get(expense.id) && ['image','pdf','excel'].includes(expense.sourceType)) reasons.push('vat');
     const warning = warnings.get(expense.id);
     if (warning?.overlap) reasons.unshift('pages');
     if (warning?.quantity) reasons.push('quantity');

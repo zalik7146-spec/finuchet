@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { BASE_UNITS, type BaseUnit, type DraftLine, type PriceTerms, type Product } from '../types';
 import { emptyLine } from '../lib/extract';
 import { lineUnitPrice, parseFactor, parseQuantity, parseVatRate, quantityToInput } from '../lib/draftLines';
-import { assignDraftProduct, draftIssue, editMainQuantity, fillMissingVat, needsRate, needsVat, quantityPatch, sameQuantity } from '../lib/draftEditing';
+import { assignDraftProduct, draftIssue, editMainQuantity, fillMissingVat, includedAfterReading, inclusiveVatDraft, needsRate, needsVat, quantityPatch, sameQuantity, vatAdjustment } from '../lib/draftEditing';
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
 import { formatRub, parseAmount, unitPriceText } from '../lib/format';
@@ -43,6 +43,7 @@ export function LinesEditor({
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkVat, setBulkVat] = useState<PriceTerms['vat'] | ''>('');
   const [bulkRate, setBulkRate] = useState('');
+  const [vatUndo,setVatUndo] = useState<{before:DraftLine[];after:DraftLine[];tax:number}>();
   // Keep the current row mounted while the user is still typing the second digit of a tax rate.
   const [reviewKeys, setReviewKeys] = useState<Set<string>>();
   const [editingRate, setEditingRate] = useState<{key:string; inline:boolean}>();
@@ -72,6 +73,10 @@ export function LinesEditor({
   const amounts = lines.map(l => parseAmount(l.lineTotal));
   const reconciliation = amounts.every(Number.isFinite) ? documentReconciliation(amount, amounts) : null;
   const canCompare = amount > 0 && reconciliation?.status === 'exact';
+  const adjustment = reconciliation?.status==='short' ? vatAdjustment(lines,amount) : undefined;
+  const inclusive = canCompare ? inclusiveVatDraft(lines) : undefined;
+  const undo = vatUndo?.after===lines ? vatUndo : undefined;
+  const added = canCompare ? undo?.tax ?? includedAfterReading(lines) : 0;
   const prepared = lines.map((l,i) => {
     const product = byId.get(l.productId ?? '');
     const problem = draftIssue(l, product);
@@ -120,6 +125,26 @@ export function LinesEditor({
         <p className="mt-1 text-slate-600">Указанные ставки сохранятся.</p>
       </div>}
       {amount > 0 && reconciliation && <DocumentReconciliation result={reconciliation} />}
+      {adjustment && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm">
+        <span>Разница равна НДС {adjustment.rate.toLocaleString('ru-RU')}%. Сверьте, начислен ли он сверху.</span>
+        <button type="button" className="btn" onClick={()=>{
+          setVatUndo({before:lines,after:adjustment.updated,tax:adjustment.tax});
+          onChange(adjustment.updated);
+        }}>Учесть НДС в строках · {formatRub(adjustment.tax)}</button>
+      </div>}
+      {inclusive && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm">
+        <span>Строки уже сходятся с итогом. В счёте написано «В том числе НДС {inclusive.rate.toLocaleString('ru-RU')}%»?</span>
+        <button type="button" className="btn" onClick={()=>{
+          setVatUndo({before:lines,after:inclusive.updated,tax:0});
+          onChange(inclusive.updated);
+        }}>НДС уже включён</button>
+      </div>}
+      {(added>0 || undo) && <p className="mb-2 flex flex-wrap items-center gap-x-3 rounded-md bg-blue-50 px-3 py-2 text-sm">
+        <span>{added>0 ? 'К строкам добавлен НДС · '+formatRub(added) : 'НДС отмечен как включённый. Суммы не менялись.'}</span>
+        {undo && <button type="button" className="link" onClick={()=>{onChange(undo.before);setVatUndo(undefined);}}>
+          {undo.tax ? 'Вернуть исходные суммы' : 'Отменить отметку'}
+        </button>}
+      </p>}
       {lines.length > 0 && <>
         <div className="invoice-columns invoice-head" aria-hidden="true">
           <span>В документе</span><span>Товар в справочнике</span><span>Количество</span><span>Сумма, ₽</span><span>Цена за ед.</span><span />
@@ -198,7 +223,9 @@ export function LinesEditor({
                 </label>}
                 {candidate && byName.has(key(candidate)) &&
                   <button type="button" className="link text-left" onClick={() => patch(l.key,assignDraftProduct(l,candidate,byName.get(key(candidate))))}>Выбрать «{candidate}»</button>}
-                {!needsVat(l) && <button type="button" onClick={() => visitField(l.key+'-vat')}>{vatLabel(l.meta)}</button>}
+                {!needsVat(l) && <button type="button" className={adjustment ? 'text-warn' : undefined} onClick={() => visitField(l.key+'-vat')}>
+                  {adjustment ? `Сверить НДС ${rate}%` : vatLabel(l.meta)}
+                </button>}
               </div>
               {issue && <div className="invoice-issue">
                 <button type="button" className={issue.invalid && showErrors ? 'text-bad' : 'text-warn'} onClick={() => visitField(l.key+'-'+issue.field)}>{issue.text}</button>

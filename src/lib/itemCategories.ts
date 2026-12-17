@@ -1,6 +1,7 @@
 import type { ExpenseLine, LineMeta, Product } from '../types';
 import { isShipmentCharge } from './shipmentCharges';
 import { isPenalty, isUtility } from './priceExclusions';
+import { electricalPart } from './electrical';
 
 type Item = Pick<ExpenseLine, 'productId' | 'rawName' | 'docUnit' | 'meta'> & { notGoods?: boolean };
 type Category = Pick<LineMeta, 'category' | 'categorySource'>;
@@ -41,7 +42,7 @@ const food: [string, RegExp][] = [
 const charges = ['Доставка и логистика', 'Коммунальные расходы', 'Штрафы и пени'];
 export const nonGoodsCategories = new Set([...charges, 'Авансы и доплаты', 'Работы и услуги']);
 export const categoryOptions = [...supplies, ...food].map(([label]) => label)
-  .concat(charges).sort((a,b) => a.localeCompare(b, 'ru'));
+  .concat(charges, 'Электроматериалы').sort((a,b) => a.localeCompare(b, 'ru'));
 
 const clean = (name: string) => name.toLowerCase().replace(/ё/gu, 'е')
   .replace(/[(),.:"«»]+/gu, ' ').replace(/\s+/gu, ' ').trim() + ' ';
@@ -50,6 +51,7 @@ export function categoryByName(row: Item): string | undefined {
   if (isPenalty(row)) return 'Штрафы и пени';
   if (isShipmentCharge(row)) return 'Доставка и логистика';
   if (isUtility(row)) return 'Коммунальные расходы';
+  if (electricalPart(row.rawName)) return 'Электроматериалы';
   const name = clean(row.rawName);
   return supplies.find(([, re]) => re.test(name))?.[0]
     ?? ((row.notGoods ?? row.meta?.service) ? 'Работы и услуги' : food.find(([, re]) => re.test(name))?.[0]);

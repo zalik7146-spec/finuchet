@@ -105,6 +105,7 @@ export async function downloadExcel(
   estimate?: ReturnType<typeof invoicePriceReport>,
   warnings = invoicePriceWarnings(lines, products, findDuplicatePairs(expenses, new Set()), expenses),
   conflicts = conflictingProductIds(lines, products),
+  taxGaps?: ReadonlySet<string>,
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
@@ -122,7 +123,7 @@ export async function downloadExcel(
     new Set(expenses.map(({ id }) => id)),
     products,
   );
-  const covered = priceCoverage(expenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, warnings);
+  const covered = priceCoverage(expenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, warnings,taxGaps);
 
   // Листы создаются в порядке вкладок: сводка, реестр, динамика
   const summary = wb.addWorksheet('Сводка по направлениям');
@@ -307,18 +308,18 @@ export async function downloadExcel(
     'База НДС',
     'По поставщикам',
   ]);
-  for (const { document: doc, line: l, product, confirmedIssue, estimateIssue, confirmedCompared, estimateCompared } of covered) {
+  for (const { document: doc, line: l, product, confirmedIssue, estimateIssue, confirmedCompared, estimateCompared, confirmedTaxGap, estimateTaxGap } of covered) {
     coverage.addRow([
       safeCellText(doc.documentNumber),
       safeCellText(l.rawName),
       safeCellText(doc.vendor),
       safeCellText(product?.name),
-      coverageStatus(confirmedIssue, confirmedCompared),
+      coverageStatus(confirmedIssue, confirmedCompared,confirmedTaxGap),
       l.lineTotal,
       safeCellText(l.docUnit),
       l.docQuantity,
       vatLabel(l.meta),
-      coverageStatus(estimateIssue, estimateCompared),
+      coverageStatus(estimateIssue, estimateCompared,estimateTaxGap),
     ]);
   }
   styleHeader(coverage);

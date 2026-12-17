@@ -2,12 +2,12 @@ import { baseUnitForDocument, metricConversionQuantity, unitName } from '../src/
 import { toCents, validAmount } from '../src/lib/money';
 import { numericField } from './lines';
 import { HttpError } from './extractAccess';
-import { printedFooterRate, footerMatches } from './vatEvidence';
+import { addedFooterRate, printedFooterRate, footerMatches } from './vatEvidence';
 
 const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
 const caption = (s: string) => plain(s).replace(/(?:[, ]+(?:руб(?:лей)?\.?|₽|руб\. коп\.))?[:.]?$/u,'').trim();
 const columns = {
-  name:/^(?:наименование(?: (?:товара|товаров|товара \(работ, услуг\)|товаров \(работ, услуг\)|продукции|номенклатуры))?|название товара|товар|товары \(работы, услуги\)|номенклатура|товары \(работы, услуги\), имущественные права)$/,
+  name:/^(?:наименование(?: (?:товара|товаров|товара \(работ, услуг\)|товаров \(работ, услуг\)|продукции|номенклатуры))?|название товара|товар(?: \(услуга\))?|товары \(работы, услуги\)|номенклатура|товары \(работы, услуги\), имущественные права)$/,
   qty:/^(?:количество(?: \(объем\))?|кол[- ]?во)$/,
   unit:/^(?:ед(?:\.? изм(?:ерения)?)?|единица(?: измерения)?|условное обозначение \(национальное\))$/,
   total:/^(?:(?:сумма|стоимость|всего|итого|стоимость товаров \(работ, услуг\)) (?:с (?:ндс|налогом)|включая ндс)|сумма к оплате|к оплате)$/,
@@ -32,7 +32,13 @@ function heading(row: string[]) {
     if (indexes[field] !== undefined) return;
     indexes[field] = i;
   }
-  if (indexes.total === undefined) indexes.total = indexes.amount;
+  // В УПД «Код» рядом с единицей часто означает ОКЕИ. Принимаем его как
+  // артикул только в шаблоне счёта 1С, перед названием товара.
+  const code = row.findIndex(s=>caption(s)==='код');
+  if (indexes.sku === undefined && code >= 0 && indexes.name !== undefined && code < indexes.name &&
+      caption(row[indexes.name])==='товар (услуга)' && indexes.total === undefined &&
+      row.filter(s=>caption(s)==='код').length===1) indexes.sku=code;
+  if (indexes.total === undefined) indexes.total = indexes.amount ?? indexes.netMoney;
   if (['name','qty','unit','total'].every(k=>indexes[k as Col] !== undefined)) return indexes;
 }
 
@@ -59,13 +65,15 @@ export function readInvoiceTable(text: string) {
   if (headers.length !== 1) return;
   const {i,idx} = headers[0];
   const read = (row:string[],k:Col) => row[idx?.[k] ?? -1] ?? '';
-  const plainAmount = idx?.amount !== undefined && idx.total === idx.amount;
+  const netColumn = idx?.netMoney !== undefined && idx.total === idx.netMoney;
+  const plainAmount = netColumn || (idx?.amount !== undefined && idx.total === idx.amount);
   const priceLabel = caption(read(grid[i],'price'));
   const unitPriceBasis = priceLabel.endsWith('без ндс') ? 'net' : priceLabel.endsWith('с ндс') ? 'gross' : undefined;
   const lines: Field[] = [];
   let total: number | undefined;
   let payable = false;
-  let footer: { mark:string; tax:number } | undefined;
+  let footer: { mark:string; tax:number; label:string } | undefined;
+  let subtotalLabel='', beforeTax:number|undefined;
   let cents = 0;
   for (const row of grid.slice(i+1)) {
     const amount = numberCell(read(row,'total'),2,true);
@@ -74,13 +82,26 @@ export function readInvoiceTable(text: string) {
     const docUnit = read(row,'unit');
     const position = read(row,'pos');
     const first = caption(row.find(Boolean) ?? '');
-    if (totalLabel.test(first) && !docUnit) {
+    if ((totalLabel.test(first) || first==='итого без ндс') && !docUnit) {
       if (!amount || !lines.length || !validAmount(amount,1)) return;
       if (total !== undefined) {
         if (payable || !payableLabel.test(first)) return;
-        if (amount !== total) throw new HttpError(422,'excel_payable','Итог таблицы и сумма к оплате в Excel расходятся. Сверьте НДС, доставку и скидки.');
+        if (amount !== total) {
+          const rate = plainAmount && unitPriceBasis!=='gross' && footer &&
+            /^(?:итого|итого без ндс|всего)$/.test(subtotalLabel) && idx?.rate===undefined && idx?.tax===undefined &&
+            addedFooterRate({vatSubtotal:total,vatSummaryLabel:footer.label,vatSummaryAmount:footer.tax,vatSummarySingle:true},
+              amount,lines,lines.map(()=>({})));
+          if (!rate) throw new HttpError(422,'excel_payable','Итог таблицы и сумма к оплате в Excel расходятся. Сверьте НДС, доставку и скидки.');
+          beforeTax=total;
+          for (const line of lines) {
+            line.vatBasis='net';
+            line.unitPriceBasis='net';
+            line.vatMark=rate+'%';
+          }
+        }
       }
       payable = payableLabel.test(first);
+      subtotalLabel=first;
       total = amount;
       continue;
     }
@@ -91,7 +112,7 @@ export function readInvoiceTable(text: string) {
       if (first === 'всего ндс' && footer && amount !== null && amount === footer.tax) continue;
       if (taxLine || exempt) {
         if (footer || (exempt ? amount !== null && amount !== 0 : amount === null || amount > total)) return;
-        footer = {mark:exempt ? 'Без НДС' : rate !== undefined ? rate+'%' : '',tax:amount ?? 0};
+        footer = {mark:exempt ? 'Без НДС' : rate !== undefined ? rate+'%' : '',tax:amount ?? 0,label:first};
         continue;
       }
       if (/^(?:руководитель|главный бухгалтер|бухгалтер|директор|индивидуальный предприниматель|ответственный|отпустил)(?: |$)/u.test(first)
@@ -121,7 +142,9 @@ export function readInvoiceTable(text: string) {
       vatMark, vatBasis, netAmount, vatAmount, baseQuantity, suggestedUnit, suggestedName:name.length <= 120 ? name : '' });
     cents += toCents(amount);
   }
-  if (!total) return;
+  if (!total || subtotalLabel==='итого без ндс') return;
+  if (beforeTax!==undefined) return {lines,total};
+  if (netColumn) return;
   if (plainAmount && (!payable || !footer)) return;
   if (toCents(total) !== cents) throw new HttpError(422, 'excel_total', 'В Excel суммы позиций с НДС не сходятся с итогом. Проверьте строки, скидки и итог к оплате.');
   if (footer?.mark && idx?.rate === undefined && idx?.tax === undefined) {
@@ -156,5 +179,5 @@ export function reconcileExcel(parsed:unknown, text:string) {
     return { ...l, productId:hint?.productId, notGoods:hint?.notGoods === true };
   });
   // Поля из ответа модели не должны подменять подвал проверенной таблицы.
-  return { items:[{...item, lines, vatSummarySingle:false}] };
+  return { items:[{...item, lines, vatSummarySingle:false, vatSubtotal:undefined}] };
 }

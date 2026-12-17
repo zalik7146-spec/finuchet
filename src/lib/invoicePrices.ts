@@ -6,6 +6,7 @@ import {
   outlierPriceLineIds,
 } from './modelIdentity';
 import { priceExclusion } from './priceExclusions';
+import { purchaseCalendar } from './priceTerms';
 import { comparePrices, priceChangeAmount, priceQuantity, priceTotal, weightedDay, type PriceImpact, type PurchasePrice } from './prices';
 
 export interface InvoicePriceImpact extends PriceImpact {
@@ -20,15 +21,17 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
   const resolve = priceIdentityResolver(lines, products, expenses);
   const packIssues = inconsistentPackLineIds(lines, products);
   const outlierIssues = outlierPriceLineIds(lines, products, expenses);
-  const groups = new Map<string, { product: Product; days: Map<string, PurchasePrice[]> }>();
+  const groups = new Map<string, { product: Product; timeline:string; days: Map<string, PurchasePrice[]> }>();
+  const calendar = purchaseCalendar<Expense>();
   const eligibleIds = new Set<string>();
+  const taxGaps = new Set<string>();
   const exclusions = new Map<string, string>();
   let currentEligibleCount = 0;
   for (const line of lines) {
     const e = documents.get(line.expenseId);
     if (!e) continue;
     const { name, raw: comparedName, unit: effectiveUnit, quantity: effectiveQuantity, vendorId, linked,
-      product: linkedProduct, poultry, basis, key } = resolve(line, e);
+      product: linkedProduct, poultry, basis, key, timeline } = resolve(line, e);
     let issue = priceExclusion(line, e);
     if (issue) {
       exclusions.set(line.id, issue);
@@ -56,10 +59,12 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
         ? [poultry.name, poultry.condition, poultry.marking].filter(Boolean).join(' · ')
         : comparedName.trim();
     const group = groups.get(id) ?? {
+      timeline: JSON.stringify([vendorId,timeline]),
       product: linkedProduct ?? { id, name: displayName, unit: effectiveUnit as BaseUnit, aliases: [], createdAt: 0 },
       days: new Map<string, PurchasePrice[]>(),
     };
     const day = group.days.get(e.date) ?? [];
+    calendar.add(group.timeline,e);
     const quantity = Math.round(effectiveQuantity * 1000) / 1000;
     const totalCents = Math.round(line.lineTotal * 100);
     day.push({
@@ -73,12 +78,14 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     groups.set(id, group);
   }
   const impacts: InvoicePriceImpact[] = [];
-  for (const { product, days } of groups.values()) {
+  for (const { product, days, timeline } of groups.values()) {
     let previous: PurchasePrice | undefined;
     let baselineRows: PurchasePrice[] = [];
     for (const date of [...days.keys()].sort()) {
       const rows = days.get(date)!;
-      if (previous) {
+      if (calendar.gap(timeline,date,previous?.date)) {
+        for (const row of rows) if (row.lineId) taxGaps.add(row.lineId);
+      } else if (previous) {
         for (const current of rows) {
           if (!currentIds.has(current.expenseId)) continue;
           impacts.push({
@@ -94,7 +101,7 @@ export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], cu
     }
   }
   impacts.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || b.current.date.localeCompare(a.current.date));
-  return { impacts, eligibleIds, exclusions, currentEligibleCount };
+  return { impacts, eligibleIds, exclusions, currentEligibleCount, taxGaps };
 }
 
 export function priceImpactTimeline(impacts: PriceImpact[]) {

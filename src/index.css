@@ -192,6 +192,7 @@ textarea.field {
 }
 .price-status[data-tone='up'] { background: #fdf0e8; color: #994128; }
 .price-status[data-tone='down'] { background: #eaf6ef; color: #14674f; }
+.price-arrow { display:inline-block; vertical-align:-.16em; margin-right:3px; }
 
 .app-shell {
   min-height: 100%;
@@ -333,12 +334,13 @@ textarea.field {
 .report-filter-toggle { display: none; }
 .overview-filters {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(100px, 1fr);
   align-items: end;
   align-content: center;
   gap: 9px 12px;
   padding: 12px;
 }
+.overview-filters > div { grid-column: span 2; }
 .overview-filter-label {
   display: block;
   margin-bottom: 4px;
@@ -454,6 +456,9 @@ textarea.field {
   }
   .report-filter-toggle:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
   .report-filter-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-filters > div { grid-column: auto; }
+  .report-filter-fields > label { grid-column: 1 / -1; }
+  .report-filter-fields > button { grid-column: 1 / -1; justify-self: end; }
   .report-filter-fields[data-expanded='false'] { display: none; }
   .report-filter-fields > div > button { width: 100%; padding-inline: 8px; }
   .report-filter-fields .filter-calendar, .report-filter-fields .filter-period-detail { display: none; }
@@ -480,6 +485,9 @@ textarea.field {
   .receipt-row > :last-child { grid-column: 1 / -1; }
 }
 
+@media (max-width: 409px) {
+  .report-filter-fields > div { grid-column: 1 / -1; }
+}
 @container registry (max-width: 799px) {
   .registry-table { display: block; min-width: 0; }
   .registry-table thead { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -539,6 +547,25 @@ textarea.field {
 }
 
 /* Таблица становится карточками по ширине редактора, в том числе рядом с оригиналом. */
+.invoice-form { container: invoice-form / inline-size; }
+.invoice-header-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(145px, 1fr) minmax(135px, 1fr) minmax(154px, .9fr);
+  gap: 12px 16px;
+}
+.invoice-header-fields > * { min-width: 0; }
+.invoice-header-fields .invoice-description { grid-column: span 2; }
+.invoice-header-fields input[type=date] { padding-inline: 7px; }
+.field[type=date]::-webkit-calendar-picker-indicator { opacity: .78; filter: brightness(.35); cursor: pointer; }
+@container invoice-form (max-width: 659px) {
+  .invoice-header-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container invoice-form (max-width: 470px) {
+  .invoice-header-fields .invoice-wide { grid-column: span 2; }
+}
+@container invoice-form (max-width: 337px) {
+  .invoice-header-fields > * { grid-column: span 2; }
+}
 .invoice-lines { container: invoice / inline-size; min-width: 0; }
 .invoice-columns {
   display: grid;
@@ -606,8 +633,12 @@ textarea.field {
 .latest-filter-row .btn { font-size:14px; padding-inline:8px; gap:5px; color:#445571; border-color:transparent; }
 .latest-filter-row .btn[aria-pressed='true'] { background:#eaf1ff; color:#1845a9; }
 .latest-filter-row .btn span { font-weight:750; }
-.latest-filter-row [data-direction='up'] span { color:#a13d1e; }
-.latest-filter-row [data-direction='down'] span { color:#08654c; }
+.price-filter[data-direction='up'] { --ink-direction:#93371b; --bg-direction:#fdf0e8; }
+.price-filter[data-direction='down'] { --ink-direction:#096047; --bg-direction:#eaf6ef; }
+.btn.price-filter:is([data-direction='up'],[data-direction='down']) { color:var(--ink-direction); }
+.btn.price-filter:is([data-direction='up'],[data-direction='down']):is(:hover,[aria-pressed='true']) {
+  background:var(--bg-direction); border-color:currentColor;
+}
 .price-reading { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(222px,100%),1fr)); align-items:center; gap:12px; margin-top:15px; overflow-wrap:anywhere; }
 .price-volume { padding:12px 14px; border-radius:10px; background:#f4f7fb; }
 @container latest (max-width: 662px) {

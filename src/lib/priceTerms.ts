@@ -9,6 +9,13 @@ export const VAT_LABEL = {
 export const validVatRate = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 
+/** Только для уже установленной ставки и неотрицательной суммы в копейках. */
+export function vatCents(cents:number, rate:number, included=false) {
+  const scale = BigInt(Math.round(rate*100));
+  const divisor = included ? 10000n+scale : 10000n;
+  return Number((BigInt(cents)*scale + divisor/2n)/divisor);
+}
+
 export function vatGaps(lines: ExpenseLine[]) {
   const byDocument = new Map<string,{count:number;first:string;position:number}>();
   for (const line of lines) {
@@ -29,6 +36,33 @@ export function priceTermsIssues(_terms?: PriceTerms): string[] {
 /** Разделяем только суммы до начисления НДС и итоговые суммы к оплате. */
 export function priceBasis(terms?: PriceTerms): string {
   return terms?.vat === 'net' ? 'net' : 'payable';
+}
+
+/** Последний день покупки того же исполнения, включая строки с другой базой
+ * НДС. Сначала определяем дату, потом проверяем сопоставимость цены. */
+export function purchaseCalendar<T extends {date:string}>() {
+  const days = new Map<string, Map<string,T>>();
+  const previous = new Map<string, Map<string,T>>();
+  function add(key:string, doc:T) {
+    const group = days.get(key) ?? new Map<string,T>();
+    group.set(doc.date,doc);
+    days.set(key,group);
+    previous.delete(key);
+  }
+  function gap(key:string, date:string, comparedDate?:string) {
+    let index=previous.get(key);
+    if (!index) {
+      const group=days.get(key);
+      if (!group || group.size<2) return;
+      index=new Map<string,T>();
+      const dates=[...group.keys()].sort();
+      for (let i=1;i<dates.length;i++) index.set(dates[i],group.get(dates[i-1])!);
+      previous.set(key,index);
+    }
+    const last=index.get(date);
+    return last && last.date!==comparedDate ? last : undefined;
+  }
+  return {add,gap};
 }
 
 export function vatLabel(terms?: PriceTerms): string {

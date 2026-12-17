@@ -1,7 +1,7 @@
 import type { ExpenseLine, PriceTerms, SourceType } from '../types';
 import { unitName } from './packaging';
 import { toCents } from './money';
-import { validVatRate } from './priceTerms';
+import { validVatRate, vatCents } from './priceTerms';
 
 // В УПД код ОКЕИ напечатан рядом с количеством. Совпадение возможно и у настоящей поставки.
 const unitCodes = new Map([['кг',166], ['г',163], ['т',168], ['шт',796], ['л',112]]);
@@ -45,7 +45,7 @@ export function corroboratedQuantity(line: CheckedFields & Pick<ExpenseLine, 'me
     const rate = printed.priceTerms?.vatRate;
     if (printed.priceTerms?.vat === 'net' && line.meta?.vat === 'gross' &&
         validVatRate(rate) && rate === line.meta.vatRate &&
-        toCents(printed.lineTotal) + Math.round(toCents(printed.lineTotal) * rate / 100) === toCents(line.lineTotal)) return true;
+        toCents(printed.lineTotal) + vatCents(toCents(printed.lineTotal),rate) === toCents(line.lineTotal)) return true;
   }
   return false;
 }

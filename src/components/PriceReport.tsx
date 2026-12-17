@@ -15,13 +15,20 @@ const tabs = { all: 'Все', up: 'Подорожали', down: 'Подешев�
 const PAGE_SIZE = 5;
 
 export function PriceChange({ point, unit, compact = false, amount = false }: { point: DocumentPrice; unit: string; compact?: boolean; amount?: boolean }) {
+  if (point.taxGap) return <span className="price-status">Сверить НДС</span>;
   if (point.delta === null || point.percent === null) return <span className="price-status">Первая цена</span>;
   if (point.delta === 0) return <span className="price-status">Без изменений</span>;
   const rising = point.delta > 0;
   const label = rising ? 'Подорожало' : 'Подешевело';
   if (compact) return (
     <span className="price-status flex-col items-start px-2 py-1 font-semibold" data-tone={rising ? 'up' : 'down'}>
-      <span className="tabular-nums">{amount ? <><span className="sr-only">{label} </span>{signed(point.percent, 1)}%</> : label}</span>
+      <span className="tabular-nums">{amount ? <>
+        <span className="sr-only">{label} </span>
+        <svg className="price-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+          <path d={rising ? 'M8 14V2m-5 5 5-5 5 5' : 'M8 2v12m-5-5 5 5 5-5'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+        {signed(point.percent, 1)}%
+      </> : label}</span>
       <span className="tabular-nums">{amount ? <>{signed(point.delta, 2)} ₽/{unit}</> : <>{signed(point.percent, 1)}%</>}</span>
     </span>
   );
@@ -70,6 +77,21 @@ function PointPrice({ history, value, viewBox, index }: {
 
 const markColor = (mark?: string) => mark === 'ОФ' ? '#2563eb' : mark === 'ФБ' ? '#a21caf' : '#047857';
 
+// Не соединяем линией две цены, если между ними есть покупка с другой базой НДС.
+function taxAwareCurve(history: DocumentPrice[], rows: {doc:{date:string}}[]=history) {
+  const breaks=new Set(history.filter(p=>p.taxGap).map(p=>p.doc.date));
+  if (!breaks.size) return;
+  type Path = {points?:ReadonlyArray<{x:number|null; y:number|null}>;stroke?: string;strokeWidth?:number|string};
+  return ({points,stroke,strokeWidth}:Path) => {
+    let d='';
+    points?.forEach(({x,y},i)=>{
+      if (x==null || y==null) return;
+      d += (!d || breaks.has(rows[i]?.doc.date) ? 'M' : 'L')+x+','+y;
+    });
+    return <path d={d} stroke={stroke} strokeWidth={strokeWidth} fill="none"/>;
+  };
+}
+
 function MarkedChart({ siblings, series, point, select }: {
   siblings: PositionHistory[]; series: PositionHistory; point: DocumentPrice;
   select: (id: string, docId: string) => void;
@@ -93,6 +115,7 @@ function MarkedChart({ siblings, series, point, select }: {
       <Tooltip labelFormatter={id => { const row = documents.get(String(id)); return row ? formatDate(row.doc.date) : ''; }}
         formatter={v => priceText(Number(v)) + ' ₽/' + series.unit} />
       {siblings.map(s => <Line key={s.id} name={s.marking} dataKey={row => row.prices[s.marking!]} connectNulls
+        shape={taxAwareCurve(s.history,rows)}
         stroke={markColor(s.marking)} strokeWidth={s.id === series.id ? 3 : 2} dot={{ r: 4 }} isAnimationActive={false} />)}
       <ReferenceDot x={point.doc.date} y={point.price} r={6} fill={markColor(series.marking)} stroke="white" strokeWidth={2} />
       <ZIndexLayer zIndex={DefaultZIndexes.activeDot + 1}><ChartSelection count={rows.length}
@@ -146,6 +169,12 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
       </div>}
     </div>
     <SupplierNotice point={point} previous={previous} unit={unit}/>
+    {point.taxGap && <div className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm">
+      В предыдущей закупке НДС учтён иначе. Цены не сравниваем.{' '}
+      <button className="link" onClick={()=>onOpenDocument(point.taxGap!.id)}>
+        Сверить {point.taxGap.documentNumber && '№ '+point.taxGap.documentNumber} от {formatDate(point.taxGap.date)}
+      </button>
+    </div>}
     {(history.length > 1 || siblings.length > 1) && <>
     <div className="mt-4 text-sm font-semibold text-slate-700">{countDocs > history.length ? 'Средняя цена в дни закупок' : 'Цена по накладным'}, ₽/{unit}</div>
     {siblings.length > 1 && <div className="my-2 flex flex-wrap gap-2" role="group" aria-label="Маркировка обрези">
@@ -170,7 +199,8 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
             </div> : null;
           }} />
           <Line dataKey="price" name="Цена за единицу" type="linear" stroke="#2563eb" strokeWidth={2.5}
-            dot={history.length <= 60 ? { r: 3, fill: 'white' } : false} activeDot={{ r: 5 }} isAnimationActive={false}>
+            shape={taxAwareCurve(history)} dot={history.length <= 60 || history.some(p=>p.taxGap) ? { r: 3, fill: 'white' } : false}
+            activeDot={{ r: 5 }} isAnimationActive={false}>
             {history.length <= 6 && <LabelList dataKey="price" content={<PointPrice history={history} />} />}
           </Line>
           <ZIndexLayer zIndex={DefaultZIndexes.activeDot + 1}>
@@ -286,7 +316,7 @@ export function PriceReport({ series, onOpenDocument, onScope, scope }: {
       }}}/>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Последнее изменение цены по позициям">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => <button key={key} aria-pressed={filter === key}
-          className="btn price-filter" onClick={() => { setFilter(key); setPage(0); setSelection(''); }}>
+          className="btn price-filter" data-direction={key} onClick={() => { setFilter(key); setPage(0); setSelection(''); }}>
           {tabs[key]} <span className="tabular-nums">{groups[key].length}</span>
         </button>)}
       </div>

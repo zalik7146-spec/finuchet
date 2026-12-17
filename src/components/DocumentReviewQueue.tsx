@@ -70,6 +70,9 @@ export function DocumentReviewQueue({
                       ))}
                     </div>}
                     <PageNotice overlap={overlap} onView={onView} />
+                    {reasons.includes('vat') && <p className="mt-1 text-sm text-slate-600">
+                      Строки отмечены «до НДС», но уже дают итог счёта. Сверьте налог под таблицей.
+                    </p>}
                     {quantityLine && <p className="mt-1 text-sm text-warn">
                       {quantityLine.rawName} · {quantityReason}
                       <br />В документе {quantityLine.docQuantity ?? '—'} {quantityLine.docUnit}

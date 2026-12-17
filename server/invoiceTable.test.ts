@@ -111,3 +111,26 @@ test('многолистовая книга, разные валюты, нечи
     expect(reconcileExcel({items},text)).toBeUndefined();
   }
 });
+
+test('счёт 1С с НДС сверх стоимости подтверждается по строкам и обоим итогам',()=>{
+  const source = invoice('Сумма НДС 22%','268.40','1488.40').replace('на сумму 1220','на сумму 1488,40');
+  for (const raw of [source,source.replace('Цена\tСумма','Цена без НДС\tСумма без НДС').replace('Итого:','Итого без НДС:')]) {
+    const parsed = reconcileExcel({items:[{...item,amount:1488.40,vatSubtotal:3,vatSummaryLabel:'Сумма НДС 10%',vatSummarySingle:true}]},raw);
+    const rows = sanitizeItems(parsed,[{id:'x',name:'Сырьё'}],new Set())[0].lines;
+    expect(rows.map(l=>[l.lineTotal,l.printedTotal,l.priceTerms,l.reviewPrice])).toEqual([
+      [900.36,738,{vat:'gross',vatRate:22},undefined],[588.04,482,{vat:'gross',vatRate:22},undefined]]);
+  }
+  for (const raw of [source.replace('22%','10%'),source.replace('268.40','268.39'),source.replace('Сумма НДС','В том числе НДС'),
+      source.replace('Цена\tСумма','Цена с НДС\tСумма'),source.replace('Итого:', 'Итого с НДС:')]) {
+    expect(()=>readInvoiceTable(raw)).toThrow(/расходятся/);
+  }
+  expect(readInvoiceTable(source.split('Сумма НДС')[0].replace('Итого:', 'Итого без НДС:'))).toBeUndefined();
+});
+
+test('«Код» рядом с единицей в УПД не становится артикулом 166',()=>{
+  const noSku = tab().replace('Артикул','Примечание').replace('Код единицы','Код');
+  expect(readInvoiceTable(noSku)?.lines.map(l=>l.sku)).toEqual(['','','','']);
+  const codes = invoice().replace('Товары (работы, услуги)','Код\tТовар (Услуга)').replace('1\tСтаканы','1\t0007\tСтаканы')
+    .replace('2\tКрышки','2\t0202\tКрышки').replaceAll('\n\t\t\t\t','\n\t\t\t\t\t');
+  expect(readInvoiceTable(codes)?.lines.map(l=>l.sku)).toEqual(['0007','0202']);
+});

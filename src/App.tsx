@@ -15,7 +15,7 @@ import { DocumentReviewQueue } from './components/DocumentReviewQueue';
 import { documentsForReview, equalTotalWarning, invoicePriceWarning, invoicePriceWarnings } from './lib/documentReview';
 import { checkImport, findDuplicatePairs } from './lib/duplicates';
 import { aliasUpdates, draftLinesToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate, parseQuantity } from './lib/draftLines';
-import { priceImpacts, priceInsight, pricePoints, productSummaries } from './lib/prices';
+import { priceComparisonReport, priceInsight, pricePoints, productSummaries } from './lib/prices';
 import { dailyPositions, positionHistories, type PositionHistory } from './lib/positionHistory';
 import { invoicePriceReport } from './lib/invoicePrices';
 import { priceCoverage } from './lib/priceCoverage';
@@ -389,15 +389,15 @@ function Ledger({ user }: { user: AppUser }) {
     }
     return [...records.values()];
   },[reviewDocuments,currentIds]);
-  const impacts = useMemo(() => priceImpacts(points, products, currentIds), [points, products, currentIds]);
+  const {impacts,taxGaps} = useMemo(() => priceComparisonReport(points, products, currentIds), [points, products, currentIds]);
   const histories = useMemo(() => dailyPositions(positionHistories(reconciledLines, actualExpenses, products, classify, sameSupplier)), [reconciledLines, actualExpenses, products, classify, sameSupplier]);
   const invoicePrices = useMemo(
     () => invoicePriceReport(reconciledLines, actualExpenses, currentIds, products),
     [reconciledLines, actualExpenses, currentIds, products],
   );
   const coverage = useMemo(
-    () => priceCoverage(filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, priceWarnings),
-    [filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, priceWarnings],
+    () => priceCoverage(filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, priceWarnings,taxGaps),
+    [filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, priceWarnings,taxGaps],
   );
   const [openProductId, setOpenProductId] = useState<string | null>(null);
   const openProduct = openProductId ? products.find((p) => p.id === openProductId) : undefined;
@@ -435,13 +435,13 @@ function Ledger({ user }: { user: AppUser }) {
     const owner = supplierKey(draft);
     const variant = priceVariant(line, product.unit, owner ?? draft.key, articles.resolve(line,owner));
     const plainVariant = priceVariant(line,product.unit,'','');
-    const comparable = productPoints.filter(p => p.basis === basis && (p.variant === variant ||
-      (owner && owner === p.vendorId && p.variant === plainVariant && articles.firstArticle(line,owner,p))));
+    const comparable = productPoints.filter(p => p.variant === variant ||
+      (owner && owner === p.vendorId && p.variant === plainVariant && articles.firstArticle(line,owner,p)));
     const peers = sameSupplier ? comparable.filter(p=>owner && p.vendorId===owner) : comparable;
     const volume = source.baseQuantity ? {quantity:source.baseQuantity,totalCents:Math.round(parseAmount(line.lineTotal)*100)} : undefined;
-    const insight = priceInsight(product.id, price, draft.date, peers, draft.id, volume);
+    const insight = priceInsight(product.id, price, draft.date, peers, draft.id, volume,basis);
     // При первой закупке у продавца сохраняем защиту от ошибки в разрядах.
-    const check = insight.last ?? (sameSupplier ? priceInsight(product.id,price,draft.date,comparable,draft.id).last : null);
+    const check = insight.last ?? (sameSupplier ? priceInsight(product.id,price,draft.date,comparable,draft.id,volume,basis).last : null);
     const extreme = !!check && (check.unitPrice >= 10 * price || price >= 10 * check.unitPrice);
     const otherSupplier = !!insight.last && !!owner && insight.last.vendorId !== owner;
     return { product, insight, extreme, otherSupplier };
@@ -725,7 +725,7 @@ function Ledger({ user }: { user: AppUser }) {
         notify('ok', `История цен выгружена · позиций ${(historySelection ?? histories).length}`);
         return;
       }
-      await downloadExcel(filteredExpenses, categories, reportScope, displayLines, products, impacts, invoicePrices, priceWarnings, conflicts);
+      await downloadExcel(filteredExpenses, categories, reportScope, displayLines, products, impacts, invoicePrices, priceWarnings, conflicts,taxGaps);
       notify('ok', `Отчёт сформирован: ${filteredExpenses.length} докум. за период «${periodLabel(reportScope)}».`);
     } catch (e) {
       console.error(e);

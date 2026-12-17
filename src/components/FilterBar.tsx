@@ -156,12 +156,12 @@ export function FilterBar({
         )}
       </div>
 
-      <label className={overview ? 'min-w-0' : 'min-w-0 flex-[1_1_13rem]'}>
+      <label className={overview ? 'min-w-0 col-span-3' : 'min-w-0 flex-[1_1_13rem]'}>
         {overview && <span className="overview-filter-label">Поиск</span>}
         <input
           type="search"
           className="field"
-          placeholder="Поставщик, ИНН или документ"
+          placeholder="Поставщик, ИНН или №"
           aria-label="Поставщик, ИНН или документ"
           value={filter.search}
           onChange={(e) => onChange({ ...filter, search: e.target.value })}

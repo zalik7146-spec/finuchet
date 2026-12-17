@@ -107,3 +107,58 @@ test('подвал Excel проверяется по ячейкам, подск�
   expect(sanitizeItems(fromCells,[],new Set())[0].lines.map(l=>l.priceTerms)).toEqual([{vat:'gross'},{vat:'gross'}]);
   expect(readInvoiceTable(sheet.replace('Всего НДС\t\t\t\t\t150','Всего НДС\t\t\t\t\t145'))).toBeUndefined();
 });
+
+const gas = {rawName:'Смесь газовая',lineTotal:64900,docQuantity:22,docUnit:'шт',unitPrice:2950,vatMark:'22%',vatBasis:'gross'};
+const added = {...invoice,amount:79178,vatSubtotal:64900,vatSummaryAmount:14278,vatTotal:14278,vatSummaryLabel:'Сумма НДС 22%:',lines:[gas]};
+test('отдельный НДС начисляется один раз, с сохранением напечатанных сумм и ставки',()=>{
+  for (const vatBasis of ['gross','net','unknown']) {
+    const d = {...added,lines:[{...gas,vatBasis}]};
+    const [l] = read(d);
+    expect(l).toMatchObject({lineTotal:79178,printedTotal:64900,unitPrice:2950,unitPriceBasis:'net',
+      priceTerms:{vat:'gross',vatRate:22},printedTerms:{vat:'net',vatRate:22}});
+    expect(l.reviewPrice).toBeUndefined();
+    expect(d.lines[0]).toEqual({...gas,vatBasis});
+  }
+  const [paid] = read({...added,lines:[{...gas,lineTotal:79178,unitPrice:3599,unitPriceBasis:'gross'}]});
+  expect(paid.lineTotal).toBe(79178);
+  expect(paid.printedTotal).toBeUndefined();
+});
+
+test('несогласованные подписи, ставки и суммы исключают автоматическое начисление налога',()=>{
+  for(const fields of [{vatSummaryLabel:'В том числе НДС 22%'},{vatSummaryLabel:'Включая НДС 22%'},
+    {vatSubtotal:64900.01},{vatSummarySingle:false},{vatSummaryAmount:14277.99},{vatTotal:14277.99},
+    {vatSummaryLabel:'Сумма НДС'},{amount:79178.01},{vatSummaryLabel:'Сумма НДС 10%'}]) {
+    for (const vatBasis of ['gross','net']) {
+      const [l] = read({...added,...fields,lines:[{...gas,vatBasis}]});
+      expect(l.lineTotal).toBe(64900);
+      expect(l.printedTotal).toBeUndefined();
+    }
+  }
+  for(const row of [{vatMark:'10%'},{vatMark:'без НДС',vatBasis:'none'},{hasDiscount:true},
+      {vatAmount:14278.01},{netAmount:64899.99},{unitPrice:3000}]) {
+    expect(read({...added,lines:[{...gas,...row}]})[0].lineTotal).toBe(64900);
+  }
+  expect(read({...added,vatSubtotal:undefined})[0].lineTotal).toBe(64900);
+});
+
+test('не распределяет копейку НДС между строками при округлении на уровне счёта',()=>{
+  const small = {...gas,docQuantity:1,lineTotal:1.02,unitPrice:1.02,vatBasis:'net'};
+  const pair = {...added,amount:2.49,vatSubtotal:2.04,vatSummaryAmount:0.45,vatTotal:0.45,lines:[small,small]};
+  expect(read(pair).map(l=>l.lineTotal)).toEqual([1.02,1.02]);
+  expect(read({...pair,amount:2.48,vatSummaryAmount:0.44,vatTotal:0.44}).map(l=>l.lineTotal)).toEqual([1.24,1.24]);
+});
+
+test('«В том числе» исправляет ошибочную метку net только при сверенных суммах',()=>{
+  const lines = [1,2].map(i=>({...row,vatBasis:'net',vatMark:'10%',lineTotal:550*i,unitPrice:110*i,unitPriceBasis:'net'}));
+  const fields={...invoice,lines,vatSummaryLabel:'В том числе НДС 10%:'};
+  for (const vatSummaryLabel of ['В том числе НДС 10%:', 'В т. ч. НДС 10,0 %','Включая НДС (10%)']) {
+    const result=read({...fields,vatSummaryLabel});
+    expect(result.map(l=>[l.lineTotal,l.priceTerms,l.unitPriceBasis,l.reviewPrice])).toEqual([
+      [550,{vat:'gross',vatRate:10},'gross',undefined],[1100,{vat:'gross',vatRate:10},'gross',undefined]]);
+  }
+  expect(lines[0].unitPriceBasis).toBe('net');
+  for (const extra of [{vatSummaryLabel:'Сумма НДС 10%'},{vatSummaryAmount:149.99},{vatSummarySingle:false},
+        {lines:[{...lines[0],netAmount:550},lines[1]]},{vatSubtotal:1500}]) {
+    expect(read({...fields,...extra})[1].priceTerms?.vat).toBe('net');
+  }
+});

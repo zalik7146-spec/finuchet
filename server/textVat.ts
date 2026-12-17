@@ -1,7 +1,7 @@
 import { parseAmount } from '../src/lib/format';
 import { validAmount } from '../src/lib/money';
 import { validVatRate } from '../src/lib/priceTerms';
-import { printedFooterRate, footerMatches } from './vatEvidence';
+import { addedFooterRate, printedFooterRate, footerMatches } from './vatEvidence';
 
 type Field = Record<string,unknown>;
 const clean = (s:string) => s.normalize('NFKC').toLowerCase().replace(/ё/gu,'е').replace(/[ ]+/gu,' ').trim();
@@ -19,13 +19,19 @@ const rate = (s:string) => {
 
 function readSummary(text:string, amount:number, rows:Field[]) {
   let total:number|undefined, label:string|undefined, tax:number|undefined, printed:number|undefined;
+  let subtotal:number|undefined, subtotalTitle='';
   for (const part of text.split(/\n|;/u)) {
     const match = footer.exec(part.trim());
     if (!match) continue;
     const title = match[1].trim().replace(/[:|=.-]$/u,'').trim();
     const value = money(match[2]);
-    if (title && totalLabel.test(title)) {
-      if (total !== undefined && total !== value) return;
+    if (title && (totalLabel.test(title) || title==='итого без ндс')) {
+      if (total !== undefined && total !== value) {
+        if (subtotal!==undefined || !label || !/^(?:итого|итого без ндс|всего)$/u.test(subtotalTitle) ||
+            !/^(?:(?:всего|итого) )?к оплате$/u.test(title) || value<=total) return;
+        subtotal=total;
+      }
+      subtotalTitle=title;
       total = value;
     } else if (title === 'всего ндс') {
       if (printed !== undefined) return;
@@ -38,9 +44,15 @@ function readSummary(text:string, amount:number, rows:Field[]) {
   }
   if (!label || total !== amount || (printed !== undefined && tax !== printed)) return;
   const r = printedFooterRate(label);
-  if (r === undefined || !footerMatches(rows,amount,r,tax)) return;
-  if ([...text.matchAll(marks)].some(m=>rate(m[1])!==r) || exempt.test(text.replace(/(?:цена|сумма|стоимость) без ндс/gu,''))) return;
-  return {vatSummaryLabel:label,vatSummaryAmount:tax,vatSummarySingle:true,vatTotal:printed};
+  if (r === undefined || [...text.matchAll(marks)].some(m=>rate(m[1])!==r) ||
+      exempt.test(text.replace(/(?:цена|сумма|стоимость|итого) без ндс/gu,''))) return;
+  const facts={vatSummaryLabel:label,vatSummaryAmount:tax,vatSummarySingle:true,vatTotal:printed,vatSubtotal:subtotal};
+  if (subtotal!==undefined) {
+    if (/(?:цена|сумма|стоимость) с ндс|скидка|доплата/u.test(text)) return;
+    const draft=rows.map(l=>({...l,vatMark:undefined}));
+    return addedFooterRate(facts,amount,draft,draft.map(()=>({})))===r ? facts : undefined;
+  }
+  return footerMatches(rows,amount,r,tax) ? facts : undefined;
 }
 
 // Текстовая заметка содержит исходные символы. Для одиночной строки проверяем,
@@ -116,5 +128,5 @@ export function reconcileTextVat(parsed:unknown, original:string) {
     }
     return result;
   });
-  return {items:[{...doc,vatSummarySingle:false,...summary,lines}]};
+  return {items:[{...doc,vatSummarySingle:false,vatSubtotal:undefined,...summary,lines}]};
 }

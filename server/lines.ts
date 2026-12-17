@@ -1,8 +1,8 @@
 import type { RecognizedPriceTerms } from '../src/types';
-import { validVatRate } from '../src/lib/priceTerms';
+import { validVatRate, vatCents } from '../src/lib/priceTerms';
 import { toCents, validAmount } from '../src/lib/money';
 import { printedPriceCheck, unitCodeWarning } from '../src/lib/unitCodes';
-import { commonVatRate, verifiedLineVat } from './vatEvidence';
+import { addedFooterRate, commonVatRate, inclusiveLabel, verifiedLineVat } from './vatEvidence';
 
 export type BaseUnit = 'кг' | 'л' | 'шт' | 'м' | 'уп';
 const UNITS = new Set<string>(['кг', 'л', 'шт', 'м', 'уп']);
@@ -72,7 +72,10 @@ export function sanitizeLines(raw: unknown, productIds: Set<string>, document?: 
   const rows = raw.map(item => (item ?? {}) as Record<string, unknown>);
   const taxes = rows.map(o => readVat(o.vatMark, o.vatBasis));
   const commonRate = document && commonVatRate(document.fields, document.amount, rows, taxes);
-  for (const [i,o] of rows.entries()) {
+  const addedRate = document && addedFooterRate(document.fields,document.amount,rows,taxes);
+  const inclusive = inclusiveLabel(document?.fields.vatSummaryLabel);
+  for (const [i,row] of rows.entries()) {
+    const o: Record<string,unknown> = addedRate===undefined ? {...row} : {...row,unitPriceBasis:'net'};
     const rawName = str(o.rawName, 300);
     const lineTotal = numericField(o.lineTotal, 2, true);
     if (!rawName || rawName !== String(o.rawName).trim() || lineTotal === null || !validAmount(lineTotal)) continue;
@@ -82,8 +85,13 @@ export function sanitizeLines(raw: unknown, productIds: Set<string>, document?: 
     const id = str(o.productId, 80);
     const unit = str(o.suggestedUnit, 5);
     const sku = notGoods ? '' : str(o.sku, 80);
-    const { terms:priceTerms, warning } = verifiedLineVat(o, lineTotal, taxes[i], commonRate);
-    const reviewPrice = warning || checkUnitPrice(o, docQuantity, unitPrice, lineTotal, priceTerms);
+    const sourceTerms:RecognizedPriceTerms = addedRate===undefined ? taxes[i] : {vat:'net',vatRate:addedRate};
+    const { terms:priceTerms, warning } = verifiedLineVat(o, lineTotal, sourceTerms, commonRate);
+    if (inclusive && commonRate!==undefined && o.unitPriceBasis==='net' && o.vatBasis==='net' &&
+        docQuantity && unitPrice && toCents(docQuantity*unitPrice)===toCents(lineTotal)) o.unitPriceBasis='gross';
+    const unverifiedSubtotal = (document?.fields.vatSubtotal!=null || inclusive) && addedRate===undefined && priceTerms.vat==='net';
+    const reviewPrice = warning || (unverifiedSubtotal ? 'Сверьте сумму до НДС, налог и итог к оплате' :
+      checkUnitPrice(o, docQuantity, unitPrice, lineTotal, priceTerms));
     out.push({
       rawName,
       docQuantity,
@@ -114,15 +122,14 @@ export function linesMismatch(lines: SanitizedLine[], amount: number): boolean {
 /** Считаем только по явной ставке каждой строки. Никогда не закрываем расхождение распределением. */
 export function reconcileVatLines(lines: SanitizedLine[], amount: number): SanitizedLine[] {
   if (!lines.length || !validAmount(amount, 1) || !linesMismatch(lines, amount)) return lines;
-  if (lines.some(l => !l.priceTerms?.vat || (l.priceTerms.vat === 'net' && !validVatRate(l.priceTerms.vatRate)))) return lines;
+  if (lines.some(l => l.reviewPrice || !l.priceTerms?.vat || (l.priceTerms.vat === 'net' && !validVatRate(l.priceTerms.vatRate)))) return lines;
   const changed = lines.map(l => {
     if (l.priceTerms?.vat !== 'net') return l;
-    const cents = BigInt(toCents(l.lineTotal));
-    const rate = BigInt(Math.round(l.priceTerms.vatRate! * 100));
-    const tax = (cents * rate + 5000n) / 10000n;
+    const cents = toCents(l.lineTotal);
+    const tax = vatCents(cents, l.priceTerms.vatRate!);
     return {
       ...l, printedTotal: l.lineTotal, printedTerms: l.priceTerms,
-      lineTotal: Number(cents + tax) / 100,
+      lineTotal: (cents + tax) / 100,
       priceTerms: { ...l.priceTerms, vat: 'gross' as const },
     };
   });
