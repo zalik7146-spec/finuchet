@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, LabelList, Line, LineChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis, usePlotArea, ZIndexLayer, DefaultZIndexes } from 'recharts';
-import { dayTitle, previousForPrice, type DocumentPrice, type PositionHistory } from '../lib/positionHistory';
-import { supplierKeyResolver } from '../lib/suppliers';
-import { formatBucket, formatDate, priceText } from '../lib/format';
+import { costOnVolume, dayTitle, previousForPrice, type DocumentPrice, type PositionHistory } from '../lib/positionHistory';
+import { SupplierNotice, SupplierSwitch, type SupplierScope } from './SupplierScope';
+import { formatBucket, formatDate, formatSignedRub, divisionSymbol, formatRub, historyPriceText, unitPriceText as priceText } from '../lib/format';
 import { Modal } from './ui';
 
 const precision = (n: number, digits: number) =>
   Math.abs(n) > 0 && Math.abs(n) < 10 ** -digits
     ? n.toLocaleString('ru-RU', { maximumSignificantDigits: 2 })
     : n.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-const signed = (n: number, digits: number) => (n > 0 ? '+' : '') + precision(n, digits);
+const signed = (n: number, digits: number) => (n > 0 ? '+' : '') + (digits===2 ? priceText(n) : precision(n, digits));
 export const priceDirection = (delta: number | null) => delta === null ? 'first' : delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat';
 const tabs = { all: 'Все', up: 'Подорожали', down: 'Подешевели', flat: 'Без изменений', first: 'Нет предыдущей цены' };
 const PAGE_SIZE = 5;
@@ -53,15 +53,16 @@ function ChartSelection({ count, index, value, onSelect }: { count: number; inde
     }} />;
 }
 
-function PointPrice({ count, value, viewBox, index }: {
-  count: number; value?: unknown; viewBox?: {x?:number; y?:number}; index?: number;
+function PointPrice({ history, value, viewBox, index }: {
+  history: DocumentPrice[]; value?: unknown; viewBox?: {x?:number; y?:number}; index?: number;
 }) {
   const area = usePlotArea();
   if (!area || typeof value !== 'number' || typeof index !== 'number' || viewBox?.x === undefined || viewBox.y === undefined) return null;
   const first = index === 0;
+  const count = history.length;
   const last = index === count - 1;
   if (!first && !last && area.width / (count - 1) < 112) return null;
-  const text = priceText(value);
+  const text = historyPriceText(value,history[first?1:index-1]?.price,history[first?1:index]?.delta);
   if (area.width < 18 * text.length) return null;
   return <text x={viewBox.x} y={viewBox.y - 12} fill="#183777" stroke="#fff" strokeWidth={4} paintOrder="stroke"
     textAnchor={first ? 'start' : last ? 'end' : 'middle'} fontSize={13} fontWeight={600} pointerEvents="none">{text}</text>;
@@ -122,27 +123,31 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
   const point = history[index];
   const previous = previousForPrice(history, index);
   const countDocs = history.reduce((n,p)=>n+(p.purchases?.length ?? 1),0);
-  const vendorKey = previous && supplierKeyResolver([point.doc,previous.doc]);
-  const supplierChanged = previous && !previous.purchases && !point.purchases && vendorKey &&
-    !!vendorKey(previous.doc) && !!vendorKey(point.doc) && vendorKey(previous.doc) !== vendorKey(point.doc);
-  const displayed = point;
+  const difference = costOnVolume(point,previous);
+  const displayedPrice = (p:DocumentPrice,i:number) =>
+    historyPriceText(p.price,history[i===0?1:i-1]?.price,history[i===0?1:i]?.delta);
+  const shownPrice = displayedPrice(point,index);
   const labels = new Map(history.map(p => [p.doc.id, formatBucket(p.doc.date)]));
   const choose = (i: number) => setDocId(i === history.length - 1 ? '' : history[i].doc.id);
 
   return <section id={initialDocumentId ? undefined : 'position-chart'} className={`min-w-0 p-4 sm:p-5 ${initialDocumentId ? '' : 'card scroll-mt-24'}`} aria-label="График выбранной позиции">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
-        {!initialDocumentId && <h2 className="break-words text-xl font-bold">{series.name}</h2>}
-        <p className="mt-1 text-sm text-slate-600">{[point.category, series.terms, 'Документов ' + countDocs].filter(Boolean).join(' · ')}</p>
-      </div>
+    {!initialDocumentId && <h2 className="wrap-anywhere text-xl font-bold">{series.name}</h2>}
+    <p className="wrap-anywhere text-sm text-slate-600">{[point.category,series.terms,'Документов '+countDocs].filter(Boolean).join(' · ')}</p>
+    <div className="price-reading" aria-live="polite">
       <div>
-        <div className="text-xs text-slate-600">{point.purchases ? 'Средняя за день' : initialDocumentId || index !== history.length - 1 ? 'Выбранная цена' : 'Последняя цена'} · {formatDate(displayed.doc.date)}</div>
-        <div className="mt-1 text-2xl font-bold tabular-nums">{priceText(displayed.price)} <span className="text-base font-medium">₽/{unit}</span></div>
-        <div className="mt-1 text-sm font-semibold"><PriceChange point={displayed} unit={unit} /></div>
+        <div className="text-sm text-slate-600">{point.purchases ? 'Средняя за день' : initialDocumentId || index !== history.length - 1 ? 'Выбранная цена' : 'Последняя цена'} · {formatDate(point.doc.date)}</div>
+        <div className="mt-1 text-2xl font-bold tabular-nums">{shownPrice} <span className="text-base font-medium">₽/{unit}</span></div>
+        <div className="mt-1.5 text-sm font-semibold"><PriceChange point={point} unit={unit} /></div>
       </div>
+      {previous && difference!==null && <div className="price-volume">
+        <span className="text-sm text-slate-600">Разница за {point.quantity.toLocaleString('ru-RU')} {unit}</span>
+        <strong className={'mt-1 block text-xl tabular-nums '+(difference>0?'text-warn':difference<0?'text-ok':'')}>{formatSignedRub(difference)}</strong>
+        <span className="mt-1 block text-sm text-slate-600">К цене {formatDate(previous.doc.date)} · {historyPriceText(previous.price,point.price,point.delta)} ₽/{unit}</span>
+      </div>}
     </div>
+    <SupplierNotice point={point} previous={previous} unit={unit}/>
     {(history.length > 1 || siblings.length > 1) && <>
-    <div className="mt-5 text-sm text-slate-600">{countDocs > history.length ? 'Средняя цена в дни закупок' : 'Цена по накладным'}, ₽/{unit}</div>
+    <div className="mt-4 text-sm font-semibold text-slate-700">{countDocs > history.length ? 'Средняя цена в дни закупок' : 'Цена по накладным'}, ₽/{unit}</div>
     {siblings.length > 1 && <div className="my-2 flex flex-wrap gap-2" role="group" aria-label="Маркировка обрези">
       {siblings.map(s => <button key={s.id} className="btn" aria-pressed={series.id === s.id}
         style={{ borderColor: series.id === s.id ? markColor(s.marking) : undefined }} onClick={() => selectLine(s.id)}>
@@ -160,16 +165,16 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
             const p = payload?.[0]?.payload as DocumentPrice | undefined;
             return active && p ? <div className="card px-3 py-2 text-xs shadow-sm">
               <div>{formatDate(p.doc.date)} {p.purchases ? ' · средняя за день' : p.doc.documentNumber && ' · № ' + p.doc.documentNumber}</div>
-              <strong>{priceText(p.price)} ₽/{unit}</strong>
+              <strong>{displayedPrice(p,history.indexOf(p))} ₽/{unit}</strong>
               <div><PriceChange point={p} unit={unit} /></div>
             </div> : null;
           }} />
           <Line dataKey="price" name="Цена за единицу" type="linear" stroke="#2563eb" strokeWidth={2.5}
             dot={history.length <= 60 ? { r: 3, fill: 'white' } : false} activeDot={{ r: 5 }} isAnimationActive={false}>
-            {history.length <= 6 && <LabelList dataKey="price" content={<PointPrice count={history.length} />} />}
+            {history.length <= 6 && <LabelList dataKey="price" content={<PointPrice history={history} />} />}
           </Line>
           <ZIndexLayer zIndex={DefaultZIndexes.activeDot + 1}>
-            <ChartSelection count={history.length} index={index} value={formatDate(point.doc.date) + ' · ' + priceText(point.price) + ' ₽/' + unit} onSelect={choose} />
+            <ChartSelection count={history.length} index={index} value={formatDate(point.doc.date) + ' · ' + shownPrice + ' ₽/' + unit} onSelect={choose} />
           </ZIndexLayer>
           <ReferenceDot pointerEvents="none" x={point.doc.id} y={point.price} r={5} fill="#1d4ed8" stroke="white" strokeWidth={2} />
         </LineChart>
@@ -187,7 +192,7 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
             {point.purchases && ' · '+p.quantity.toLocaleString('ru-RU')+' '+unit+' по '+priceText(p.price)+' ₽/'+unit}</div>
         </div>)}
         {point.rawNames.some(n => n !== series.name) && <div className="mt-1 break-words text-xs text-slate-600">В накладной · {point.rawNames.join(' / ')}</div>}
-        <p className="mt-1 text-sm tabular-nums">{priceText(point.total)} ₽ ÷ {point.quantity.toLocaleString('ru-RU')} {unit} = {priceText(point.price)} ₽/{unit}</p>
+        <p className="mt-1 text-sm tabular-nums">{formatRub(point.total)} ÷ {point.quantity.toLocaleString('ru-RU')} {unit} {divisionSymbol(point.price,point.quantity,point.total,shownPrice)} {shownPrice} ₽/{unit}</p>
         {previous && <div className="mt-2 border-t border-line pt-2">
           {previous.purchases && <p className="font-semibold">Средняя за {formatDate(previous.doc.date)} · {priceText(previous.price)} ₽/{unit}</p>}
           {(previous.purchases??[previous]).map(p=><div key={p.doc.id}>
@@ -196,7 +201,6 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
             </button>
             <div className="mt-0.5 text-sm text-slate-600">{p.doc.vendor} · {p.quantity.toLocaleString('ru-RU')} {unit} · <strong>{priceText(p.price)} ₽/{unit}</strong></div>
           </div>)}
-          {supplierChanged && <p className="mt-1 text-sm font-semibold text-slate-700">Сменился поставщик</p>}
         </div>}
       </div>
       {history.length > 1 && <div className="flex items-center gap-2">
@@ -208,7 +212,8 @@ export function HistoryChart({ initial, siblings, onOpenDocument, initialDocumen
   </section>;
 }
 
-export function PriceReport({ series, onOpenDocument, onScope }: {
+export function PriceReport({ series, onOpenDocument, onScope, scope }: {
+  scope: SupplierScope;
   series: PositionHistory[];
   onOpenDocument: (id: string) => void;
   onScope: (rows?: PositionHistory[]) => void;
@@ -274,11 +279,17 @@ export function PriceReport({ series, onOpenDocument, onScope }: {
         </select>
       </label>
       </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+      <SupplierSwitch scope={{...scope,choose:same=>{
+        if (same===scope.same) return;
+        setPage(0);setSelection('');setFilter('all');scope.choose(same);
+      }}}/>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Последнее изменение цены по позициям">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => <button key={key} aria-pressed={filter === key}
           className="btn price-filter" onClick={() => { setFilter(key); setPage(0); setSelection(''); }}>
           {tabs[key]} <span className="tabular-nums">{groups[key].length}</span>
         </button>)}
+      </div>
       </div>
     </section>
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(285px,1fr)_minmax(0,1.55fr)]">
@@ -296,9 +307,10 @@ export function PriceReport({ series, onOpenDocument, onScope }: {
             <span className="min-w-0">
               <span className="block wrap-anywhere text-base font-semibold">{s.name}</span>
               <span className="mt-0.5 block wrap-anywhere text-sm text-slate-600">{formatDate(p.doc.date)} · {dayTitle(p)}</span>
+              <SupplierNotice point={p} previous={previous} unit={s.unit}/>
               {s.terms && <span className="mt-0.5 block wrap-anywhere text-xs text-slate-600">{s.terms}</span>}
               <span className="mt-1.5 block text-sm tabular-nums">
-                {previous && `${priceText(previous.price)} → `}<strong>{priceText(p.price)}</strong> ₽/{s.unit}
+                {previous && `${historyPriceText(previous.price,p.price,p.delta)} → `}<strong>{historyPriceText(p.price,previous?.price,p.delta)}</strong> ₽/{s.unit}
               </span>
               <span className="mt-1.5 block text-xs"><PriceChange point={p} unit={s.unit} compact /></span>
             </span>

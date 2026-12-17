@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SupplierSwitch, type SupplierScope } from './SupplierScope';
 import { comparedPriceText, formatDate, formatSignedRub } from '../lib/format';
 import type { InvoicePriceImpact } from '../lib/invoicePrices';
 import { coverageStatus, type PriceCoverageRow } from '../lib/priceCoverage';
@@ -16,6 +17,7 @@ function DocumentLink({ point, open }: { point: PurchasePrice; open: (id: string
 }
 
 export function PriceImpactReport({
+  scope,
   period,
   estimates,
   estimateEligibleCount,
@@ -26,6 +28,7 @@ export function PriceImpactReport({
   onOpenDocument,
   onEditLine,
 }: {
+  scope: SupplierScope;
   period: string;
   estimates: InvoicePriceImpact[];
   estimateEligibleCount: number;
@@ -36,10 +39,9 @@ export function PriceImpactReport({
   onOpenDocument: (id: string) => void;
   onEditLine: (expenseId: string, lineId: string) => void;
 }) {
-  const [mode, setMode] = useState<'estimate' | 'confirmed'>('estimate');
   const [page, setPage] = useState(0);
   const [includeFlat, setIncludeFlat] = useState(false);
-  const estimated = mode === 'estimate';
+  const estimated = scope.same;
   const rows: (PriceImpact | InvoicePriceImpact)[] = estimated ? estimates : confirmed;
   const eligibleCount = estimated ? estimateEligibleCount : confirmedEligibleCount;
   const { rise, fall, net, unchanged } = summarizePriceImpacts(rows);
@@ -56,12 +58,9 @@ export function PriceImpactReport({
           <h2 className="text-xl font-bold tracking-tight">Разница из-за цен</h2>
           <p className="mt-0.5 text-sm text-slate-600">{period} (МСК)</p>
         </div>
-        <div className="section-switch" role="group" aria-label="Метод сравнения">
-          <button className="section-option" aria-pressed={estimated} onClick={() => { setMode('estimate'); setPage(0); }}>Тот же поставщик</button>
-          <button className="section-option" aria-pressed={!estimated} onClick={() => { setMode('confirmed'); setPage(0); }}>Все поставщики</button>
-        </div>
+        <SupplierSwitch scope={{...scope,choose:same=>{scope.choose(same);setPage(0);}}}/>
       </div>
-      <p className="text-sm text-slate-600">Сравниваем стоимость текущего объёма по новым и прежним ценам. Плюс означает, что заплатили больше, минус — меньше.</p>
+      <p className="text-sm text-slate-600">На сколько дороже или дешевле обошёлся купленный объём по сравнению с прошлой ценой.{!estimated && ' Сравниваются товары из справочника.'}</p>
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 sm:gap-3">
         {([['Разница', net], ['Подорожало', rise], ['Подешевело', fall]] as const).map(([label, amount], index) => (
           <div className={`min-w-0 rounded-lg border border-line p-3 ${index === 0 ? 'col-span-2 bg-blue-50/65 sm:col-span-1' : ''}`} key={label}>
@@ -90,6 +89,9 @@ export function PriceImpactReport({
                 const amount = priceChangeAmount(row);
                 const baseline = row.baselineRows ?? [previous];
                 const documents = [...new Map(baseline.map((point) => [point.expenseId, point])).values()];
+                const priorOwners = new Set(baseline.map(p=>p.vendorId));
+                const change = !estimated && current.vendorId && !priorOwners.has(undefined) &&
+                  (priorOwners.size>1 ? 'Несколько поставщиков' : !priorOwners.has(current.vendorId) ? 'Сменился поставщик' : '');
                 return (
                   <tr className="border-b border-line align-top last:border-b-0" key={current.lineId ?? JSON.stringify([current.expenseId, current.productId])}>
                     <td className="table-row-main px-3 py-2.5">
@@ -100,6 +102,7 @@ export function PriceImpactReport({
                     </td>
                     <td className="px-3 py-2.5" data-label="Предыдущая цена">
                       <p className="num">{comparedPriceText(previous.unitPrice,current.unitPrice)} ₽/{product.unit}</p>
+                      {change && <p className="text-sm font-semibold">{change}{baseline.length===1 && ' · '+quantity.format(previous.quantity)+' '+product.unit}</p>}
                       {baseline.length > 1 && <p className="text-xs text-slate-600">Средняя за день · {quantity.format(previous.quantity)} {product.unit}</p>}
                       <ul className="text-xs">{documents.map((point) => <li key={point.expenseId}><DocumentLink point={point} open={onOpenDocument} /></li>)}</ul>
                     </td>
@@ -132,7 +135,7 @@ export function PriceImpactReport({
         {comparedLines > rows.length && <p className="mt-2 text-slate-600">Строк до объединения · {comparedLines}. Сравнений после объединения · {rows.length}.</p>}
         {rows.some(r => r.roundingOnly) && <p className="mt-2 text-slate-600">Если разница до копейки объясняется округлением сумм двух накладных, считаем цену прежней.</p>}
       </details>
-      <CoverageList key={mode} coverage={coverage} estimated={estimated} onOpenDocument={onOpenDocument} onEditLine={onEditLine} />
+      <CoverageList key={String(estimated)} coverage={coverage} estimated={estimated} onOpenDocument={onOpenDocument} onEditLine={onEditLine} />
     </section>
   );
 }

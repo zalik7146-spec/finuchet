@@ -1,8 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { allocateDocuments, groupAllocations } from '../lib/allocation';
-import type { invoicePriceReport } from '../lib/invoicePrices';
-import { summarizePriceImpacts } from '../lib/prices';
+import type { SupplierScope } from './SupplierScope';
+import { summarizePriceImpacts, type PriceImpact } from '../lib/prices';
 import { IconChevronDown } from './icons';
 import { LatestPrices } from './LatestPrices';
 import type { PositionHistory } from '../lib/positionHistory';
@@ -44,7 +44,8 @@ export function Dashboard({
   categories,
   filter,
   awaiting,
-  invoicePrices,
+  impacts,
+  scope,
   histories,
   currentIds,
   lines,
@@ -65,7 +66,8 @@ export function Dashboard({
   filter: Filter;
   awaiting: { count: number; total: number };
   /** Сводка по товарам за текущий период. */
-  invoicePrices: ReturnType<typeof invoicePriceReport>;
+  impacts: PriceImpact[];
+  scope: SupplierScope;
   histories: PositionHistory[];
   currentIds: ReadonlySet<string>;
   lines: ExpenseLine[];
@@ -82,7 +84,6 @@ export function Dashboard({
   const { buckets, granularity } = useMemo(() => timelineByCategory(expenses, filter), [expenses, filter]);
   const chart = useMemo(() => buckets.map((b) => ({ ...b, label: formatBucket(b.key) })), [buckets]);
   const allocations = useMemo(() => groupAllocations(allocateDocuments(expenses, lines)), [expenses, lines]);
-  const impacts = invoicePrices.impacts;
   const totalImpact = summarizePriceImpacts(impacts).net;
   const catById = new Map(categories.map((c) => [c.id, c]));
   const stackIds = byCat.map((c) => c.id);
@@ -93,111 +94,112 @@ export function Dashboard({
   return (
     <div className="monitor-dashboard flex flex-col gap-4">
       <div className="monitor-top">
-      <LatestPrices series={histories} documentIds={currentIds} onOpenDocument={onOpenDocument} onOpenHistory={onOpenHistory} />
+        <LatestPrices series={histories} scope={scope} documentIds={currentIds} onOpenDocument={onOpenDocument} onOpenHistory={onOpenHistory} />
 
-      <section className="card monitor-spend min-w-0 p-4" aria-labelledby="spend-title">
-        <h2 id="spend-title" className="text-xl font-bold tracking-tight">Расходы</h2>
-        <p className="mt-0.5 text-sm text-slate-600">{periodLabel(filter)} · {granularity === 'day' ? 'по дням' : 'по месяцам'}</p>
-        <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <strong className="wrap-anywhere text-2xl font-bold tracking-tight tabular-nums">{formatRub(total)}</strong>
-          <span className="text-sm text-slate-600">Документов · {count}</span>
-          {delta !== null && previous && (
-            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <DeltaBadge pct={delta} title={`Сумма прошлого периода: ${formatRub(previous.total)}`} />
-              <span className="text-xs text-slate-600">к {previous.label}</span>
-            </span>
-          )}
-        </div>
-        {count === 0 ? (
-          <Empty />
-        ) : (
-          <>
-            <div className="mt-3 h-40 overflow-clip sm:h-44">
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                <BarChart data={chart} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
-                  <CartesianGrid stroke="#E2E8F0" vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }}
-                    tickLine={false}
-                    axisLine={{ stroke: '#E2E8F0' }}
-                    minTickGap={16}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }}
-                    tickLine={false}
-                    axisLine={false}
-                    width={52}
-                    tickFormatter={(v: number) => formatRubShort(v)}
-                  />
-                  <Tooltip
-                    cursor={{ fill: '#F1F5F9' }}
-                    content={({ active, payload }) => {
-                      if (!active || !payload?.length) return null;
-                      const p = payload[0].payload as { label: string; total: number } & Record<string, number>;
-                      const parts = stackIds.filter((id) => p[id]).map((id) => ({ id, value: p[id] }));
-                      return (
-                        <div className="card px-3 py-2 text-xs">
-                          <div className="num text-slate-500">{p.label}</div>
-                          <div className="num mt-0.5 text-sm font-semibold">{formatRub(p.total)}</div>
-                          {parts.map((x) => (
-                            <div key={x.id} className="mt-0.5 flex items-center justify-between gap-4">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-sm" style={{ background: catById.get(x.id)?.color ?? '#94A3B8' }} />
-                                {catById.get(x.id)?.name ?? 'Удалённое направление'}
-                              </span>
-                              <span className="num">{formatRub(x.value)}</span>
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    }}
-                  />
-                  {stackIds.map((id, i) => (
-                    <Bar
-                      key={id}
-                      dataKey={id}
-                      stackId="spend"
-                      fill={catById.get(id)?.color ?? '#94A3B8'}
-                      radius={i === stackIds.length - 1 ? [3, 3, 0, 0] : undefined}
-                      maxBarSize={36}
-                      isAnimationActive={false}
-                    />
-                  ))}
-                </BarChart>
-              </ResponsiveContainer>
+        <div className="monitor-side">
+          <section className="card monitor-spend min-w-0 p-4" aria-labelledby="spend-title">
+            <h2 id="spend-title" className="text-xl font-bold tracking-tight">Расходы</h2>
+            <p className="mt-0.5 text-sm text-slate-600">{periodLabel(filter)} · {granularity === 'day' ? 'по дням' : 'по месяцам'}</p>
+            <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <strong className="wrap-anywhere text-2xl font-bold tracking-tight tabular-nums">{formatRub(total)}</strong>
+              <span className="text-sm text-slate-600">Документов · {count}</span>
+              {delta !== null && previous && (
+                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <DeltaBadge pct={delta} title={`Сумма прошлого периода: ${formatRub(previous.total)}`} />
+                  <span className="text-xs text-slate-600">к {previous.label}</span>
+                </span>
+              )}
             </div>
-            <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
-              {byCat.map((c) => {
-                const on = filter.categoryIds.includes(c.id);
-                return (
-                  <li key={c.id}>
-                    <button
-                      className={`flex items-center gap-1.5 hover:text-ink ${on ? 'font-semibold text-ink' : 'text-slate-600'}`}
-                      aria-pressed={on}
-                      onClick={() => onToggleCategory(c.id)}
-                    >
-                      <span className="h-2.5 w-2.5 rounded-sm" style={{ background: c.color }} />
-                      {c.name}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
-        )}
-      </section>
-      </div>
-
-      <div className="card grid gap-2 px-4 py-2 sm:grid-cols-2">
-        <button type="button" className="overview-shortcut" onClick={onOpenAwaiting}>
-          <span><strong>Ожидают получения</strong><small>{awaiting.count ? formatRub(awaiting.total) : 'Всё получено'}</small></span>
-          <span className="tabular-nums">{awaiting.count} ›</span>
-        </button>
-        <button type="button" className="overview-shortcut" onClick={onOpenPrices}>
-          <span><strong>Разница из-за цен</strong><small>У тех же поставщиков · сравнений {impacts.length}</small></span>
-          <span className="tabular-nums">{impacts.length ? formatSignedRub(totalImpact) : '—'} ›</span>
-        </button>
+            {count === 0 ? (
+              <Empty />
+            ) : (
+              <>
+                <div className="mt-3 h-40 overflow-clip sm:h-44">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                    <BarChart data={chart} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+                      <CartesianGrid stroke="#E2E8F0" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }}
+                        tickLine={false}
+                        axisLine={{ stroke: '#E2E8F0' }}
+                        minTickGap={16}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }}
+                        tickLine={false}
+                        axisLine={false}
+                        width={52}
+                        tickFormatter={(v: number) => formatRubShort(v)}
+                      />
+                      <Tooltip
+                        cursor={{ fill: '#F1F5F9' }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload?.length) return null;
+                          const p = payload[0].payload as { label: string; total: number } & Record<string, number>;
+                          const parts = stackIds.filter((id) => p[id]).map((id) => ({ id, value: p[id] }));
+                          return (
+                            <div className="card px-3 py-2 text-xs">
+                              <div className="num text-slate-500">{p.label}</div>
+                              <div className="num mt-0.5 text-sm font-semibold">{formatRub(p.total)}</div>
+                              {parts.map((x) => (
+                                <div key={x.id} className="mt-0.5 flex items-center justify-between gap-4">
+                                  <span className="flex items-center gap-1.5">
+                                    <span className="h-2 w-2 rounded-sm" style={{ background: catById.get(x.id)?.color ?? '#94A3B8' }} />
+                                    {catById.get(x.id)?.name ?? 'Удалённое направление'}
+                                  </span>
+                                  <span className="num">{formatRub(x.value)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        }}
+                      />
+                      {stackIds.map((id, i) => (
+                        <Bar
+                          key={id}
+                          dataKey={id}
+                          stackId="spend"
+                          fill={catById.get(id)?.color ?? '#94A3B8'}
+                          radius={i === stackIds.length - 1 ? [3, 3, 0, 0] : undefined}
+                          maxBarSize={36}
+                          isAnimationActive={false}
+                        />
+                      ))}
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
+                  {byCat.map((c) => {
+                    const on = filter.categoryIds.includes(c.id);
+                    return (
+                      <li key={c.id}>
+                        <button
+                          className={`flex items-center gap-1.5 hover:text-ink ${on ? 'font-semibold text-ink' : 'text-slate-600'}`}
+                          aria-pressed={on}
+                          onClick={() => onToggleCategory(c.id)}
+                        >
+                          <span className="h-2.5 w-2.5 rounded-sm" style={{ background: c.color }} />
+                          {c.name}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </section>
+          <div className="card grid min-w-0 gap-1 p-2">
+            <button type="button" className="overview-shortcut" onClick={onOpenPrices}>
+              <span><strong>Разница из-за цен</strong><small>{scope.same?'Тот же поставщик':'Все поставщики'} · сравнений {impacts.length}</small></span>
+              <span className="tabular-nums"><span className={totalImpact > 0 ? 'text-warn' : totalImpact < 0 ? 'text-ok' : ''}>{impacts.length ? formatSignedRub(totalImpact) : '—'}</span> ›</span>
+            </button>
+            <button type="button" className="overview-shortcut" onClick={onOpenAwaiting}>
+              <span><strong>Ожидают получения</strong><small>{awaiting.count ? formatRub(awaiting.total) : 'Всё получено'}</small></span>
+              <span className="tabular-nums">{awaiting.count} ›</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {futureExpenses.length > 0 && (

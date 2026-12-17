@@ -5,7 +5,7 @@ import { lineUnitPrice, parseFactor, parseQuantity, parseVatRate, quantityToInpu
 import { assignDraftProduct, draftIssue, editMainQuantity, fillMissingVat, needsRate, needsVat, quantityPatch, sameQuantity } from '../lib/draftEditing';
 import { documentReconciliation } from '../lib/reconciliation';
 import { DocumentReconciliation } from './DocumentReconciliation';
-import { formatRub, parseAmount, priceText } from '../lib/format';
+import { formatRub, parseAmount, unitPriceText } from '../lib/format';
 import { unitName, variableWeight, weightSignature } from '../lib/packaging';
 import { quantitySignature } from '../lib/unitCodes';
 import { VAT_LABEL, vatLabel } from '../lib/priceTerms';
@@ -174,7 +174,7 @@ export function LinesEditor({
                     data-state={state('lineTotal')} onChange={e => patch(l.key, {lineTotal:e.target.value})} />
                 </label>
                 <div className="invoice-unit-price num font-semibold">
-                  {price !== null && unit ? priceText(price) + ' ₽/' + unit : '—'}
+                  {price !== null && unit ? unitPriceText(price) + ' ₽/' + unit : '—'}
                 </div>
                 <button type="button" className="invoice-delete" aria-label="Удалить позицию" title="Удалить позицию"
                   onClick={() => onChange(lines.filter(row => row.key !== l.key))}>×</button>
@@ -222,7 +222,7 @@ export function LinesEditor({
                 <summary data-dialog-initial-focus={focus && !focusVat ? '' : undefined}>Параметры позиции</summary>
                 {recognized && <p className="mt-1 mb-2 text-sm text-slate-600 wrap-anywhere">
                   В исходной строке {recognized.rawName} · {recognized.docQuantity ?? '—'} {recognized.docUnit}
-                  {recognized.unitPrice !== undefined && <> × {priceText(recognized.unitPrice)} ₽</>} · {formatRub(recognized.lineTotal)}
+                  {recognized.unitPrice !== undefined && <> × {unitPriceText(recognized.unitPrice)} ₽</>} · {formatRub(recognized.lineTotal)}
                   {recognized.priceTerms && <> · {vatLabel(recognized.priceTerms)}</>}
                 </p>}
                 <div className="invoice-params">

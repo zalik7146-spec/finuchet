@@ -70,7 +70,7 @@ export function Capture({
         type="button"
         disabled={busy}
         onClick={() => input.current?.click()}
-        className={`flex min-h-32 flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-3 py-4 text-center transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+        className={`flex min-h-24 flex-1 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 py-2.5 text-center transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
           over ? 'border-accent bg-blue-100' : 'border-blue-400 bg-[#f7f9ff] hover:border-accent hover:bg-blue-50'
         } ${busy ? 'cursor-wait opacity-60' : ''}`}
       >

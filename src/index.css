@@ -154,6 +154,21 @@ textarea.field {
   color: #435471;
 }
 .section-option:hover { background: #f4f6fb; }
+.section-switch.supplier-switch {
+  display: inline-grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  max-width: 100%;
+  background:#f0f3f8;
+  border-color:transparent;
+  padding:3px;
+  gap:2px;
+}
+.supplier-switch .section-option { text-align: center; overflow-wrap: anywhere; min-height:36px; }
+.supplier-switch .section-option[aria-pressed='true'] { background:#fff; color:#143f9f; box-shadow:0 1px 3px #18367824; }
+@media (max-width: 480px) {
+  .section-switch.supplier-switch { width: 100%; }
+  .supplier-switch .section-option { padding-inline: 4px; }
+}
 .section-option[aria-pressed='true'], .section-option[aria-selected='true'] {
   background: #edf2ff;
   color: #193b90;
@@ -376,18 +391,21 @@ textarea.field {
 .latest-price-chevron { width: 32px; height: 32px; }
 .overview-shortcut {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   min-width: 0;
   min-height: 52px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 3px 12px;
   border-radius: 7px;
   padding: 6px 8px;
   text-align: left;
   cursor: pointer;
 }
 .overview-shortcut:hover { background: #f4f7fb; }
-.overview-shortcut small { display: block; color: #435471; }
+.overview-shortcut small { display: block; color: #435471; font-size: 0.85rem; }
+.overview-shortcut + .overview-shortcut { border-top: 1px solid var(--color-line); }
 .overview-shortcut > span:last-child { color: var(--color-accent); font-weight: 650; }
 .registry-wrap, .adaptable-table-region { position: relative; container-type: inline-size; }
 .registry-wrap { container-name: registry; }
@@ -580,12 +598,31 @@ textarea.field {
 }
 
 .monitor-dashboard { container: monitor / inline-size; }
+.monitor-side { display: grid; min-width: 0; gap: 16px; }
 .monitor-top { display:grid; grid-template-columns: minmax(0, 1fr); align-items:start; gap:16px; }
-.latest-filter-row .btn { font-size:14px; padding-inline:12px; }
+.latest-list { container: latest / inline-size; }
+.latest-controls { margin-top:10px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; justify-content:space-between; }
+.latest-controls .field { width: min(100%,185px); text-overflow:ellipsis; }
+.latest-filter-row .btn { font-size:14px; padding-inline:8px; gap:5px; color:#445571; border-color:transparent; }
+.latest-filter-row .btn[aria-pressed='true'] { background:#eaf1ff; color:#1845a9; }
+.latest-filter-row .btn span { font-weight:750; }
+.latest-filter-row [data-direction='up'] span { color:#a13d1e; }
+.latest-filter-row [data-direction='down'] span { color:#08654c; }
+.price-reading { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(222px,100%),1fr)); align-items:center; gap:12px; margin-top:15px; overflow-wrap:anywhere; }
+.price-volume { padding:12px 14px; border-radius:10px; background:#f4f7fb; }
+@container latest (max-width: 662px) {
+  .latest-controls .field { width:100%; }
+  .latest-filter-row { width:100%; justify-content:space-between; }
+}
+@container latest (max-width: 510px) {
+  .latest-filter-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; }
+  .latest-list header .supplier-switch { width:100%; }
+  .latest-filter-row .btn { min-height:44px; padding-inline:5px; }
+}
 .latest-price-status .price-status { font-size:clamp(14px, .875rem, 19px); font-weight:650; line-height:1.55; }
 .latest-price-status .price-status[data-tone] > :last-child { font-size:clamp(13px, .8125rem, 17px); font-weight:550; }
 .monitor-spend li button { min-height:28px; text-align:left; font-size:13px; }
-@container monitor (min-width: 1070px) {
+@container monitor (min-width: 975px) {
   .monitor-top { grid-template-columns:minmax(0,1.8fr) minmax(355px,1fr); }
   .latest-price-grid { grid-template-columns:minmax(0,1.27fr) minmax(0,.95fr) minmax(0,.7fr) 32px; }
   .monitor-spend .recharts-tooltip-wrapper { max-width:min(360px,100%); }
@@ -593,8 +630,6 @@ textarea.field {
 @container monitor (max-width: 610px) {
   .latest-list h2 { overflow-wrap: anywhere; }
   .latest-list select { max-width:none; }
-  .latest-filter-row { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:6px; }
-  .latest-filter-row .btn { min-height:44px; padding-inline:6px; font-size:14px; }
   .latest-price-grid.latest-price-row { grid-template-columns:minmax(0,1.2fr) minmax(0,.62fr) 32px; }
   .latest-price-status .price-status { font-size:clamp(14px, .875rem, 18px); }
 }
@@ -605,6 +640,7 @@ textarea.field {
 
 /* Не сжимаем область нажатия рядом с цифрами и ссылками в накладных. */
 @media (max-width: 999px), (pointer: coarse) {
+  .supplier-switch .section-option { min-height:44px; }
   .btn, .field, .monitor-spend li button, .invoice-issue button,
   .report-filter-fields [role="menuitemradio"], .filter-category-options label,
   .monitor-dashboard summary, .skip-navigation, .app-workspace .link,

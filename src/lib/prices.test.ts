@@ -40,6 +40,18 @@ test('pricePoints: строка удалённого расхода не даё�
   expect(pricePoints([line({ expenseId: 'gone' })], [exp({ id: 'e1' })])).toEqual([]);
 });
 
+test('подсказка в накладной и справочник учитывают тираж и не реагируют на погрешность округления суммы',()=>{
+  const expenses = [exp({ id: 'old' }), exp({ id: 'new', date: '2026-11-12' })];
+  for(const [q1,total1,q2,total2,pct] of [[100000,100000,100000,100300,0.3],[13,225.18,16,277.15,0]]) {
+    const points=pricePoints([line({expenseId:'old',baseQuantity:q1,lineTotal:total1}),
+      line({expenseId:'new',baseQuantity:q2,lineTotal:total2})],expenses);
+    const hint=priceInsight('flour',total2/q2,'2026-11-12',points,undefined,{quantity:q2,totalCents:Math.round(total2*100)});
+    expect(hint.deltaPct).toBeCloseTo(pct,8);
+    expect(!!hint.best90).toBe(pct>0);
+    expect(productSummaries([product('flour')],points,[],expenses,'','2026-11-12')[0].changePct).toBe(hint.deltaPct);
+  }
+});
+
 test('дороже прошлой закупки: 29 ₽/кг против 27,50 ₽/кг — +5,45%', () => {
   const r = priceInsight('flour', 29, '2026-11-12', [pt({})]);
   expect(r.last?.expenseId).toBe('old');

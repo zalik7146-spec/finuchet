@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine, Product } from '../types';
 import { exp } from './test-helpers';
-import { dailyPositions, inScopeOnDate, positionHistories, previousForPrice } from './positionHistory';
+import { costOnVolume, dailyPositions, inScopeOnDate, positionHistories, previousForPrice, supplierChange } from './positionHistory';
 import { invoicePriceReport } from './invoicePrices';
 import { pricePoints } from './prices';
 import { allocateDocuments } from './allocation';
@@ -41,12 +41,52 @@ test('дневная точка и следующая база не завися
     expect(day.history.map(p=>[p.quantity,p.price,p.delta])).toEqual([[2,100,null],[40,115,15],[2,115,0]]);
     expect(history[0].history.at(-1)?.percent).toBe(0);
     expect(day.history[1].purchases).toHaveLength(2);
+    expect(costOnVolume(day.history[1],day.history[0])).toBe(600);
+    expect(costOnVolume(day.history[2],day.history[1])).toBe(0);
     const filtered = inScopeOnDate(day,new Set(['c']))!;
     expect(filtered.point).toMatchObject({quantity:30,price:120,delta:20,percent:20});
+    expect(costOnVolume(filtered.point,day.history[0])).toBe(600);
     expect(filtered.series.history[1].doc.id).toBe('c');
     expect(day.history[1].quantity).toBe(40);
     expect(inScopeOnDate(day,new Set())).toBeUndefined();
   }
+});
+
+test('стоимость партии рассчитана из исходных сумм без округления цены до копеек',()=>{
+  const rows=[line('a',150,41368.8),line('d',150,44360.25)];
+  const [old,fresh]=positionHistories(rows,docs,[])[0].history;
+  expect(costOnVolume(old)).toBeNull();
+  expect(costOnVolume(fresh,old)).toBe(2991.45);
+  expect(costOnVolume(old,fresh)).toBe(-2991.45);
+  expect(costOnVolume(fresh,{...old,quantity:0})).toBeNull();
+  expect(costOnVolume({...fresh,quantity:1,total:10,price:10},{...old,quantity:2,total:19.99,price:9.995})).toBe(0);
+});
+
+test('смена поставщика и объёма видна только в общей истории, при возврате берём его собственную цену',()=>{
+  const rows=[line('a',5,10500),line('b',25,14150),line('d',10,21000)];
+  const byVendor=dailyPositions(positionHistories(rows,docs,[],undefined,true));
+  expect(byVendor.map(r=>r.history.map(p=>[p.price,p.delta]))).toEqual([[[2100,null],[2100,0]],[[566,null]]]);
+  const [company]=dailyPositions(positionHistories(rows,docs,[]));
+  expect(company.history[1].delta).toBe(-1534);
+  expect(supplierChange(company.history[1],company.history[0])).toBe('Сменился поставщик');
+  expect(supplierChange(byVendor[0].history[1],byVendor[0].history[0])).toBe('');
+  expect(invoicePriceReport(rows,docs,new Set(['d']),[]).impacts[0].amount).toBe(0);
+});
+
+test('у одноимённых поставщиков с разными ИНН нет общей базы, несколько счетов одного продавца усредняются',()=>{
+  const same=docs.map((d,i)=>({...d,vendor:'Склад',vendorInn:i===1?'2222222222':i===3?undefined:'1111111111'}));
+  const rows=[line('a',1,350),line('b',10,1200),line('c',10,3000),line('d',1,100)];
+  const split=dailyPositions(positionHistories(rows,same,[],undefined,true));
+  expect(split.map(s=>s.history.length).sort()).toEqual([1,1,2]);
+  expect(split.find(s=>s.history.length===2)?.history[1].delta).toBe(-50);
+  const [combined]=dailyPositions(positionHistories(rows,same,[]));
+  expect(supplierChange(combined.history[1],combined.history[0])).toBe('Несколько поставщиков');
+  expect(supplierChange(combined.history[2],combined.history[1])).toBe('Поставщик не определён');
+  const multiple=[...rows,line('c2',20,4500)];
+  const vendors=[...same,{...same[2],id:'c2',vendor:'ООО «Склад»'}];
+  const multi=dailyPositions(positionHistories(multiple,vendors,[],undefined,true)).find(s=>s.history.length===2)!;
+  expect(multi.history[1]).toMatchObject({quantity:30,price:250,delta:-100});
+  expect(supplierChange(multi.history[1],multi.history[0])).toBe('');
 });
 
 test('точный старый синоним и карточка товара дают общий график и одинаковое сравнение у поставщика', () => {
@@ -137,11 +177,27 @@ test('unknown packs, incompatible units and commercial terms do not create a cha
   expect(series.every(s => s.history.length === 1 && s.history[0].percent === null)).toBe(true);
 });
 
+test('доли копейки на большом тираже не теряются на графике и совпадают с отчётом', () => {
+  for (const amount of [300,-300,1,-1]) {
+    const rows = [line('a',100000,100000),line('d',100000,100000+amount)].map(r=>({...r,rawName:'Этикетка 70х201',docUnit:'шт'}));
+    const [first,last]=dailyPositions(positionHistories(rows,docs,[],undefined,true))[0].history;
+    const report=invoicePriceReport(rows,docs,new Set(['d']));
+    expect(last.delta).toBeCloseTo(amount/100000,10);
+    expect(last.percent).toBeCloseTo(amount/1000,8);
+    expect(costOnVolume(last,first)).toBe(amount);
+    expect(report.impacts[0]).toMatchObject({amount,percent:last.percent});
+  }
+});
+
 test('одинаковые видимые цены не порождают сигнал из-за округления суммы', () => {
   const rows = [line('a', 141096, 1613246.71), line('b', 105822, 1209935.04)];
   const history = positionHistories(rows, docs, [])[0].history;
   expect(history[0].price).not.toBe(history[1].price);
   expect(history[1]).toMatchObject({ delta: 0, percent: 0 });
+  expect(costOnVolume(history[1],history[0])).toBe(0);
+  const [a,b]=positionHistories([line('a',13,225.18),line('d',16,277.15)],docs,[])[0].history;
+  expect(b).toMatchObject({delta:0,percent:0});
+  expect(costOnVolume(b,a)).toBe(0);
 });
 
 test('коммуналка, проектный ремонт и зелень без состава остаются расходами', () => {

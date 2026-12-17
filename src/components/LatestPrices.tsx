@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { formatDate, priceText } from '../lib/format';
+import { formatDate, historyPriceText } from '../lib/format';
+import { SupplierNotice, SupplierSwitch, type SupplierScope } from './SupplierScope';
 import { dayTitle, inScopeOnDate, previousForPrice, type PositionHistory } from '../lib/positionHistory';
 import { HistoryChart, PriceChange, priceDirection } from './PriceReport';
 import { Modal } from './ui';
@@ -7,7 +8,8 @@ import { Modal } from './ui';
 const filters = { changes: 'Изменились', up: 'Подорожали', down: 'Подешевели', all: 'Все' } as const;
 const pageSize = 5;
 
-export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistory }: {
+export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistory, scope }: {
+  scope: SupplierScope;
   series: PositionHistory[];
   documentIds: ReadonlySet<string>;
   onOpenDocument: (id: string) => void;
@@ -47,19 +49,25 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
       <header className="px-4 pt-4 pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="latest-prices-title" className="text-xl font-bold tracking-tight">Изменения цен</h2>
-          {categories.length > 1 && <select className="field max-w-60" aria-label="Категория в изменениях цен" value={selectedCategory}
+          <SupplierSwitch scope={{...scope,choose:same=>{
+            if (same===scope.same) return;
+            setFilter(null);setLimit(pageSize);setSelection(null);scope.choose(same);
+          }}} />
+        </div>
+        <div className="latest-controls">
+          <div className="latest-filter-row flex flex-wrap gap-1.5" role="group" aria-label="Изменения в последних закупках">
+            {(Object.keys(filters) as (keyof typeof filters)[]).map((key) => (
+              <button key={key} type="button" className="btn price-filter" data-direction={key}
+                aria-pressed={key === filter} onClick={() => { setFilter(key); setLimit(pageSize); }}>
+                {filters[key]} <span className="tabular-nums">{counts[key]}</span>
+              </button>
+            ))}
+          </div>
+          {categories.length > 1 && <select className="field" aria-label="Категория в изменениях цен" value={selectedCategory}
             onChange={e => {setCategory(e.target.value); setLimit(pageSize); setFilter(null);}}>
             <option value="">Все категории</option>
             {categories.map(name => <option key={name}>{name}</option>)}
           </select>}
-        </div>
-        <div className="latest-filter-row mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Изменения в последних закупках">
-          {(Object.keys(filters) as (keyof typeof filters)[]).map((key) => (
-            <button key={key} type="button" className="btn price-filter"
-              aria-pressed={key === filter} onClick={() => { setFilter(key); setLimit(pageSize); }}>
-              {filters[key]} <span className="tabular-nums">{counts[key]}</span>
-            </button>
-          ))}
         </div>
       </header>
       {visible.length > 0 ? <>
@@ -76,12 +84,13 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
                   <span className="block wrap-anywhere text-sm text-slate-600">
                     {formatDate(point.doc.date)} · {dayTitle(point)}
                   </span>
+                  <SupplierNotice point={point} previous={previous} unit={position.unit}/>
                   {position.terms && ((nameCounts.get(position.name) ?? 0) > 1 || position.terms.includes('НДС')) && <span className="block wrap-anywhere text-xs text-slate-600">{position.terms}</span>}
                 </span>
                 <span className="latest-price-values text-left tabular-nums">
                   <span>
-                    {previous && <span className="text-sm text-slate-600">{priceText(previous.price)} → </span>}
-                    <strong className="text-base sm:text-lg">{priceText(point.price)}</strong>
+                    {previous && <span className="text-sm text-slate-600">{historyPriceText(previous.price,point.price,point.delta)} → </span>}
+                    <strong className="text-base sm:text-lg">{historyPriceText(point.price,previous?.price,point.delta)}</strong>
                     <span className="ml-1 text-sm text-slate-600">₽/{position.unit}</span>
                   </span>
                   {previous && (
