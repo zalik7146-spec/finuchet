@@ -149,7 +149,8 @@ function CoverageList({ coverage, estimated, onOpenDocument, onEditLine }: {
   const [reason, setReason] = useState('');
   const [page, setPage] = useState(0);
   const excluded = coverage.filter((row) => !(estimated ? row.estimateCompared : row.confirmedCompared));
-  const getReason = (row: PriceCoverageRow) => coverageStatus(estimated ? row.estimateIssue : row.confirmedIssue, false);
+  const getReason = (row: PriceCoverageRow) => coverageStatus(estimated ? row.estimateIssue : row.confirmedIssue, false,
+    estimated ? row.estimateTaxGap : row.confirmedTaxGap);
   const reasons = new Map<string, number>();
   for (const row of excluded) {
     const text = getReason(row);

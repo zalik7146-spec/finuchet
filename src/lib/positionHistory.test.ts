@@ -262,6 +262,17 @@ test('confirmed poultry cuts compare across suppliers only with the document con
   expect(series.filter(s => s.history.length === 1).map(s => s.terms).sort()).toEqual(['Охлаждённое', 'Состояние не указано']);
 });
 
+test('кабели в метрах разделяются по марке и сечению, латинское и кириллическое x эквивалентны',()=>{
+  const cable = {id:'wire',name:'Кабель',unit:'м' as const,createdAt:0,aliases:[]};
+  const rows = ['5x16','5х50','5×95','5 х 16'].map((dims,i)=>line(docs[i].id,10,[13285.5,37067.8,76970,13000][i],
+    {docUnit:'м',rawName:'Кабель ВВГнг(А)-LS '+dims,productId:cable.id,baseQuantity:10}));
+  const all=positionHistories(rows,docs,[cable]);
+  expect(all.map(s=>s.history.length).sort()).toEqual([1,1,2]);
+  expect(all.find(s=>s.history.length===2)?.history[1].delta).toBeCloseTo(-28.55);
+  const vendor=invoicePriceReport(rows,docs,new Set(['d']),[cable]);
+  expect(vendor.impacts[0]?.amount).toBe(-285.50);
+});
+
 test('trim lines in one document stay independent by marking including unlabeled trim and unknown suppliers', () => {
   const trim = 'Тушка ЦБ бескостная (набор для шаурмы) ФС ';
   const rows = [
@@ -274,6 +285,7 @@ test('trim lines in one document stay independent by marking including unlabeled
   const result = positionHistories(rows, [...poultryDocs, exp({ id: 'c', vendor: 'Другой' })], []);
   expect(result).toHaveLength(5);
   const trims = result.filter(s => s.family);
+  expect(trims.every(s=>s.name==='Курица для шаурмы')).toBe(true);
   expect(new Set(trims.map(s => s.family)).size).toBe(1);
   expect(new Map(trims.map(s => [s.marking, s.history[0].price]))).toEqual(new Map([['ОФ',395],['ФБ',375],['Без маркировки',395]]));
   expect(trims.every(s => s.history[0].delta === null)).toBe(true);
@@ -311,4 +323,23 @@ test('непересчитанная тара или конфликт модел
   const series = positionHistories(rows, docs, [flour]);
   expect(series.map(s => s.name)).toEqual(['Мука пшеничная 1 сорт', 'Мука пшеничная в/с']);
   expect(series.every(s => s.history.length === 1)).toBe(true);
+});
+
+test('при смене способа учёта НДС не перескакиваем через последнюю закупку',()=>{
+  const orders = ['01','05','06','07'].map((n,i)=>exp({id:String(i),date:'2026-12-'+n,vendor:'АО Склад'}));
+  const buy = (i:number,qty:number,price:number,vat:'net'|'gross')=>line(String(i),qty,price*qty,{meta:{vat,vatRate:10,sku:'item'}});
+  const rows=[buy(2,5,35,'gross'),buy(0,20,34,'gross'),buy(1,2,35,'net'),buy(3,5,36,'gross')];
+  for(const same of [false,true]) {
+    const pos=dailyPositions(positionHistories(rows,orders,[],undefined,same)).find(s=>s.history.length===3)!;
+    expect(pos.history.map(p=>p.delta)).toEqual([null,null,1]);
+    expect(pos.history[1].taxGap?.id).toBe('1');
+    expect(previousForPrice(pos.history,1)).toBeUndefined();
+    expect(previousForPrice(pos.history,2)?.doc.id).toBe('2');
+  }
+  const impacts=(rows:ExpenseLine[])=>invoicePriceReport(rows,orders,new Set(['2','3'])).impacts;
+  expect(impacts(rows).map(c=>c.current.expenseId)).toEqual(['3']);
+  const corrected=rows.map(l=>({...l,meta:{...l.meta,vat:'gross' as const}}));
+  expect(impacts(corrected).find(c=>c.current.expenseId==='2')).toMatchObject({amount:0,previous:{expenseId:'1'}});
+  const another=rows.map(l=>l.id==='1'?{...l,meta:{...l.meta,sku:'other'}}:l);
+  expect(impacts(another).find(c=>c.current.expenseId==='2')).toMatchObject({amount:5,previous:{expenseId:'0'}});
 });

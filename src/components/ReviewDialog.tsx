@@ -250,7 +250,7 @@ export function ReviewDialog({
               : -1;
             const state = (bad?: string, warnable = false) => (bad ? 'bad' : warnable && unsure ? 'warn' : undefined);
             return (
-              <section key={d.key} className="border-b border-line px-3 py-4 last:border-b-0 sm:px-5">
+              <section key={d.key} className="invoice-form border-b border-line px-3 py-4 last:border-b-0 sm:px-5">
                 <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-lg bg-slate-50 p-2.5 text-sm text-slate-600">
                   {drafts.length > 1 && (
                     <span className="font-semibold text-ink">
@@ -328,8 +328,8 @@ export function ReviewDialog({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-12">
-                  <Label text="Контрагент" className="col-span-2 lg:col-span-4">
+                <div className="invoice-header-fields">
+                  <Label text="Контрагент" className="invoice-wide">
                     <input
                       className="field"
                       data-state={state(err.vendor)}
@@ -340,7 +340,7 @@ export function ReviewDialog({
                     />
                     {err.vendor && <span className="mt-1 block text-xs text-bad">{err.vendor}</span>}
                   </Label>
-                  <Label text="ИНН поставщика" className="col-span-2 lg:col-span-3">
+                  <Label text="ИНН поставщика" className="invoice-wide">
                     <input
                       className="field num"
                       data-state={state(err.vendorInn)}
@@ -351,7 +351,7 @@ export function ReviewDialog({
                     />
                     {err.vendorInn && <span className="mt-1 block text-xs text-bad">{err.vendorInn}</span>}
                   </Label>
-                  <Label text="Направление" className="col-span-2 lg:col-span-3">
+                  <Label text="Направление" className="invoice-wide">
                     <select
                       className="field"
                       data-state={state(err.categoryId)}
@@ -367,7 +367,7 @@ export function ReviewDialog({
                     </select>
                     {err.categoryId && <span className="mt-1 block text-xs text-bad">{err.categoryId}</span>}
                   </Label>
-                  <Label text="Дата" className="lg:col-span-2">
+                  <Label text="Дата">
                     <input
                       type="date"
                       className="field num"
@@ -377,7 +377,7 @@ export function ReviewDialog({
                     />
                     {err.date && <span className="mt-1 block text-xs text-bad">{err.date}</span>}
                   </Label>
-                  <Label text="№ документа" className="lg:col-span-3">
+                  <Label text="№ документа">
                     <input
                       className="field num"
                       value={d.documentNumber}
@@ -385,7 +385,7 @@ export function ReviewDialog({
                       onChange={(e) => patch(d.key, { documentNumber: e.target.value })}
                     />
                   </Label>
-                  <Label text="Сумма, ₽" className="col-span-2 lg:col-span-3">
+                  <Label text="Сумма, ₽" className="invoice-wide">
                     <input
                       className="field num text-right font-semibold"
                       inputMode="decimal"
@@ -397,7 +397,7 @@ export function ReviewDialog({
                     />
                     {err.amount && <span className="mt-1 block text-xs text-bad">{err.amount}</span>}
                   </Label>
-                  <Label text="Назначение" className="col-span-2 lg:col-span-6">
+                  <Label text="Назначение" className="invoice-description">
                     <input className="field" maxLength={500} value={d.description} onChange={(e) => patch(d.key, { description: e.target.value })} />
                   </Label>
                 </div>

@@ -3,6 +3,7 @@ import { unitName, metricConversionQuantity, packageIdentity, packingFactor, qua
 import { priceBasis } from './priceTerms';
 import { priceExclusion } from './priceExclusions';
 import { poultryPriceGroup } from './poultryPrices';
+import { electricalPart } from './electrical';
 import { supplierKeyResolver } from './suppliers';
 import type { BaseUnit, DraftLine, Expense, ExpenseLine, Product } from '../types';
 
@@ -62,6 +63,7 @@ function characteristics(raw: string): string[] {
     s.match(/\d+(?:\.\d+)?\s*%/u)?.[0] ?? '',
     s.match(/сорт:[012]/u)?.[0] ?? '',
     preservationState(s),
+    electricalPart(raw),
     isLabel ? '' : (s.match(/говядин|свинин|индейк|куриц|бройлер/u)?.[0] ?? ''),
     isLabel ? '' : poultryCut(s),
     s.match(/(?:^|\s)модел[ьи]\s+([\p{L}\d][\p{L}\d./-]*)/u)?.[1] ?? '',
@@ -488,7 +490,7 @@ export function priceSkuResolver(lines: ExpenseLine[], expenses: Expense[]) {
 /** Стоимость упаковки сравнима только для той же фасовки и артикула поставщика. */
 export function priceVariant(line: Pick<ExpenseLine, 'rawName' | 'meta'>, unit: string, supplier = '', article = line.meta?.sku) {
   const sku = article?.normalize('NFKC').trim().toLowerCase() || '';
-  const size = packageIdentity(line.rawName, unit);
+  const size = electricalPart(line.rawName) || packageIdentity(line.rawName, unit);
   const usage = oilUsage(line.rawName);
   return size || sku || usage ? JSON.stringify([size, sku, sku && supplier, usage]) : '';
 }
@@ -536,7 +538,8 @@ export function priceIdentityResolver(lines: ExpenseLine[], products: Product[],
       : product ? ['product', product.id] : ['raw', name];
     const basis = priceBasis(line.meta);
     const key = JSON.stringify([identity, unit, basis, variant]);
-    return { key, product, linked, poultry, name, raw, unit, quantity, vendorId, sku, basis };
+    const timeline = JSON.stringify([identity, unit, variant]);
+    return { key, timeline, product, linked, poultry, name, raw, unit, quantity, vendorId, sku, basis };
   };
 }
 

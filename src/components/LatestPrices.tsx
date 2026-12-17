@@ -85,7 +85,7 @@ export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistor
                     {formatDate(point.doc.date)} · {dayTitle(point)}
                   </span>
                   <SupplierNotice point={point} previous={previous} unit={position.unit}/>
-                  {position.terms && ((nameCounts.get(position.name) ?? 0) > 1 || position.terms.includes('НДС')) && <span className="block wrap-anywhere text-xs text-slate-600">{position.terms}</span>}
+                  {position.terms && (position.marking || (nameCounts.get(position.name) ?? 0) > 1 || position.terms.includes('НДС')) && <span className="block wrap-anywhere text-sm text-slate-600">{position.terms}</span>}
                 </span>
                 <span className="latest-price-values text-left tabular-nums">
                   <span>

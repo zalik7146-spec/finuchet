@@ -49,3 +49,18 @@ test('не переносим данные между похожими пози�
   expect(reconcileTextVat(null,'Список')).toBeUndefined();
   expect(reconcileTextVat(fields([flour]),'x'.repeat(20001))).toBeUndefined();
 });
+
+test('текстовый счёт с отдельным подытогом и НДС сверху сверяется с введёнными цифрами',()=>{
+  const note = 'Товар | Количество | Ед. | Цена | Сумма\nСмесь газовая | 22 | шт | 2950,00 | 64900,00\nИтого: 64 900,00 руб.\nСумма НДС 22%: 14 278,00 руб.\nВсего к оплате: 79 178,00 руб.';
+  const source = {items:[{amount:79178,currency:'RUB',vatSummarySingle:true,vatSubtotal:64900,vatSummaryLabel:'Сумма НДС 22%',vatSummaryAmount:14278,
+    lines:[{rawName:'Смесь газовая',lineTotal:64900,docQuantity:22,docUnit:'шт',vatBasis:'gross',vatMark:'18%',unitPrice:2950}]}]};
+  const read=(s:string)=>sanitizeItems(reconcileTextVat(source,s),[],new Set(),true)[0].lines[0];
+  for(const raw of [note,note.replace('Итого:', 'Итого без НДС:').replace('| Сумма\n','| Сумма без НДС\n')]) {
+    expect(read(raw)).toMatchObject({lineTotal:79178,printedTotal:64900,priceTerms:{vat:'gross',vatRate:22},printedTerms:{vat:'net',vatRate:22}});
+  }
+  for(const raw of [note.replace('Сумма НДС','В том числе НДС'),note.replace('14 278,00','14 278,01'),
+    note.replace('64 900,00','64 899,99'),note.replace('Итого:', 'Учтено:'),note.replace('22%', '10%'),
+    note.replace('Цена |','Цена с НДС |'),note.replace('79 178,00','79 178,01'),note+'\nСкидка 10 руб.']) {
+    expect(read(raw).lineTotal).toBe(64900);
+  }
+});

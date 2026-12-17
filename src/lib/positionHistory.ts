@@ -11,9 +11,12 @@ import { priceQuantity, priceTotal, volumeDifference } from './prices';
 import { packageIdentity, packageLabel, variantTitle } from './packaging';
 import { supplierKeyResolver } from './suppliers';
 import { priceExclusion } from './priceExclusions';
+import { purchaseCalendar } from './priceTerms';
 import { itemClassifier, uncategorized } from './itemCategories';
 
 export interface DocumentPrice {
+  /** В предыдущий день та же позиция была записана с другой базой НДС. */
+  taxGap?: Expense;
   /** У дневной точки сохраняются все исходные счета и их собственные цены. */
   purchases?: DocumentPrice[];
   /** Один и тот же ключ во всей истории, даже если один ИНН вписан только в части накладных. */
@@ -54,6 +57,7 @@ function sumPoints(rows:DocumentPrice[]) {
 }
 
 function dayPoint(rows:DocumentPrice[], previous?:Totals):DocumentPrice {
+  if (rows[0].taxGap) previous=undefined;
   if (rows.length === 1 && !previous) return rows[0];
   const sum = sumPoints(rows);
   const point = rows[0];
@@ -129,6 +133,7 @@ export function inScopeOnDate(series:PositionHistory,ids:ReadonlySet<string>) {
 }
 
 export function previousForPrice(history:DocumentPrice[],index:number) {
+  if (history[index]?.taxGap) return;
   let i=index-1;
   while (i>=0 && history[i].doc.date===history[index].doc.date) i--;
   if (i<0) return;
@@ -152,6 +157,8 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
   const outlierIssues = outlierPriceLineIds(lines, products, expenses);
   const supplierKey = supplierKeyResolver(expenses);
   const groups = new Map<string, { name: string; unit: string; terms: string; service: boolean; family?: string; marking?: string; batches: Map<string, Batch> }>();
+  const calendar = purchaseCalendar<Expense>();
+  const timelines = new Map<string,string>();
   for (const line of lines) {
     const doc = documents.get(line.expenseId);
     if (!doc || doc.currency !== 'RUB' || priceExclusion(line, doc) || packIssues.has(line.id) || outlierIssues.has(line.id)) continue;
@@ -168,6 +175,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     const scope = sameSupplier ? supplier : '';
     const key = service ? JSON.stringify(['service', info.name, unit, taxBasis, sku, sku && supplier]) : info.key;
     const id = scope ? JSON.stringify([scope,key]) : key;
+    if (!service) timelines.set(id, JSON.stringify([scope, info.timeline]));
     const family = poultry?.marking
       ? JSON.stringify([poultry.name, poultry.condition, unit, taxBasis, sku || '', sku ? supplier : scope])
       : undefined;
@@ -197,13 +205,19 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
   const byDocument = (a: Expense, b: Expense) => a.date.localeCompare(b.date) ||
     a.documentNumber.localeCompare(b.documentNumber, 'ru', { numeric: true }) || a.createdAt - b.createdAt || a.id.localeCompare(b.id);
   const result: PositionHistory[] = [];
+  for (const [id, timeline] of timelines) {
+    for (const b of groups.get(id)!.batches.values()) if (b.complete && b.cents>0) calendar.add(timeline,b.doc);
+  }
   for (const [id, { name, unit, terms, service, family, marking, batches }] of groups) {
     const ordered = [...batches.values()].filter(b => b.complete && b.cents > 0 && Number.isSafeInteger(b.cents) && Number.isSafeInteger(b.millis))
       .sort((a, b) => byDocument(a.doc, b.doc));
     let prev: Totals | undefined;
+    let priorDate: string | undefined;
+    const timeline = timelines.get(id);
     let day: Totals = {cents:0,millis:0};
     const history = ordered.map(({ doc, cents, millis, rawNames, categories }, i) => {
       if (i > 0 && ordered[i-1].doc.date < doc.date) {
+        priorDate=ordered[i-1].doc.date;
         prev=day;
         day={cents:0,millis:0};
       }
@@ -211,7 +225,8 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
       day.millis+=millis;
       const price = cents * 10 / millis;
       const point = { doc, supplierId:supplierKey(doc), category: categories.size === 1 ? [...categories][0] : 'Разные категории', rawNames: [...rawNames], price, total: cents / 100, quantity: millis / 1000 };
-      return {...point,...movement({cents,millis},prev)};
+      const taxGap=timeline ? calendar.gap(timeline,doc.date,priorDate) : undefined;
+      return {...point,...(taxGap && {taxGap}),...movement({cents,millis},taxGap ? undefined : prev)};
     });
     if (history.length) result.push({ id, name, unit, terms, service, family, marking, history });
   }

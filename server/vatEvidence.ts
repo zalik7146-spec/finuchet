@@ -1,6 +1,6 @@
 import type { RecognizedPriceTerms } from '../src/types';
 import { toCents, validAmount } from '../src/lib/money';
-import { validVatRate } from '../src/lib/priceTerms';
+import { validVatRate, vatCents as roundedTax } from '../src/lib/priceTerms';
 
 type Field = Record<string, unknown>;
 
@@ -19,10 +19,28 @@ function money(value: unknown) {
   return toCents(value);
 }
 
-function roundedTax(cents: number, rate: number, gross: boolean) {
-  const scale = BigInt(Math.round(rate*100));
-  const divisor = gross ? 10000n+scale : 10000n;
-  return Number((BigInt(cents)*scale + divisor/2n)/divisor);
+/** НДС начислен после таблицы. Требуются напечатанные подытог, ставка,
+ * сумма налога и итог к оплате. Расхождения даже на копейку не распределяем. */
+export function addedFooterRate(doc:Field, amount:number, lines:Field[], terms:RecognizedPriceTerms[]) {
+  const subtotal=money(doc.vatSubtotal);
+  const tax=money(doc.vatSummaryAmount);
+  const rate=printedFooterRate(doc.vatSummaryLabel);
+  if (!subtotal || !tax || !rate || doc.vatSummarySingle!==true ||
+      !/^(?:(?:сумма|итого|всего)\s+)?ндс/iu.test(String(doc.vatSummaryLabel).normalize('NFKC').trim()) ||
+      subtotal+tax!==money(amount) || (doc.vatTotal!=null && money(doc.vatTotal)!==tax)) return;
+  let sum=0, sumTax=0;
+  for (const [i,row] of lines.entries()) {
+    const base=money(row.lineTotal);
+    const t=terms[i];
+    if (!base || !t || row.vatBasis==='none' || t.vat==='none' || row.hasDiscount===true ||
+        (String(row.vatMark??'').trim() && t.vatRate!==rate) ||
+        (row.netAmount!=null && money(row.netAmount)!==base)) return;
+    const lineTax=roundedTax(base,rate,false);
+    if (row.vatAmount!=null && money(row.vatAmount)!==lineTax) return;
+    sum+=base;
+    sumTax+=lineTax;
+  }
+  if (sum===subtotal && sumTax===tax) return rate;
 }
 
 /** Проверяем две формы округления — налог от всего счёта либо сумма налогов по строкам. */
@@ -40,17 +58,29 @@ export function footerMatches(lines: Field[], amount: number, rate: number, vat:
   return sum === total && (roundedTax(total,rate,true) === tax || lineTax === tax);
 }
 
+export function inclusiveLabel(label: unknown) {
+  return typeof label==='string' && /^(?:в том числе|в т\.? ?ч\.?|включая)\s+ндс(?:\s|\(|\d|$)/iu
+    .test(label.normalize('NFKC').trim().replace(/\s+/gu,' '));
+}
+
 export function commonVatRate(doc: Field, amount: number, lines: Field[], terms: RecognizedPriceTerms[]) {
   const rate = printedFooterRate(doc.vatSummaryLabel);
   if (rate === undefined || doc.vatSummarySingle !== true ||
       !footerMatches(lines,amount,rate,doc.vatSummaryAmount)) return;
   if (doc.vatTotal != null && money(doc.vatTotal) !== money(doc.vatSummaryAmount)) return;
+  // Если строка распознана «до НДС», поменять базу можно только по
+  // прямой подписи «В том числе», сверенной с общей суммой и налогом.
+  const included = inclusiveLabel(doc.vatSummaryLabel) && doc.vatSubtotal==null;
   for (const [i,row] of lines.entries()) {
     const t = terms[i];
-    if (t.vat === 'none' || t.vat === 'net' || row.vatBasis === 'none' ||
+    if (t.vat === 'none' || (t.vat === 'net' && !included) || row.vatBasis === 'none' ||
         (t.vatRate !== undefined && t.vatRate !== rate) ||
         (String(row.vatMark ?? '').trim() && t.vatRate === undefined)) return;
     const tax = money(row.vatAmount);
+    if (included && row.netAmount!=null) {
+      const net = money(row.netAmount), gross=money(row.lineTotal)!;
+      if (net===undefined || Math.abs(net+(tax ?? roundedTax(gross,rate,true))-gross)>1) return;
+    }
     if (tax !== undefined && Math.abs(roundedTax(money(row.lineTotal)!,rate,true)-tax)>1) return;
   }
   return rate;

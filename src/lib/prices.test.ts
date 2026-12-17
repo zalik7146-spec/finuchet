@@ -235,3 +235,17 @@ test('эффект ровно в половину копейки округля�
     expect(priceImpacts(points, [product('flour')], new Set(['new']))[0].amount).toBe(expected);
   }
 });
+
+test('история товара, разница в рублях и подсказка в черновике проверяют НДС в последний день',()=>{
+  const days=['01','02','03'].map(n=>exp({id:n,date:'2026-12-'+n,vendor:'Склад'}));
+  const rows=days.map((e,i)=>line({id:e.id,expenseId:e.id,docQuantity:1,baseQuantity:1,docUnit:'кг',lineTotal:100+i,meta:{vat:i===1?'net':'gross',vatRate:10}}));
+  const products=[product('flour')];
+  const points=pricePoints(rows,days,products);
+  expect(points.length).toBe(3);
+  expect(priceImpacts(points,products,new Set(['03']))).toEqual([]);
+  expect(priceInsight('flour',102,days[2].date,points,undefined,undefined,'payable').last).toBeNull();
+  expect(productSummaries(products,points,rows,days,'','')[0].prev).toBeNull();
+  const sameDay=[points[0],points[1],{...points[1],basis:'payable',expenseId:'02-b'},points[2]];
+  expect(priceImpacts(sameDay,products,new Set(['03']))[0].amount).toBe(1);
+  expect(priceInsight('flour',102,days[2].date,sameDay,undefined,undefined,'payable').last?.expenseId).toBe('02-b');
+});

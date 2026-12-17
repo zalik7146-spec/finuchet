@@ -1,11 +1,59 @@
 import type { BaseUnit, DraftLine, PriceTerms, Product } from '../types';
 import { lineWarning, packingWarning, parseQuantity, parseVatRate, quantityToInput, validateLine } from './draftLines';
 import { baseUnitForDocument, metricConversionQuantity, packingFactor, quantityIssue, unitName, variableWeight } from './packaging';
-import { validVatRate } from './priceTerms';
+import { validVatRate, vatCents } from './priceTerms';
+import { amountToInput, parseAmount } from './format';
+import { toCents, validAmount } from './money';
 import { conflictingModels } from './modelIdentity';
 
 export const needsRate = (line: DraftLine) => line.meta?.vat !== 'none' && !validVatRate(line.meta?.vatRate);
 export const needsVat = (line: DraftLine) => needsRate(line) || !line.meta?.vat;
+
+/** Только подсказка. Арифметическое совпадение само по себе не доказывает
+ * базу НДС. Решение о переносе в черновик принимает человек по оригиналу. */
+export function vatAdjustment(lines:DraftLine[],amount:number) {
+  const rate=lines[0]?.meta?.vatRate;
+  if (!validAmount(amount,1) || !validVatRate(rate) || !rate) return;
+  const updated:DraftLine[]=[];
+  let subtotal=0, tax=0;
+  for (const line of lines) {
+    const meta=line.meta;
+    const value=parseAmount(line.lineTotal);
+    if (!validAmount(value,1) || !meta || meta.vat==='none' || meta.vatRate!==rate ||
+        meta.reviewPrice || (line.vatRateInput!==undefined && parseVatRate(line.vatRateInput)!==rate) ||
+        (meta.recognized?.priceTerms?.vatRate!==undefined && meta.recognized.priceTerms.vatRate!==rate)) return;
+    const net=toCents(value);
+    const extra=vatCents(net,rate);
+    subtotal+=net;
+    tax+=extra;
+    updated.push({...line,lineTotal:amountToInput((net+extra)/100),meta:{...meta,vat:'gross'}});
+  }
+  if (tax && subtotal+tax===toCents(amount)) return {rate,tax:tax/100,updated};
+}
+
+/** Обратный случай. Сами суммы уже сходятся. Меняется только указание,
+ * включён ли налог. Подходит для одинаково отмеченных строк одного счёта. */
+export function inclusiveVatDraft(lines:DraftLine[]) {
+  const rate=lines[0]?.meta?.vatRate;
+  if (!validVatRate(rate) || !rate || !lines.every(l=>l.meta?.vat==='net' && l.meta.vatRate===rate &&
+      !l.meta.reviewPrice && validAmount(parseAmount(l.lineTotal),1) &&
+      (l.vatRateInput===undefined || parseVatRate(l.vatRateInput)===rate))) return;
+  return {rate,updated:lines.map(l=>({...l,meta:{...l.meta,vat:'gross' as const}}))};
+}
+
+export function includedAfterReading(lines:DraftLine[]) {
+  let tax=0;
+  for (const l of lines) {
+    const source=l.meta?.recognized;
+    const rate=l.meta?.vatRate;
+    if (source?.priceTerms?.vat!=='net' || l.meta?.vat!=='gross' || !validVatRate(rate) ||
+        rate!==source.priceTerms.vatRate || !validAmount(source.lineTotal,1)) continue;
+    const base=toCents(source.lineTotal);
+    const extra=vatCents(base,rate);
+    if (base+extra===toCents(parseAmount(l.lineTotal))) tax+=extra;
+  }
+  return tax/100;
+}
 
 export function fillMissingVat(line: DraftLine, vat: PriceTerms['vat'] | '', rate: string): DraftLine {
   const prior = line.meta?.vat;

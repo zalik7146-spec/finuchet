@@ -1,7 +1,7 @@
 import { priceText, unitPriceText } from './format';
 import { quantityIssue } from './packaging';
 import { conflictingProductIds, priceSkuResolver, priceVariant, unitName } from './modelIdentity';
-import { priceBasis } from './priceTerms';
+import { priceBasis, purchaseCalendar } from './priceTerms';
 import { supplierKeyResolver } from './suppliers';
 import { priceExclusion } from './priceExclusions';
 import type { Expense, ExpenseLine, Product } from '../types';
@@ -175,9 +175,19 @@ export function priceImpacts(
   currentIds: Set<string>,
   scope: 'company' | 'vendor' = 'company',
 ): PriceImpact[] {
+  return priceComparisonReport(points,products,currentIds,scope).impacts;
+}
+
+export function priceComparisonReport(
+  points: PurchasePrice[], products: Product[], currentIds: Set<string>, scope: 'company' | 'vendor' = 'company',
+) {
+  const taxGaps = new Set<string>();
   const catalog = new Map(products.map((p) => [p.id, p]));
   const latest = new Map<string, PurchasePrice[]>();
   const earlier = new Map<string, { previous: PurchasePrice; baselineRows?: PurchasePrice[] }>();
+  const calendar = purchaseCalendar<PurchasePrice>();
+  const timeline = (p: PurchasePrice) => JSON.stringify([p.productId,p.variant,scope==='vendor' ? p.vendorId ?? p.vendor : null]);
+  for (const point of points) calendar.add(timeline(point),point);
   const result: PriceImpact[] = [];
   for (const current of points) {
     const key = JSON.stringify([current.productId, current.basis, current.variant, scope === 'vendor' ? (current.vendorId ?? current.vendor) : null]);
@@ -191,10 +201,16 @@ export function priceImpacts(
     else latest.set(key, [current]);
     const base = earlier.get(key);
     const product = catalog.get(current.productId);
-    if (!base || !product || !currentIds.has(current.expenseId)) continue;
+    if (!product || !currentIds.has(current.expenseId)) continue;
+    if (calendar.gap(timeline(current),current.date,base?.previous.date)) {
+      for (const id of current.lineIds ?? [current.lineId]) if (id) taxGaps.add(id);
+      continue;
+    }
+    if (!base) continue;
     result.push({ ...comparePrices(product, current, base.previous), ...base });
   }
-  return result.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || b.current.date.localeCompare(a.current.date));
+  result.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || b.current.date.localeCompare(a.current.date));
+  return {impacts:result,taxGaps};
 }
 
 export interface PriceInsight {
@@ -206,11 +222,12 @@ export interface PriceInsight {
   deltaPct: number | null;
 }
 
-function lastPurchaseDay(points: PricePoint[]) {
+function lastPurchaseDay(points: PricePoint[], basis?: string) {
   if (!points.length) return null;
   const last = points.reduce((a, b) => (b.date >= a.date ? b : a));
-  const rows = points.filter(p=>p.date === last.date && p.variant === last.variant && p.basis === last.basis);
-  if (rows.length === 1) return last;
+  const rows = points.filter(p=>p.date === last.date && p.variant === last.variant && (p.basis ?? 'payable') === (basis ?? last.basis ?? 'payable'));
+  if (!rows.length) return null;
+  if (rows.length === 1) return rows[0];
   if (!rows.every(hasTotals)) return null;
   return weightedDay(rows) ?? null;
 }
@@ -231,12 +248,12 @@ function changePercent(current:{unitPrice:number; quantity?:number; totalCents?:
 }
 
 export function priceInsight(productId: string, unitPrice: number, date: string, points: PricePoint[], excludeExpenseId?: string,
-  volume?: Pick<ComparablePrice,'quantity'|'totalCents'>): PriceInsight {
+  volume?: Pick<ComparablePrice,'quantity'|'totalCents'>, basis?:string): PriceInsight {
   const now = parse(date);
   const earlier = points.filter((p) => p.productId === productId && p.expenseId !== excludeExpenseId && p.date < date);
-  const last = lastPurchaseDay(earlier);
+  const last = lastPurchaseDay(earlier,basis);
   if (!last) return { last: null, best90: null, deltaPct: null };
-  const recent = earlier.filter((p) => now - parse(p.date) <= 90 * DAY);
+  const recent = earlier.filter((p) => now - parse(p.date) <= 90 * DAY && (p.basis ?? 'payable') === (last.basis ?? 'payable'));
   const cheapest = recent.length ? recent.reduce((a, b) => (b.unitPrice < a.unitPrice ? b : a)) : null;
   const current = { unitPrice, ...volume };
   return {
@@ -322,7 +339,7 @@ export function productSummaries(
     const multiplePrices = latestDate && variants.size > 1 ? {count:variants.size,date:latestDate} : undefined;
     const last = multiplePrices ? null : lastPurchaseDay(history);
     const prev = last
-      ? lastPurchaseDay(companyPoints.filter((point) => point.productId === product.id && point.date < last.date && point.basis === last.basis && point.variant === last.variant))
+      ? lastPurchaseDay(companyPoints.filter((point) => point.productId === product.id && point.date < last.date && point.variant === last.variant),last.basis ?? 'payable')
       : null;
     const volume = bought.get(product.id);
     return {
