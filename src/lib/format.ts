@@ -8,7 +8,14 @@ export const priceText = (n: number) => Math.abs(n) > 0 && Math.abs(n) < 0.01
   ? n.toLocaleString('ru-RU', { maximumSignificantDigits: 2 })
   : money.format(n);
 
-export const unitRub = (price: number) => priceText(price) + ' ₽';
+// Сравнение до копеек остаётся отдельным от вывода цены за штуку на экране.
+const unitFormat = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:2, maximumFractionDigits:4});
+export const unitPriceText = (price:number) => Math.abs(price) < 0.01 ? priceText(price) : unitFormat.format(price);
+export const unitRub = (price: number) => unitPriceText(price) + ' ₽';
+export const divisionSymbol = (price:number,quantity:number,total:number,displayed=unitPriceText(price)) => {
+  const rounded=Number(displayed.replace(/\s/gu,'').replace(',','.'));
+  return Math.abs(rounded*quantity-total)<0.000001 ? '=' : '≈';
+};
 export const changeText = (percent: number, signed = true) => {
   const magnitude = Math.abs(percent);
   const number = magnitude > 0 && magnitude < 0.1
@@ -19,14 +26,22 @@ export const changeText = (percent: number, signed = true) => {
 
 /** В рублёвом расчёте малые разницы могут быть существенны на большом объёме. */
 export function comparedPriceText(price: number, other: number) {
-  const normal = (n: number) => n.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-  const label = normal(price);
-  if ((price > 0 && price < 0.0001) || (price !== other && label === normal(other))) {
-    const precise = (n: number) => n.toLocaleString('ru-RU', { maximumSignificantDigits: 12, minimumSignificantDigits: 2 });
-    if (price !== other && precise(price) === precise(other)) return price.toString().replace('.', ',');
-    return price === other ? priceText(price) : precise(price);
+  const label = unitPriceText(price);
+  if (price !== other && label === unitPriceText(other)) {
+    for (let digits=5;digits<=12;digits++) {
+      const precise = (n:number) => n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:digits});
+      if (precise(price) !== precise(other) && (price===0 || Number(price.toFixed(digits))!==0)) return precise(price);
+    }
+    return price.toString().replace('.', ',');
   }
   return label;
+}
+
+/** Показываем дополнительные знаки, только когда без них две разные цены выглядят одинаково. */
+export function historyPriceText(value:number, other?:number, delta?:number|null) {
+  if (other===undefined || value===other) return unitPriceText(value);
+  if (delta===0 && priceText(value)===priceText(other)) return priceText(value);
+  return comparedPriceText(value,other);
 }
 
 export const formatRub = (n: number) => `${money.format(n)} ₽`;

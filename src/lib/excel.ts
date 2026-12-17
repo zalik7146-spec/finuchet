@@ -16,6 +16,7 @@ import { periodLabel, periodRange, sumAmounts, timeline, totalsByCategory } from
 import { CONFIDENCE_LABEL, SOURCE_LABEL, documentDay, formatBucket } from './format';
 
 const RUB = '#,##0.00 "₽"';
+const UNIT_PRICE = '#,##0.00######';
 const REGISTRY = 'Детальный реестр';
 const FORMULA_TRIGGER = /^(?:[\t\r\n]|\s*[=+\-@])/;
 
@@ -271,6 +272,8 @@ export async function downloadExcel(
       impact.roundingOnly ? impact.amount : null,
     ]);
   }
+  for (const c of [8,13]) effect.getColumn(c).numFmt = UNIT_PRICE;
+  effect.getColumn(14).numFmt = '0.0####"%"';
   effect.getColumn(15).numFmt = RUB;
   effect.getColumn(17).numFmt = RUB;
   styleHeader(effect);
@@ -286,6 +289,8 @@ export async function downloadExcel(
       impact.roundingOnly ? impact.amount : null,
     ]);
   }
+  for (const c of [8,11]) invoiceEffect.getColumn(c).numFmt = UNIT_PRICE;
+  invoiceEffect.getColumn(12).numFmt = '0.0####"%"';
   for (const c of [7, 13, 14]) invoiceEffect.getColumn(c).numFmt = RUB;
   styleHeader(invoiceEffect);
   autoWidth(invoiceEffect, [7, 13, 14]);
@@ -374,25 +379,26 @@ export async function downloadExcel(
   await saveWorkbook(wb, `zakupki_${suffix}.xlsx`);
 }
 
-export async function downloadPriceHistory(series: PositionHistory[]) {
+export async function downloadPriceHistory(series: PositionHistory[],sameSupplier=false) {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Динамика цен');
   ws.addRow(['Позиция', 'Условия', 'Единица', 'Дата', 'Документ №', 'Поставщик', 'Цена, ₽/ед.', 'Изменение, ₽/ед.', 'Изменение, %',
-    'Товарная категория', 'Количество', 'Сумма', 'В накладной', 'ИНН поставщика', 'Средняя за день, ₽/ед.', 'Изменение средней, %']);
+    'Товарная категория', 'Количество', 'Сумма', 'В накладной', 'ИНН поставщика', 'Средняя за день, ₽/ед.', 'Изменение средней, %', 'Сравнение']);
   for (const s of series) {
     for (const day of [...s.history].reverse()) for (const p of day.purchases ?? [day]) {
       ws.addRow([safeCellText(s.name), safeCellText(s.terms), safeCellText(s.unit), isoToUtcDate(p.doc.date), safeCellText(p.doc.documentNumber), safeCellText(p.doc.vendor),
         p.price, p.delta, p.percent === null ? null : p.percent / 100,
         safeCellText(p.category), p.quantity, p.total, safeCellText(p.rawNames.join(' / ')), safeCellText(p.doc.vendorInn),
-        day.price,day.percent === null ? null : day.percent / 100]);
+        day.price,day.percent === null ? null : day.percent / 100,sameSupplier ? 'Тот же поставщик' : 'Все поставщики']);
     }
   }
   ws.getColumn(4).numFmt = 'dd.mm.yyyy';
+  for (const c of [7,8,15]) ws.getColumn(c).numFmt = UNIT_PRICE;
   ws.getColumn(9).numFmt = '0.0####%';
   ws.getColumn(12).numFmt = RUB;
   ws.getColumn(16).numFmt = '0.0####%';
-  ws.autoFilter = { from: 'A1', to: 'P' + ws.rowCount };
+  ws.autoFilter = { from: 'A1', to: 'Q' + ws.rowCount };
   styleHeader(ws);
   autoWidth(ws, [7, 8, 12]);
   await saveWorkbook(wb, 'zakupki_динамика_цен.xlsx');

@@ -80,7 +80,7 @@ function navigationFromUrl(href = window.location.href) {
   const tab = PURCHASE_TABS.find(([id]) => id === query.get('tab'))?.[0] ?? 'registry';
   const prices = query.get('priceView') === 'impact' ? 'impact' : 'history';
   const filter = filterFromParams(query);
-  return { view, tab, prices, filter } as const;
+  return { view, tab, prices, filter, sameSupplier:query.get('suppliers')!=='all' } as const;
 }
 
 type Navigation = { view: View; tab: PurchaseTab; prices: 'impact' | 'history' };
@@ -160,6 +160,14 @@ function Ledger({ user }: { user: AppUser }) {
   const [noAccess, setNoAccess] = useState(false);
   const [view, setView] = useState<View>(() => navigationFromUrl().view);
   const [pricesView, setPricesView] = useState<'impact' | 'history'>(() => navigationFromUrl().prices);
+  const [sameSupplier, setSameSupplier] = useState(()=>navigationFromUrl().sameSupplier);
+  const supplierScope = {same:sameSupplier,choose:(same:boolean)=>{
+    const url=new URL(window.location.href);
+    if (same) url.searchParams.delete('suppliers');
+    else url.searchParams.set('suppliers','all');
+    window.history.replaceState(null,'',url.href);
+    setSameSupplier(same);
+  }};
   const [purchasesTab, setPurchasesTab] = useState<PurchaseTab>(() => navigationFromUrl().tab);
   const [navOpen, setNavOpen] = useState(false);
   const [intakeOpen, setIntakeOpen] = useState(false);
@@ -184,6 +192,7 @@ function Ledger({ user }: { user: AppUser }) {
     const restore = () => {
       const current = navigationFromUrl();
       setView(current.view);
+      setSameSupplier(current.sameSupplier);
       if (current.view === 'purchases') setPurchasesTab(current.tab);
       if (current.view === 'prices') setPricesView(current.prices);
       setFilter(current.filter);
@@ -381,7 +390,7 @@ function Ledger({ user }: { user: AppUser }) {
     return [...records.values()];
   },[reviewDocuments,currentIds]);
   const impacts = useMemo(() => priceImpacts(points, products, currentIds), [points, products, currentIds]);
-  const histories = useMemo(() => dailyPositions(positionHistories(reconciledLines, actualExpenses, products, classify)), [reconciledLines, actualExpenses, products, classify]);
+  const histories = useMemo(() => dailyPositions(positionHistories(reconciledLines, actualExpenses, products, classify, sameSupplier)), [reconciledLines, actualExpenses, products, classify, sameSupplier]);
   const invoicePrices = useMemo(
     () => invoicePriceReport(reconciledLines, actualExpenses, currentIds, products),
     [reconciledLines, actualExpenses, currentIds, products],
@@ -428,9 +437,14 @@ function Ledger({ user }: { user: AppUser }) {
     const plainVariant = priceVariant(line,product.unit,'','');
     const comparable = productPoints.filter(p => p.basis === basis && (p.variant === variant ||
       (owner && owner === p.vendorId && p.variant === plainVariant && articles.firstArticle(line,owner,p))));
-    const insight = priceInsight(product.id, price, draft.date, comparable, draft.id);
-    const extreme = !!insight.last && (insight.last.unitPrice >= 10 * price || price >= 10 * insight.last.unitPrice);
-    return { product, insight, extreme };
+    const peers = sameSupplier ? comparable.filter(p=>owner && p.vendorId===owner) : comparable;
+    const volume = source.baseQuantity ? {quantity:source.baseQuantity,totalCents:Math.round(parseAmount(line.lineTotal)*100)} : undefined;
+    const insight = priceInsight(product.id, price, draft.date, peers, draft.id, volume);
+    // При первой закупке у продавца сохраняем защиту от ошибки в разрядах.
+    const check = insight.last ?? (sameSupplier ? priceInsight(product.id,price,draft.date,comparable,draft.id).last : null);
+    const extreme = !!check && (check.unitPrice >= 10 * price || price >= 10 * check.unitPrice);
+    const otherSupplier = !!insight.last && !!owner && insight.last.vendorId !== owner;
+    return { product, insight, extreme, otherSupplier };
   };
   const lineCaution = (draft: Draft, line: DraftLine) => {
     if (line.notGoods) return;
@@ -449,10 +463,13 @@ function Ledger({ user }: { user: AppUser }) {
   const renderLineHint = (draft: Draft, line: DraftLine) => {
     const r = lineInsight(draft, line);
     return r && !r.extreme && !(draft.id && priceWarnings.get(draft.id)?.duplicate)
-      ? <PriceHint insight={r.insight} unit={r.product.unit} onOpen={setViewingId} /> : null;
+      ? <PriceHint insight={r.insight} unit={r.product.unit} sameSupplier={sameSupplier} otherSupplier={r.otherSupplier} onOpen={setViewingId} /> : null;
   };
   const countPriceRises = (draft: Draft, list: DraftLine[]) => draft.id && priceWarnings.get(draft.id)?.duplicate
-    ? 0 : list.filter(l => (lineInsight(draft,l)?.insight.deltaPct ?? 0) > 0).length;
+    ? 0 : list.filter(l => {
+      const r=lineInsight(draft,l);
+      return !r?.extreme && (r?.insight.deltaPct ?? 0)>0;
+    }).length;
 
   const run = async (action: () => Promise<void>, okText?: string) => {
     try {
@@ -704,7 +721,7 @@ function Ledger({ user }: { user: AppUser }) {
     try {
       const { downloadExcel, downloadPriceHistory } = await import('./lib/excel');
       if (view === 'prices' && pricesView === 'history') {
-        await downloadPriceHistory(historySelection ?? histories);
+        await downloadPriceHistory(historySelection ?? histories, sameSupplier);
         notify('ok', `История цен выгружена · позиций ${(historySelection ?? histories).length}`);
         return;
       }
@@ -946,13 +963,14 @@ function Ledger({ user }: { user: AppUser }) {
               {loading ? <div className="skeleton h-64" aria-busy="true" /> : pricesView === 'history' ? (
                 <>
                   <Suspense fallback={<div className="skeleton h-64" aria-label="Загрузка истории цен" />}>
-                    <PriceReport series={histories} onOpenDocument={setViewingId} onScope={setHistorySelection} />
+                    <PriceReport series={histories} scope={supplierScope} onOpenDocument={setViewingId} onScope={setHistorySelection} />
                   </Suspense>
                 </>
               ) : (
                 <>
                   <FilterBar filter={filter} categories={categories} onChange={updateFilter} period={periodLabel(reportScope)} />
                   <PriceImpactReport
+                    scope={supplierScope}
                     period={periodLabel(reportScope)}
                     estimates={invoicePrices.impacts}
                     estimateEligibleCount={invoicePrices.currentEligibleCount}
@@ -996,7 +1014,7 @@ function Ledger({ user }: { user: AppUser }) {
                     openPurchases('review');
                   }}
                 >
-                  <span className="font-semibold text-warn">Проверить накладные · {reviewDocuments.length}</span>
+                  <span className="font-semibold text-warn">Проверить накладные · {reviewDocuments.length} <span className="font-normal text-slate-600">за всё время</span></span>
                   {affectedPages.length > 0 && <span className="text-warn">Возможный повтор страниц · {formatRub(sumAmounts(affectedPages))}</span>}
                   <span className="font-semibold text-accent">Посмотреть причины →</span>
                 </a>
@@ -1022,7 +1040,8 @@ function Ledger({ user }: { user: AppUser }) {
                       filter={reportScope}
                       awaiting={awaitingTotals}
                       lines={displayLines}
-                      invoicePrices={invoicePrices}
+                      impacts={sameSupplier ? invoicePrices.impacts : impacts}
+                      scope={supplierScope}
                       histories={histories}
                       currentIds={currentIds}
                       onToggleCategory={toggleCategory}

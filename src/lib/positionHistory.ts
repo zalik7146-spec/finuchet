@@ -7,16 +7,17 @@ import {
   outlierPriceLineIds,
   unitName,
 } from './modelIdentity';
-import { priceQuantity, priceTotal } from './prices';
+import { priceQuantity, priceTotal, volumeDifference } from './prices';
 import { packageIdentity, packageLabel, variantTitle } from './packaging';
 import { supplierKeyResolver } from './suppliers';
 import { priceExclusion } from './priceExclusions';
 import { itemClassifier, uncategorized } from './itemCategories';
-import { priceText } from './format';
 
 export interface DocumentPrice {
   /** У дневной точки сохраняются все исходные счета и их собственные цены. */
   purchases?: DocumentPrice[];
+  /** Один и тот же ключ во всей истории, даже если один ИНН вписан только в части накладных. */
+  supplierId?: string | null;
   doc: Expense;
   rawNames: string[];
   category?: string;
@@ -43,9 +44,9 @@ type Totals = { cents:number; millis:number };
 function movement(current:Totals, previous?:Totals) {
   if (!previous || !Number.isSafeInteger(previous.cents) || !Number.isSafeInteger(previous.millis) ||
       !Number.isSafeInteger(current.cents) || !Number.isSafeInteger(current.millis)) return {delta:null,percent:null};
-  if (priceText(current.cents * 10 / current.millis) === priceText(previous.cents * 10 / previous.millis)) return {delta:0,percent:0};
-  const difference = Number(BigInt(current.cents)*BigInt(previous.millis)-BigInt(previous.cents)*BigInt(current.millis));
-  return {delta:difference * 10 / current.millis / previous.millis, percent:difference * 100 / current.millis / previous.cents};
+  const cost = ({cents,millis}:Totals)=>({totalCents:cents,quantity:millis/1000,unitPrice:cents*10/millis});
+  const {delta,percent} = volumeDifference(cost(current),cost(previous));
+  return {delta,percent};
 }
 
 function sumPoints(rows:DocumentPrice[]) {
@@ -66,7 +67,31 @@ function dayPoint(rows:DocumentPrice[], previous?:Totals):DocumentPrice {
 }
 
 export function dayTitle(point:DocumentPrice) {
-  return point.purchases ? 'Средняя за день · счетов ' + point.purchases.length : point.doc.vendor;
+  if (!point.purchases) return point.doc.vendor;
+  const one = point.supplierId && point.purchases.every(p=>p.supplierId===point.supplierId);
+  return (one ? point.doc.vendor+' · ' : '')+'Средняя за день · счетов '+point.purchases.length;
+}
+
+export function costOnVolume(current:DocumentPrice,previous?:DocumentPrice) {
+  if (!previous || !priceQuantity(previous.quantity) || !priceTotal(previous.total) || previous.total===0) return null;
+  const cost = (p:DocumentPrice)=>({quantity:p.quantity,totalCents:Math.round(p.total*100),unitPrice:p.price});
+  let cents = 0;
+  for (const item of current.purchases ?? [current]) {
+    if (!priceQuantity(item.quantity) || !priceTotal(item.total)) return null;
+    const change=volumeDifference(cost(item),cost(previous));
+    if (!change.roundingOnly) cents+=Math.round(change.amount*100);
+  }
+  return Number.isSafeInteger(cents) ? cents/100 : null;
+}
+
+export function supplierChange(current:DocumentPrice, previous?:DocumentPrice) {
+  if (!previous) return '';
+  const a=current.purchases ?? [current], b=previous.purchases ?? [previous];
+  const ids=(list:DocumentPrice[])=>new Set(list.map(p=>p.supplierId));
+  const now=ids(a), prior=ids(b);
+  if (now.has(null) || prior.has(null)) return 'Поставщик не определён';
+  if (now.size>1 || prior.size>1) return 'Несколько поставщиков';
+  return current.supplierId && previous.supplierId && current.supplierId!==previous.supplierId ? 'Сменился поставщик' : '';
 }
 
 /** Документы одного дня образуют одну точку, независимо от номера и порядка загрузки. */
@@ -120,7 +145,7 @@ const serviceUnits: Record<string, string> = {
 };
 type Batch = { categories: Set<string>; rawNames: Set<string>; doc: Expense; cents: number; millis: number; complete: boolean };
 
-export function positionHistories(lines: ExpenseLine[], expenses: Expense[], products: Product[], classify = itemClassifier(products, lines)): PositionHistory[] {
+export function positionHistories(lines: ExpenseLine[], expenses: Expense[], products: Product[], classify = itemClassifier(products, lines), sameSupplier = false): PositionHistory[] {
   const documents = new Map(expenses.map(e => [e.id, e]));
   const resolve = priceIdentityResolver(lines, products, expenses);
   const packIssues = inconsistentPackLineIds(lines, products);
@@ -139,9 +164,12 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     if (!info.name || (!service && linePriceIssue(line, info.linked))) continue;
     const unit = serviceUnit ?? info.unit;
     if (!unit || (!product && !physicalUnits.has(unit) && !serviceUnit)) continue;
-    const id = service ? JSON.stringify(['service', info.name, unit, taxBasis, sku, sku && (supplierKey(doc) ?? doc.id)]) : info.key;
+    const supplier = supplierKey(doc) ?? 'document:'+doc.id;
+    const scope = sameSupplier ? supplier : '';
+    const key = service ? JSON.stringify(['service', info.name, unit, taxBasis, sku, sku && supplier]) : info.key;
+    const id = scope ? JSON.stringify([scope,key]) : key;
     const family = poultry?.marking
-      ? JSON.stringify([poultry.name, poultry.condition, unit, taxBasis, sku || '', sku ? supplierKey(doc) ?? doc.id : ''])
+      ? JSON.stringify([poultry.name, poultry.condition, unit, taxBasis, sku || '', sku ? supplier : scope])
       : undefined;
     const pack = packageIdentity(line.rawName, unit);
     const terms = [
@@ -182,7 +210,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
       day.cents+=cents;
       day.millis+=millis;
       const price = cents * 10 / millis;
-      const point = { doc, category: categories.size === 1 ? [...categories][0] : 'Разные категории', rawNames: [...rawNames], price, total: cents / 100, quantity: millis / 1000 };
+      const point = { doc, supplierId:supplierKey(doc), category: categories.size === 1 ? [...categories][0] : 'Разные категории', rawNames: [...rawNames], price, total: cents / 100, quantity: millis / 1000 };
       return {...point,...movement({cents,millis},prev)};
     });
     if (history.length) result.push({ id, name, unit, terms, service, family, marking, history });

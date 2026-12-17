@@ -38,7 +38,7 @@ export function DocumentReviewQueue({
               {autoLinking ? 'Привязываем…' : 'Автопривязать по справочнику'}
             </button>
           )}
-          <p className="text-sm text-slate-600">Документы по {formatDate(today)}</p>
+          <p className="text-sm text-slate-600">За всё время по {formatDate(today)}</p>
         </div>
       </header>
       {loading ? <div className="skeleton m-4 h-20" /> : (

@@ -1,4 +1,4 @@
-import { priceText } from './format';
+import { priceText, unitPriceText } from './format';
 import { quantityIssue } from './packaging';
 import { conflictingProductIds, priceSkuResolver, priceVariant, unitName } from './modelIdentity';
 import { priceBasis } from './priceTerms';
@@ -124,7 +124,11 @@ export function summarizePriceImpacts(rows: PriceImpact[]) {
   return { rise: riseCents / 100, fall: fallCents / 100, net: (riseCents + fallCents) / 100, unchanged };
 }
 
-export function comparePrices(product: Product, current: PurchasePrice, previous: PurchasePrice): PriceImpact {
+type ComparablePrice = Pick<PurchasePrice,'totalCents'|'quantity'|'unitPrice'>;
+
+/** Разница стоимости текущего объёма. В обоих отчётах и на графике используем
+ * суммы в копейках и исходное количество, без округления цены за единицу. */
+export function volumeDifference(current:ComparablePrice, previous:ComparablePrice) {
   const priorQuantity = BigInt(Math.round(previous.quantity * 1000));
   const currentQuantity = BigInt(Math.round(current.quantity * 1000));
   const numerator = BigInt(current.totalCents) * priorQuantity - BigInt(previous.totalCents) * currentQuantity;
@@ -133,15 +137,18 @@ export function comparePrices(product: Product, current: PurchasePrice, previous
   // Каждая сумма округлена до копейки. Возможные цены перекрываются, если
   // |S1/Q1 − S2/Q2| < 0,5/Q1 + 0,5/Q2 (S в копейках). Значимые суммы сохраняем.
   const roundingOnly = magnitude > 0n && cents <= 1n && 2n * magnitude < priorQuantity + currentQuantity
-    && priceText(current.unitPrice) === priceText(previous.unitPrice);
+    && (cents === 0n || priceText(current.unitPrice) === priceText(previous.unitPrice));
+  const difference = roundingOnly ? 0 : Number(numerator);
   return {
-    product,
-    current,
-    previous,
     amount: Number(numerator < 0n ? -cents : cents) / 100,
-    percent: roundingOnly || numerator === 0n ? 0 : previous.unitPrice > 0 ? ((current.unitPrice - previous.unitPrice) / previous.unitPrice) * 100 : null,
-    ...(roundingOnly ? { roundingOnly: true } : {}),
+    delta: difference * 10 / Number(currentQuantity) / Number(priorQuantity),
+    percent: previous.totalCents > 0 ? difference * 100 / Number(currentQuantity) / previous.totalCents : null,
+    ...(roundingOnly ? { roundingOnly: true as const } : {}),
   };
+}
+
+export function comparePrices(product: Product, current: PurchasePrice, previous: PurchasePrice): PriceImpact {
+  return {product,current,previous,...volumeDifference(current,previous)};
 }
 
 /** Общая цена дня взвешена по объёму. Не переносим реквизиты одной накладной на несколько. */
@@ -204,22 +211,38 @@ function lastPurchaseDay(points: PricePoint[]) {
   const last = points.reduce((a, b) => (b.date >= a.date ? b : a));
   const rows = points.filter(p=>p.date === last.date && p.variant === last.variant && p.basis === last.basis);
   if (rows.length === 1) return last;
-  if (!rows.every((p):p is PurchasePrice=>'totalCents' in p && 'quantity' in p && typeof p.quantity === 'number'
-      && typeof p.totalCents === 'number' && p.quantity > 0 && p.totalCents > 0)) return null;
+  if (!rows.every(hasTotals)) return null;
   return weightedDay(rows) ?? null;
 }
 
-export function priceInsight(productId: string, unitPrice: number, date: string, points: PricePoint[], excludeExpenseId?: string): PriceInsight {
+function hasTotals(p:PricePoint): p is PurchasePrice {
+  return 'totalCents' in p && typeof p.totalCents === 'number' && p.totalCents>0 && Number.isSafeInteger(p.totalCents) &&
+    'quantity' in p && typeof p.quantity === 'number' && priceQuantity(p.quantity);
+}
+
+function changePercent(current:{unitPrice:number; quantity?:number; totalCents?:number},previous:PricePoint) {
+  if (current.totalCents !== undefined && Number.isSafeInteger(current.totalCents) &&
+      current.quantity !== undefined && priceQuantity(current.quantity) && hasTotals(previous)) {
+    return volumeDifference({unitPrice:current.unitPrice,quantity:current.quantity,totalCents:current.totalCents},previous).percent;
+  }
+  if (previous.unitPrice <= 0) return null;
+  return unitPriceText(previous.unitPrice) === unitPriceText(current.unitPrice) ? 0 :
+    (current.unitPrice - previous.unitPrice) / previous.unitPrice * 100;
+}
+
+export function priceInsight(productId: string, unitPrice: number, date: string, points: PricePoint[], excludeExpenseId?: string,
+  volume?: Pick<ComparablePrice,'quantity'|'totalCents'>): PriceInsight {
   const now = parse(date);
   const earlier = points.filter((p) => p.productId === productId && p.expenseId !== excludeExpenseId && p.date < date);
   const last = lastPurchaseDay(earlier);
   if (!last) return { last: null, best90: null, deltaPct: null };
   const recent = earlier.filter((p) => now - parse(p.date) <= 90 * DAY);
   const cheapest = recent.length ? recent.reduce((a, b) => (b.unitPrice < a.unitPrice ? b : a)) : null;
+  const current = { unitPrice, ...volume };
   return {
     last,
-    best90: cheapest && priceText(cheapest.unitPrice) !== priceText(unitPrice) && cheapest.unitPrice < unitPrice ? cheapest : null,
-    deltaPct: priceText(last.unitPrice) === priceText(unitPrice) ? 0 : last.unitPrice > 0 ? ((unitPrice - last.unitPrice) / last.unitPrice) * 100 : null,
+    best90: cheapest && (changePercent(current,cheapest) ?? 0)>0 ? cheapest : null,
+    deltaPct: changePercent(current,last),
   };
 }
 
@@ -307,7 +330,7 @@ export function productSummaries(
       last,
       ...(multiplePrices && {multiplePrices}),
       prev,
-      changePct: last && prev && priceText(last.unitPrice) === priceText(prev.unitPrice) ? 0 : last && prev && prev.unitPrice > 0 ? ((last.unitPrice - prev.unitPrice) / prev.unitPrice) * 100 : null,
+      changePct: last && prev ? changePercent(last,prev) : null,
       boughtQuantity: (volume?.baseMillis ?? 0) / 1000,
       documentQuantities: Array.from(volume?.documentMillis ?? [], ([unit, millis]) => ({ unit, quantity: millis / 1000 })),
       missingQuantityCount: volume?.missing ?? 0,

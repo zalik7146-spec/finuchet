@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { sanitizeItems } from './server/documents';
 import { reconcileExcel } from './server/invoiceTable';
+import { reconcileTextVat } from './server/textVat';
 import { documentDay } from './src/lib/format';
 import { xlsxToText } from './server/xlsx';
 import { RecognitionError, recognizeWithFallback } from './server/recognition';
@@ -171,8 +172,8 @@ function buildSystemInstruction(source: Source): string {
     '- docQuantity и docUnit — количество и единица как в документе (например 10 и «меш»); если не указаны — 0 и пустая строка. В выгрузках 1С количество в кг часто записано с тремя нулями или точкой-разделителем тысяч («1.000», «2.000», «3.000»): обязательно проверяй цена × количество ≈ lineTotal, чтобы не прочитать 1000 кг как 1 кг.',
     '- lineTotal — перепиши сумму строки после скидки с НДС. Если напечатана только стоимость до НДС, скопируй её без пересчёта и укажи net. Не подгоняй суммы под итог, не распределяй разницу и не начисляй налог самостоятельно.',
     '- unitPrice — только напечатанная цена одной единицы (не сумма, не вычисляй). unitPriceBasis — net для цены до НДС, gross для итоговой цены. Пропусти при неясности. hasDiscount — true только при явной скидке. Повторно проверь разряды количества, сопоставив его с ценой и суммой. Если количество сомнительно, верни docQuantity и baseQuantity равными 0.',
-    '- Для каждой позиции, включая услуги, прочитай ставку из её ячейки «НДС», «Ставка НДС» или «Налоговая ставка». Скопируй значение ставки в vatMark дословно (например «10%», «0%», «без НДС»). Число без знака % бери только из колонки ставки. Используй общую ставку для нескольких строк лишь когда документ явно указывает, что она действует для всех этих строк. При разных ставках сопоставляй по строкам. Денежная сумма НДС, итог по группе ставок и цена без НДС не являются ставкой. Если ставка отсутствует, противоречива или неразборчива, пропусти vatMark. Не вычисляй её и не подставляй по товару или дате.',
-    '- vatBasis описывает именно сохранённую сумму lineTotal: gross — включая налог, net — до начисления налога, none — операция явно без НДС. Для none обязательно скопируй явную отметку «без НДС» или равнозначную надпись в vatMark. Ставка 0% не означает «без НДС». Если база неясна, пропусти vatBasis. Не считай отсутствие ставки признаком «без НДС».',
+    '- Для каждой позиции, в том числе первой строки, знакомого товара и услуги, прочитай ставку в тексте этой строки или в её ячейке «НДС», «Ставка НДС» или «Налоговая ставка». Скопируй значение ставки в vatMark дословно (например «10%», «0%», «без НДС»). Число без знака % бери только из колонки ставки. Используй общую ставку для нескольких строк лишь когда документ явно указывает, что она действует для всех этих строк. При разных ставках сопоставляй по строкам. Денежная сумма НДС, итог по группе ставок и цена без НДС не являются ставкой. Если ставка отсутствует, противоречива или неразборчива, оставь vatMark пустой строкой. Не вычисляй её и не подставляй по товару или дате.',
+    '- vatBasis описывает именно сохранённую сумму lineTotal: gross — включая налог, net — до начисления налога, none — операция явно без НДС. Для none обязательно скопируй явную отметку «без НДС» или равнозначную надпись в vatMark. Ставка 0% не означает «без НДС». Если база неясна, укажи unknown. Не считай отсутствие ставки признаком «без НДС».',
     '- Если раздельно напечатаны суммы до налога и самого налога по строке (в УПД графы 5 и 8), перепиши их как netAmount и vatAmount. Не вычисляй и не дублируй итог документа. Для стоимости с налогом из графы 9 всегда укажи gross, в том числе на втором листе.',
     '- Проверь итоги под таблицей. Только если для всего документа напечатана одна ставка с процентом, скопируй буквальную подпись (например «Сумма НДС (10.0%)») в vatSummaryLabel, сумму напротив в vatSummaryAmount и поставь vatSummarySingle=true. Процент скидки, колонка «Сумма скидки», «Включая НДС» без процента и разные ставки этого не допускают. Поле vatTotal — отдельный напечатанный итог «Всего НДС». Ничего не вычисляй, отсутствующие поля пропускай.',
     '- Сверь строки с итогом. При расхождении сохрани напечатанные цифры и укажи low. Не пропускай строки и не считай промежуточный итог ещё одной позицией.',
@@ -300,7 +301,7 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
                 type: Type.ARRAY,
                 items: {
                   type: Type.OBJECT,
-                  required: ['rawName', 'docQuantity', 'docUnit', 'lineTotal', 'notGoods', 'productId', 'baseQuantity', 'suggestedName', 'suggestedUnit'],
+                  required: ['rawName', 'docQuantity', 'docUnit', 'lineTotal', 'notGoods', 'productId', 'baseQuantity', 'suggestedName', 'suggestedUnit','vatBasis','vatMark'],
                   properties: {
                     rawName: { type: Type.STRING },
                     sku: { type: Type.STRING },
@@ -317,8 +318,8 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
                     baseQuantity: { type: Type.NUMBER },
                     suggestedName: { type: Type.STRING },
                     suggestedUnit: { type: Type.STRING },
-                    vatBasis: { type: Type.STRING, enum: ['gross', 'net', 'none'] },
-                    vatMark: { type: Type.STRING, description: 'Дословное значение из ячейки ставки этой позиции или явно общей для всех строк ставки.' },
+                    vatBasis: { type: Type.STRING, enum: ['gross', 'net', 'none', 'unknown'], description:'Учитывает ли сумма строки налог. При отсутствии сведений выбери unknown.' },
+                    vatMark: { type: Type.STRING, description: 'Дословная ставка позиции из графы 7, текста строки или явно общей ставки. Если нет явной ставки, пустая строка.' },
                   },
                 },
               },
@@ -347,7 +348,8 @@ app.post('/api/expenses/extract', async (req: Request, res: Response, next: Next
     );
 
     const fromTable = source === 'xlsx' ? reconcileExcel(parsed, text) : undefined;
-    const items = sanitizeItems(fromTable ?? parsed, categories, new Set(products.map((p) => p.id)), source === 'text',
+    const fromNote = source === 'text' ? reconcileTextVat(parsed,text) : undefined;
+    const items = sanitizeItems(fromTable ?? fromNote ?? parsed, categories, new Set(products.map((p) => p.id)), source === 'text',
       file?.mimetype.startsWith('image/') === true, bundle);
     if (!items.length) {
       throw new HttpError(422, 'no_expenses', 'Не удалось извлечь расход. Проверьте, видна ли сумма к оплате, или добавьте расход вручную.');

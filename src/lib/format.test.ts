@@ -1,5 +1,20 @@
 import { expect, test } from 'vitest';
-import { changeText, comparedPriceText, displayFileName, documentDay, isValidIsoDate, parseAmount, unitRub } from './format';
+import { changeText, comparedPriceText, displayFileName, documentDay, isValidIsoDate, parseAmount, unitRub, unitPriceText, divisionSymbol, historyPriceText } from './format';
+
+test('цена и разница в долях копейки сохраняются отдельно от рублёвого итога',()=>{
+  const old = 41368.80/150, now = 44360.25/150;
+  expect([old,now,now-old].map(unitPriceText)).toEqual(['275,792','295,735','19,943']);
+  expect(unitPriceText(294.525)).toBe('294,525');
+  expect(unitPriceText(781.1000049)).toBe('781,10');
+  expect(divisionSymbol(now,150,44360.25)).toBe('=');
+  expect(divisionSymbol(10/3,3,10)).toBe('≈');
+  expect(divisionSymbol(1111.11,10,11111.1)).toBe('=');
+  expect(historyPriceText(1.00001,1,0.00001)).toBe('1,00001');
+  expect(historyPriceText(1,1.00001,0.00001)).toBe('1,00');
+  expect(historyPriceText(225.18/13,277.15/16,0)).toBe('17,32');
+  expect(historyPriceText(277.15/16,225.18/13,0)).toBe('17,32');
+  expect(historyPriceText(295.735,295.735,0)).toBe('295,735');
+});
 
 test('малые изменения и цены единицы не показываются как ноль', () => {
   expect(unitRub(0.00001)).toBe('0,00001 ₽');
