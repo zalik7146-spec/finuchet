@@ -87,6 +87,27 @@ const metricSizes = (raw: string) => [...raw.toLowerCase().normalize('NFKC')
     return { unit, value };
   });
 
+/** Размер спецодежды или перчаток — часть товара, даже если справочник общий. */
+export function apparelSize(raw: string) {
+  const name = raw.normalize('NFKC').toLowerCase();
+  if (!/(?:перчатк|варежк|рукавиц|халат|костюм|жилет|комбинезон|бахил|нарукавник|фартук|галош|ботинк|сапог|футболк|куртк)/u.test(name)) return '';
+  const sizes = [...name.matchAll(/(?:^|[\s(,:/])((?:[2-9]|x{1,4})?x[sl]|[sml])(?=$|[\s),;/.])/gu)].map(m=>m[1].toUpperCase());
+  const numeric = /(?:размер|р-р|разм)\.?\s*[:№]?\s*(\d{1,3}(?:[.,]\d)?(?:\s*[-–/]\s*\d{1,3})?)(?![\d\p{L}])/u.exec(name);
+  if (numeric) sizes.push(numeric[1].replace(/\s+/gu,'').replace('–','-').replace(',','.'));
+  return [...new Set(sizes)].join('/');
+}
+
+export function packageLabel(size: string) {
+  return size.replace(/(?:^| )разм=([^ ]+)/gu,' размер $1').trim()
+    .replace(/(?<![\d.])0\.00(\d)кг(?!\p{L})/gu,'$1 г')
+    .replace(/(\d)(кг|л|шт|пар)/gu,'$1 $2').replace(/(\d)\.(\d)/gu,'$1,$2');
+}
+
+export function variantTitle(name:string,raw?:string) {
+  const size = raw && apparelSize(raw);
+  return size && apparelSize(name) !== size ? name+' · '+size : name;
+}
+
 /** Отпечаток фасовки для цены за штуку. 0,25 кг и 250 г эквивалентны. */
 export function packageIdentity(raw: string, unit: string) {
   if (!['шт', 'уп', 'пар'].includes(unitName(unit))) return '';
@@ -96,10 +117,12 @@ export function packageIdentity(raw: string, unit: string) {
     return name.replace(/[\s«»"“”]/gu, '').replace(/(\d)[хx*](?=\d)/gu, '$1×');
   }
   const sizes = metricSizes(name).map(s => s.value + s.unit);
+  const garment = apparelSize(raw);
+  const pairs = name.match(/(\d+)\s*пар(?:ы|а)?(?![\p{L}])/u)?.[1];
   const count = name.match(/(\d+)\s*шт(?:ук)?(?![\p{L}])/u)?.[1];
   const multi = name.match(/(\d+)\s*[хx×*]\s*\d+(?:[.,]\d+)?\s*(?:кг|г|гр|л|мл)(?![\p{L}])/u)?.[1];
   const model = name.match(/(?:^|[\s,(])(?:модел[ьи]|арт(?:икул)?)\.?\s*[:№]?\s*([\p{L}\d][\p{L}\d./-]*)/u)?.[1];
-  return [...sizes, count && count + 'шт', multi && multi + '×', model].filter(Boolean).join(' ');
+  return [garment && 'разм='+garment, pairs && pairs+'пар', ...sizes, count && count + 'шт', multi && multi + '×', model].filter(Boolean).join(' ');
 }
 
 /** Число штук в конкретной таре. Не используем «1х6» или число в скобках как доказательство. */

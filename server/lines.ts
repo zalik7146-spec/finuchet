@@ -2,6 +2,7 @@ import type { RecognizedPriceTerms } from '../src/types';
 import { validVatRate } from '../src/lib/priceTerms';
 import { toCents, validAmount } from '../src/lib/money';
 import { printedPriceCheck, unitCodeWarning } from '../src/lib/unitCodes';
+import { commonVatRate, verifiedLineVat } from './vatEvidence';
 
 export type BaseUnit = 'кг' | 'л' | 'шт' | 'м' | 'уп';
 const UNITS = new Set<string>(['кг', 'л', 'шт', 'м', 'уп']);
@@ -52,7 +53,8 @@ function checkUnitPrice(o: Record<string, unknown>, qty: number | null, unit: nu
 function readVat(mark: unknown, basis: unknown): RecognizedPriceTerms {
   const value = str(mark, 100).toLowerCase().replace(/\s+/g, ' ').trim();
   const exempt = /^(?:без ндс|без налога \(ндс\)|(?:ндс )?не облагается(?: ндс)?|не подлежит обложению ндс)[.]?$/.test(value);
-  if (exempt || (basis === 'none' && !value)) return basis === 'gross' || basis === 'net' ? {} : { vat: 'none' };
+  // Метка «без НДС» требует дословной отметки, как и любая числовая ставка.
+  if (exempt) return basis === 'gross' || basis === 'net' ? {} : { vat: 'none' };
   const terms: RecognizedPriceTerms = {};
   if (basis === 'gross' || basis === 'net') terms.vat = basis;
   const match = /^(?:(?:налоговая ставка|ставка(?: ндс)?|ндс)\s*[:=]?\s*)?(\d{1,3}(?:[.,]\d{1,2})?)\s*%?$/.exec(value);
@@ -64,11 +66,13 @@ function readVat(mark: unknown, basis: unknown): RecognizedPriceTerms {
 }
 
 /** Проверяет строки документа из ответа модели: выдуманные id товаров, нулевые количества и мусор отбрасываются. */
-export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedLine[] {
+export function sanitizeLines(raw: unknown, productIds: Set<string>, document?: { fields:Record<string,unknown>; amount:number }): SanitizedLine[] {
   if (!Array.isArray(raw)) return [];
   const out: SanitizedLine[] = [];
-  for (const item of raw) {
-    const o = (item ?? {}) as Record<string, unknown>;
+  const rows = raw.map(item => (item ?? {}) as Record<string, unknown>);
+  const taxes = rows.map(o => readVat(o.vatMark, o.vatBasis));
+  const commonRate = document && commonVatRate(document.fields, document.amount, rows, taxes);
+  for (const [i,o] of rows.entries()) {
     const rawName = str(o.rawName, 300);
     const lineTotal = numericField(o.lineTotal, 2, true);
     if (!rawName || rawName !== String(o.rawName).trim() || lineTotal === null || !validAmount(lineTotal)) continue;
@@ -78,8 +82,8 @@ export function sanitizeLines(raw: unknown, productIds: Set<string>): SanitizedL
     const id = str(o.productId, 80);
     const unit = str(o.suggestedUnit, 5);
     const sku = notGoods ? '' : str(o.sku, 80);
-    const priceTerms = readVat(o.vatMark, o.vatBasis);
-    const reviewPrice = checkUnitPrice(o, docQuantity, unitPrice, lineTotal, priceTerms);
+    const { terms:priceTerms, warning } = verifiedLineVat(o, lineTotal, taxes[i], commonRate);
+    const reviewPrice = warning || checkUnitPrice(o, docQuantity, unitPrice, lineTotal, priceTerms);
     out.push({
       rawName,
       docQuantity,

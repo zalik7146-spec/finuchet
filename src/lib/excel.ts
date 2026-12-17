@@ -5,7 +5,8 @@ import { findDuplicatePairs } from './duplicates';
 import type { PositionHistory } from './positionHistory';
 import { invoicePriceReport } from './invoicePrices';
 import { coverageStatus, priceCoverage } from './priceCoverage';
-import { vatLabel } from './priceTerms';
+import { vatGaps, vatLabel } from './priceTerms';
+import { variantTitle } from './packaging';
 import { priceChangeAmount, summarizePriceImpacts, type PriceImpact } from './prices';
 import { reconcileDocuments, reconciliationLabel } from './reconciliation';
 import { allocateDocuments, groupAllocations } from './allocation';
@@ -101,7 +102,7 @@ export async function downloadExcel(
   products: Product[] = [],
   impacts: PriceImpact[] = [],
   estimate?: ReturnType<typeof invoicePriceReport>,
-  warnings = invoicePriceWarnings(lines, products, findDuplicatePairs(expenses, new Set())),
+  warnings = invoicePriceWarnings(lines, products, findDuplicatePairs(expenses, new Set()), expenses),
   conflicts = conflictingProductIds(lines, products),
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
@@ -251,7 +252,7 @@ export async function downloadExcel(
   for (const impact of impacts) {
     const { product, current, previous, percent } = impact;
     effect.addRow([
-      safeCellText(product.name),
+      safeCellText(variantTitle(product.name,current.rawName)),
       safeCellText(current.rawName),
       safeCellText(current.vendor),
       current.date,
@@ -339,16 +340,20 @@ export async function downloadExcel(
   styleHeader(allocation);
   autoWidth(allocation, [5]);
   const reconciliationSheet = wb.addWorksheet('Сверка документов');
-  reconciliationSheet.addRow(['Дата', 'Документ', 'Поставщик', 'Сумма документа', 'Сумма строк', 'Разница', 'Статус']);
+  const gaps = vatGaps(lines);
+  reconciliationSheet.addRow(['Дата', 'Документ', 'Поставщик', 'Сумма документа', 'Сумма строк', 'Разница', 'Статус', 'Сверить страницы с №', 'Возможный повтор, ₽','Уточнить НДС, строк']);
   for (const expense of sorted) {
     const result = reconciliations.get(expense.id)!;
+    const overlap = warnings.get(expense.id)?.overlap;
     reconciliationSheet.addRow([
       isoToUtcDate(expense.date), safeCellText(expense.documentNumber), safeCellText(expense.vendor),
       result.amountCents / 100, result.lineCents / 100, result.differenceCents / 100, reconciliationLabel[result.status],
+      safeCellText(overlap?.other.documentNumber),overlap?.other.amount ?? null,gaps.get(expense.id)?.count ?? 0,
     ]);
   }
   reconciliationSheet.getColumn(1).numFmt = 'dd.mm.yyyy';
-  for (const column of [4, 5, 6]) reconciliationSheet.getColumn(column).numFmt = RUB;
+  for (const column of [4, 5, 6, 9]) reconciliationSheet.getColumn(column).numFmt = RUB;
+  if (sorted.length) reconciliationSheet.autoFilter = {from:'A1',to:'J'+(sorted.length+1)};
   styleHeader(reconciliationSheet);
   autoWidth(reconciliationSheet, [4, 5, 6]);
   const groups = wb.addWorksheet('Товарные категории');

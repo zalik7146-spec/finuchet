@@ -4,8 +4,11 @@ import { splitExpense, type SplitPlan } from '../lib/splitExpense';
 import { matchingModel } from '../lib/modelIdentity';
 import { readOriginal } from '../lib/originals';
 import { SourcePreview } from './SourcePreview';
+import { PageNotice } from './PageNotice';
+import type { PageOverlap } from '../lib/pageOverlap';
 import { SourceReviewPanel } from './SourceReviewPanel';
 import { validateLine } from '../lib/draftLines';
+import { documentReconciliation } from '../lib/reconciliation';
 import { LinesEditor } from './LinesEditor';
 import { findMatchesFor, isDuplicate, type DupFields } from '../lib/duplicates';
 import { emptyDraft } from '../lib/extract';
@@ -56,7 +59,9 @@ export function ReviewDialog({
   mode,
   initial,
   sourceFile,
+  overlap,
   focusLineId,
+  focusVat,
   categories,
   products,
   renderLineHint,
@@ -72,7 +77,9 @@ export function ReviewDialog({
   mode: 'new' | 'edit';
   initial: Draft[];
   sourceFile?: File;
+  overlap?: PageOverlap;
   focusLineId?: string;
+  focusVat?: boolean;
   categories: Category[];
   products: Product[];
   /** Подсказка под позицией (сравнение цен). */
@@ -106,6 +113,7 @@ export function ReviewDialog({
     } finally {setLoadingOriginal(false);}
   };
   const [drafts, setDrafts] = useState<Draft[]>(initial);
+  const [reviewTotals,setReviewTotals] = useState<Draft[]>();
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
@@ -154,7 +162,11 @@ export function ReviewDialog({
   const total = drafts.reduce((s, d) => s + (parseAmount(d.amount) || 0), 0);
   const attention = drafts.filter((d) => d.sourceType !== 'manual' && d.aiConfidence !== 'high').length;
 
-  const save = async () => {
+  const differences = drafts.flatMap((d,index)=>{
+    const result = documentReconciliation(parseAmount(d.amount),d.lines.map(l=>parseAmount(l.lineTotal)));
+    return result.status === 'short' || result.status === 'over' ? [{d,index,result}] : [];
+  });
+  const save = async (approved?:Draft[]) => {
     if (savingRef.current) return;
     setSaveError(undefined);
     setShowErrors(true);
@@ -168,6 +180,11 @@ export function ReviewDialog({
       });
       return;
     }
+    if (differences.length && approved !== drafts) {
+      setReviewTotals(drafts);
+      return;
+    }
+    setReviewTotals(undefined);
     savingRef.current = true;
     setSaving(true);
     try {
@@ -198,7 +215,7 @@ export function ReviewDialog({
           <button className="btn" onClick={onClose} disabled={saving}>
             Отмена
           </button>
-          <button className="review-confirm btn btn-primary" onClick={save} disabled={saving || !drafts.length}>
+          <button className="review-confirm btn btn-primary" onClick={()=>void save()} disabled={saving || !drafts.length}>
             {saving ? 'Сохранение…' : mode === 'edit' ? 'Сохранить изменения' : 'Подтвердить и сохранить'}
           </button>
         </>
@@ -265,6 +282,7 @@ export function ReviewDialog({
                     {loadingOriginal ? 'Открываем…' : 'Показать оригинал'}
                   </button>}
                   {originalError && <p className="w-full text-warn" role="alert">{originalError}</p>}
+                  {overlap && d.amount === initial[i]?.amount && <PageNotice overlap={overlap} />}
                   {mode === 'new' && (
                     <span className="ml-auto flex gap-4">
                       {d.lines.length > 1 && categories.length > 1 && !splitPlan && (
@@ -386,6 +404,7 @@ export function ReviewDialog({
 
                 <LinesEditor
                   focusLineId={focusLineId}
+                  focusVat={focusVat}
                   suggest={(line) => line.candidate || (mode === 'edit' ? matchingModel(line, d.vendor, d.vendorInn, products, savedLines, expenses)?.name : undefined)}
                   lines={d.lines}
                   refresh={() => refresh(d.key)}
@@ -496,6 +515,28 @@ export function ReviewDialog({
           )}
         </div>
       </div>
+      {reviewTotals && <Modal title="Суммы не сходятся" width="max-w-lg" onClose={()=>setReviewTotals(undefined)}
+        footer={<>
+          <button className="btn" onClick={()=>void save(reviewTotals)}>Сохранить для сверки</button>
+          <button className="btn btn-primary" data-dialog-initial-focus onClick={()=>{
+            setReviewTotals(undefined);
+            const key=differences[0]?.d.key;
+            requestAnimationFrame(()=>{
+              const field=document.getElementById(key+'-amount');
+              field?.focus({preventScroll:true});
+              field?.scrollIntoView({block:'center'});
+            });
+          }}>Проверить суммы</button>
+        </>}>
+        <div className="space-y-3 p-4 text-sm">
+          {differences.map(({d,index,result})=><div key={d.key}>
+            <strong className="wrap-anywhere">{d.vendor} · {d.documentNumber ? '№ '+d.documentNumber : 'Документ '+(index+1)}</strong>
+            <div className="tabular-nums">Итог {formatRub(result.amountCents/100)} · строки {formatRub(result.lineCents/100)}</div>
+            <p className="font-semibold text-warn">Расхождение {formatRub(Math.abs(result.differenceCents)/100)}</p>
+          </div>)}
+          <p>В расходы попадёт итог документа. Цены из него появятся в сравнении после исправления сумм.</p>
+        </div>
+      </Modal>}
       {viewing && <ExpenseView lines={savedLines} products={products} expense={viewing} onClose={() => setViewing(null)} />}
     </Modal>
   );

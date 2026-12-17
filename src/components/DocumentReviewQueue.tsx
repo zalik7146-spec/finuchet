@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PageNotice } from './PageNotice';
 import type { Expense } from '../types';
 import { documentReviewReasons, type DocumentReviewReason, type documentsForReview } from '../lib/documentReview';
 import { formatDate, formatRub, formatSignedRub } from '../lib/format';
@@ -22,7 +23,8 @@ export function DocumentReviewQueue({
   onAutoLink?: () => void;
   autoLinking?: boolean;
 }) {
-  const [reason, setReason] = useState<DocumentReviewReason | 'all'>('all');
+  const [selection, setReason] = useState<DocumentReviewReason | 'all'>('all');
+  const reason = selection !== 'all' && items.some(item=>item.reasons.includes(selection)) ? selection : 'all';
   const visible = reason === 'all' ? items : items.filter((item) => item.reasons.includes(reason));
   const hasUnlinked = items.some((item) => item.reasons.includes('product'));
 
@@ -39,39 +41,40 @@ export function DocumentReviewQueue({
           <p className="text-sm text-slate-600">Документы по {formatDate(today)}</p>
         </div>
       </header>
-      <p className="px-4 pb-3 text-sm text-slate-600">Здесь видно, в каких накладных расходятся данные и что нужно уточнить.</p>
       {loading ? <div className="skeleton m-4 h-20" /> : (
         <>
-          <div className="section-switch mx-4 mb-3 grid grid-cols-2 sm:inline-flex" role="group" aria-label="Причина проверки">
+          <div className="section-switch mx-4 mb-3 grid grid-cols-2 flex-wrap sm:inline-flex" role="group" aria-label="Причина проверки">
             <button type="button" className="section-option" aria-pressed={reason === 'all'} onClick={() => setReason('all')}>
               Все · {items.length}
             </button>
-            {documentReviewReasons.map(([id, label]) => (
+            {documentReviewReasons.filter(([id])=>items.some(item=>item.reasons.includes(id))).map(([id, label]) => (
               <button key={id} type="button" className="section-option" aria-pressed={reason === id} onClick={() => setReason(id)}>
-                {label} · {items.filter((item) => item.reasons.includes(id)).length}
+                {label}<span className="whitespace-nowrap"> · {items.filter((item) => item.reasons.includes(id)).length}</span>
               </button>
             ))}
           </div>
           {visible.length ? (
             <ul className="divide-y divide-line border-t border-line">
-              {visible.map(({ expense, reasons, result, unlinkedLines, quantityLine, quantityUnit, quantityReason, quantityCount }) => (
+              {visible.map(({ expense, reasons, result, overlap, unlinkedLines, quantityLine, quantityUnit, quantityReason, quantityCount }) => (
                 <li key={expense.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                   <div className="min-w-0">
                     <p className="wrap-anywhere font-semibold">{expense.vendor || 'Без контрагента'}</p>
                     <p className="num wrap-anywhere mt-0.5 text-sm text-slate-600">
                       {formatDate(expense.date)}{expense.documentNumber && ` · № ${expense.documentNumber}`} · {formatRub(expense.amount)}
                     </p>
-                    <div className="mt-2 flex flex-wrap gap-1">
+                    {!overlap && <div className="mt-2 flex flex-wrap gap-1">
                       {documentReviewReasons.filter(([id]) => reasons.includes(id)).map(([id, label]) => (
                         <span key={id} className="price-status" data-tone="up">
                           {label}{id === 'product' && ` · ${unlinkedLines.length}`}
                         </span>
                       ))}
-                    </div>
+                    </div>}
+                    <PageNotice overlap={overlap} onView={onView} />
                     {quantityLine && <p className="mt-1 text-sm text-warn">
                       {quantityLine.rawName} · {quantityReason}
                       <br />В документе {quantityLine.docQuantity ?? '—'} {quantityLine.docUnit}
-                      {quantityUnit && <> · Для сравнения {quantityLine.baseQuantity ?? '—'} {quantityUnit}</>}
+                      {quantityUnit && quantityLine.baseQuantity != null && (quantityLine.docUnit !== quantityUnit || quantityLine.docQuantity !== quantityLine.baseQuantity)
+                        && <> · Для сравнения {quantityLine.baseQuantity} {quantityUnit}</>}
                       {quantityCount > 1 && <> · Ещё строк для сверки {quantityCount - 1}</>}
                     </p>}
                     {reasons.includes('duplicate') && <p className="mt-1 text-sm text-slate-600">До сверки накладная не участвует в сравнении цен.</p>}

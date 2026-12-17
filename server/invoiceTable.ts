@@ -2,18 +2,21 @@ import { baseUnitForDocument, metricConversionQuantity, unitName } from '../src/
 import { toCents, validAmount } from '../src/lib/money';
 import { numericField } from './lines';
 import { HttpError } from './extractAccess';
+import { printedFooterRate, footerMatches } from './vatEvidence';
 
 const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
 const caption = (s: string) => plain(s).replace(/(?:[, ]+(?:руб(?:лей)?\.?|₽|руб\. коп\.))?[:.]?$/u,'').trim();
 const columns = {
-  name:/^(?:наименование(?: (?:товара|товаров|товара \(работ, услуг\)|товаров \(работ, услуг\)|продукции|номенклатуры))?|товар|товары \(работы, услуги\)|номенклатура|товары \(работы, услуги\), имущественные права)$/,
+  name:/^(?:наименование(?: (?:товара|товаров|товара \(работ, услуг\)|товаров \(работ, услуг\)|продукции|номенклатуры))?|название товара|товар|товары \(работы, услуги\)|номенклатура|товары \(работы, услуги\), имущественные права)$/,
   qty:/^(?:количество(?: \(объем\))?|кол[- ]?во)$/,
   unit:/^(?:ед(?:\.? изм(?:ерения)?)?|единица(?: измерения)?|условное обозначение \(национальное\))$/,
   total:/^(?:(?:сумма|стоимость|всего|итого|стоимость товаров \(работ, услуг\)) (?:с (?:ндс|налогом)|включая ндс)|сумма к оплате|к оплате)$/,
   amount:/^сумма$/,
   price:/^цена(?: за (?:единицу|ед))?(?: (?:с|без) ндс)?$/,
-  rate:/^(?:ставка ндс|ндс ставка|налоговая ставка|ставка налога)(?:,? %)?$/,
-  tax:/^ндс(?:,? %)?$/,
+  rate:/^(?:(?:ставка ндс|ндс ставка|налоговая ставка|ставка налога)(?:,?\s*%| \(%\))?|ндс(?:,?\s*%| \(%\)))$/,
+  tax:/^ндс$/,
+  vatMoney:/^(?:сумма ндс|сумма налога|сумма налога, предъявляемая покупателю)$/,
+  netMoney:/^(?:сумма|стоимость|стоимость товаров \(работ, услуг\)) без (?:налога|ндс)$/,
   sku:/^(?:артикул|код товара|артикул поставщика)$/,
   pos:/^(?:(?:№|no?)(?: п\/п)?|номер позиции)$/,
 } as const;
@@ -45,7 +48,7 @@ const noTax = /^(?:без ндс|без налога \(ндс\)|(?:ндс )?не
 // В типовом счёте из 1С «Сумма» не указывает базу налога. Считаем её итоговой
 // только при совпадении сумм строк, промежуточного итога и строки «К оплате».
 const payableLabel = /^(?:всего к оплате|итого к оплате|к оплате)$/;
-const inclusiveTax = /^(?:в том числе|в т\.? ?ч\.?|включая)\s+ндс(?:\s*\(?(\d{1,2}(?:[.,]\d{1,2})?)\s*%\)?)?$/;
+const inclusiveTax = /^(?:в том числе|в т\.? ?ч\.?|включая)\s+ндс$/;
 
 // Только однозначная одиночная таблица с собственной итоговой суммой. Любая
 // неоднозначность структуры оставляет обычную проверку распознанного документа.
@@ -82,11 +85,13 @@ export function readInvoiceTable(text: string) {
       continue;
     }
     if (total !== undefined) {
-      const taxLine = inclusiveTax.exec(first);
+      const rate = printedFooterRate(first);
+      const taxLine = inclusiveTax.test(first) || rate !== undefined;
       const exempt = noTax.test(first);
+      if (first === 'всего ндс' && footer && amount !== null && amount === footer.tax) continue;
       if (taxLine || exempt) {
         if (footer || (exempt ? amount !== null && amount !== 0 : amount === null || amount > total)) return;
-        footer = {mark:exempt ? 'Без НДС' : taxLine?.[1] ? taxLine[1]+'%' : '',tax:amount ?? 0};
+        footer = {mark:exempt ? 'Без НДС' : rate !== undefined ? rate+'%' : '',tax:amount ?? 0};
         continue;
       }
       if (/^(?:руководитель|главный бухгалтер|бухгалтер|директор|индивидуальный предприниматель|ответственный|отпустил)(?: |$)/u.test(first)
@@ -106,12 +111,14 @@ export function readInvoiceTable(text: string) {
     const mark = idx?.rate !== undefined ? rate : /%$/.test(tax) || noTax.test(plain(tax)) ? tax : '';
     const vatMark = /^[0-9]+(?:[.,]\d+)?$/.test(mark) && Number(mark.replace(',','.')) > 0 && Number(mark.replace(',','.')) < 1 ? '' : mark;
     const vatBasis = noTax.test(plain(vatMark)) ? 'none' : 'gross';
+    const netAmount = numberCell(read(row,'netMoney'),2,true);
+    const vatAmount = numberCell(read(row,'vatMoney'),2,true);
     const unitPrice = numberCell(read(row,'price'),8);
     const suggestedUnit = baseUnitForDocument(docUnit);
     const baseQuantity = !suggestedUnit ? null : suggestedUnit === unitName(docUnit)
       ? docQuantity : metricConversionQuantity(docQuantity,docUnit,suggestedUnit)?.quantity ?? null;
     lines.push({ rawName:name, sku, docQuantity, docUnit, lineTotal:amount, unitPrice, unitPriceBasis,
-      vatMark, vatBasis, baseQuantity, suggestedUnit, suggestedName:name.length <= 120 ? name : '' });
+      vatMark, vatBasis, netAmount, vatAmount, baseQuantity, suggestedUnit, suggestedName:name.length <= 120 ? name : '' });
     cents += toCents(amount);
   }
   if (!total) return;
@@ -121,7 +128,7 @@ export function readInvoiceTable(text: string) {
     const exempt = noTax.test(plain(footer.mark));
     const rate = exempt ? 0 : Number(footer.mark.replace('%','').replace(',','.'));
     // Используем только напечатанный процент, проверенный по итогам. Не делим сумму налога на сумму счёта.
-    if (Math.abs(Math.round(cents * rate / (100+rate)) - toCents(footer.tax)) <= Math.ceil(lines.length / 2)) {
+    if (footerMatches(lines,total,rate,footer.tax)) {
       for (const line of lines) {
         line.vatMark = footer.mark;
         line.vatBasis = exempt ? 'none' : 'gross';
@@ -148,5 +155,6 @@ export function reconcileExcel(parsed:unknown, text:string) {
     const hint = candidates.length === 1 ? candidates[0] : undefined;
     return { ...l, productId:hint?.productId, notGoods:hint?.notGoods === true };
   });
-  return { items:[{...item, lines}] };
+  // Поля из ответа модели не должны подменять подвал проверенной таблицы.
+  return { items:[{...item, lines, vatSummarySingle:false}] };
 }

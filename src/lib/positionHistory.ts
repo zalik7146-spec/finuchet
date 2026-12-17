@@ -8,7 +8,7 @@ import {
   unitName,
 } from './modelIdentity';
 import { priceQuantity, priceTotal } from './prices';
-import { packageIdentity } from './packaging';
+import { packageIdentity, packageLabel, variantTitle } from './packaging';
 import { supplierKeyResolver } from './suppliers';
 import { priceExclusion } from './priceExclusions';
 import { itemClassifier, uncategorized } from './itemCategories';
@@ -146,15 +146,15 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     const pack = packageIdentity(line.rawName, unit);
     const terms = [
       oilUsage(line.rawName),
-      product && pack && pack !== packageIdentity(product.name, unit) && (/этикетк|^\d+×\d+мм/u.test(pack) ? line.rawName : pack.replace(/(\d)(кг|л|шт)/gu, '$1 $2').replace(/(\d)\.(\d)/gu, '$1,$2')),
+      product && pack && pack !== packageIdentity(product.name, unit) && (/этикетк|^\d+×\d+мм/u.test(pack) ? line.rawName : packageLabel(pack.replace(/^разм=\S+\s*/u,''))),
       poultry?.condition,
       poultry?.marking,
       poultry?.review ? 'Требует уточнения' : '',
       service ? 'Услуга' : '',
-      sku ? sku + ' · ' + doc.vendor : '',
+      sku ? 'Арт. ' + sku : '',
       taxBasis === 'net' ? 'До начисления НДС' : '',
     ].filter(Boolean).join(' · ');
-    const group = groups.get(id) ?? { name: poultry?.name ?? (product?.name ?? comparedName.trim()), unit, terms, service, family, marking: poultry?.marking, batches: new Map<string, Batch>() };
+    const group = groups.get(id) ?? { name: poultry?.name ?? (product ? variantTitle(product.name,line.rawName) : comparedName.trim()), unit, terms, service, family, marking: poultry?.marking, batches: new Map<string, Batch>() };
     const batch = group.batches.get(doc.id) ?? { doc, cents: 0, millis: 0, complete: true, rawNames: new Set<string>(), categories: new Set<string>() };
     if (priceQuantity(quantity) && priceTotal(line.lineTotal) && Math.round(line.lineTotal * 100) > 0) {
       batch.millis += Math.round(quantity * 1000);

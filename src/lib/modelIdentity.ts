@@ -437,9 +437,57 @@ export function oilUsage(name: string) {
   ].filter(Boolean).join(' · ');
 }
 
+type PricedItem = Pick<ExpenseLine, 'rawName' | 'meta' | 'productId' | 'docUnit'>;
+const supplierArticle = (line: PricedItem) => line.meta?.sku?.normalize('NFKC').trim() || '';
+
+/** У ранних сканов мог отсутствовать артикул. Связываем только идентичную подробную
+ * строку в том же справочнике, у одного поставщика и при однозначном соответствии
+ * в обе стороны. Результат служит ключом расчёта, исходные реквизиты не меняются. */
+export function priceSkuResolver(lines: ExpenseLine[], expenses: Expense[]) {
+  const supplier = supplierKeyResolver(expenses);
+  const owners = new Map(expenses.map(doc=>[doc.id, supplier(doc)]));
+  const byName = new Map<string,string|null>();
+  const bySku = new Map<string,string|null>();
+  const documentKey = (line: PricedItem, owner:string) => {
+    if (!line.productId || !line.docUnit || !owner || line.meta?.service || line.meta?.reviewPrice || line.meta?.reviewProduct) return;
+    const name = technicalName(line.rawName);
+    if (name.length < 16 || new Set(name.match(/[\p{L}\d]{2,}/gu)).size < 4) return;
+    if (!preservationState(name) && !packageIdentity(name,'уп') && !/сорт:[012]|\d%|\d×\d/u.test(name)) return;
+    return JSON.stringify([owner,line.productId,unitName(line.docUnit),name]);
+  };
+  const codeKey = (owner:string,code:string) => JSON.stringify([owner,code.toLowerCase()]);
+  for (const line of lines) {
+    const sku = supplierArticle(line);
+    const owner = owners.get(line.expenseId);
+    if (!owner || !sku) continue;
+    const key = documentKey(line,owner);
+    const code = codeKey(owner,sku);
+    if (!bySku.has(code)) bySku.set(code,key ?? null);
+    else if (bySku.get(code) !== key) bySku.set(code,null);
+    if (!key) continue;
+    if (!byName.has(key)) byName.set(key,sku);
+    else if (byName.get(key)?.toLowerCase() !== sku.toLowerCase()) byName.set(key,null);
+  }
+  function resolve(line:PricedItem, owner?:string|null) {
+    const sku = supplierArticle(line);
+    if (sku || !owner || !byName.size) return sku;
+    const key = documentKey(line,owner);
+    const article = key && byName.get(key);
+    return article && bySku.get(codeKey(owner,article)) === key ? article : '';
+  }
+  function firstArticle(line:PricedItem,owner:string, prior:{rawName?:string;docUnit?:string}) {
+    const sku = supplierArticle(line);
+    if (!sku || !prior.rawName || !prior.docUnit || bySku.has(codeKey(owner,sku))) return false;
+    const key = documentKey(line,owner);
+    return !!key && !byName.has(key) && unitName(prior.docUnit) === unitName(line.docUnit) &&
+      technicalName(prior.rawName) === technicalName(line.rawName);
+  }
+  return {resolve,firstArticle};
+}
+
 /** Стоимость упаковки сравнима только для той же фасовки и артикула поставщика. */
-export function priceVariant(line: Pick<ExpenseLine, 'rawName' | 'meta'>, unit: string, supplier = '') {
-  const sku = line.meta?.sku?.normalize('NFKC').trim().toLowerCase() || '';
+export function priceVariant(line: Pick<ExpenseLine, 'rawName' | 'meta'>, unit: string, supplier = '', article = line.meta?.sku) {
+  const sku = article?.normalize('NFKC').trim().toLowerCase() || '';
   const size = packageIdentity(line.rawName, unit);
   const usage = oilUsage(line.rawName);
   return size || sku || usage ? JSON.stringify([size, sku, sku && supplier, usage]) : '';
@@ -459,6 +507,7 @@ export function priceIdentityResolver(lines: ExpenseLine[], products: Product[],
   const catalog = new Map(products.map(p => [p.id, p]));
   const conflicts = conflictingProductIds(lines, products);
   const supplier = supplierKeyResolver(expenses);
+  const articles = priceSkuResolver(lines,expenses);
   const owners = new Map<string, Product | null>();
   for (const product of products) {
     for (const name of [product.name, ...product.aliases]) {
@@ -471,7 +520,8 @@ export function priceIdentityResolver(lines: ExpenseLine[], products: Product[],
     const name = technicalName(raw);
     const rawUnit = unitName(line.docUnit);
     const docUnit = rawUnit === 'куб' ? 'м3' : rawUnit === 'тн' ? 'т' : rawUnit;
-    const sku = line.meta?.sku?.normalize('NFKC').trim() || '';
+    const vendorId = doc ? supplier(doc) : null;
+    const sku = articles.resolve(line,vendorId);
     const linked = line.productId ? catalog.get(line.productId) : undefined;
     const candidate = line.productId || sku ? linked : owners.get(name);
     const product = !service && !line.meta?.service && candidate && !conflicts.has(candidate.id)
@@ -479,8 +529,7 @@ export function priceIdentityResolver(lines: ExpenseLine[], products: Product[],
       && (linked || !conflictingModels([line.rawName, raw, candidate.name, ...candidate.aliases])) ? candidate : undefined;
     const unit = product?.unit ?? docUnit;
     const quantity = product && line.productId ? line.baseQuantity : line.docQuantity;
-    const vendorId = doc ? supplier(doc) : null;
-    const variant = priceVariant(line, unit, vendorId ?? doc?.id ?? '');
+    const variant = priceVariant(line, unit, vendorId ?? doc?.id ?? '',sku);
     const poultry = !service && doc ? poultryPriceGroup(name, doc.vendor) : undefined;
     const identity = poultry
       ? ['poultry', poultry.name, poultry.condition, poultry.marking]

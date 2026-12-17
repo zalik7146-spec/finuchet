@@ -6,6 +6,7 @@ import { SOURCE_LABEL, formatDate, formatRub } from '../lib/format';
 export function Registry({
   expenses: all,
   split,
+  vatGaps,
   categories,
   limit,
   loading,
@@ -17,11 +18,12 @@ export function Registry({
 }: {
   expenses: Expense[];
   split?: { today: string; actual: Expense[]; future: Expense[] };
+  vatGaps?: ReadonlyMap<string,{count:number;first:string}>;
   categories: Category[];
   limit?: number;
   loading?: boolean;
   onChangeCategory: (e: Expense, categoryId: string) => void;
-  onOpen: (e: Expense) => void;
+  onOpen: (e: Expense, lineId?:string, focusVat?:boolean) => void;
   onView?: (id: string) => void;
   onDelete?: (e: Expense) => void;
   onShowAll?: () => void;
@@ -29,7 +31,10 @@ export function Registry({
   const [page, setPage] = useState(0);
   const [part, setPart] = useState<'all' | 'actual' | 'future'>('all');
   const selected = split && (part === 'all' || split[part].length) ? part : 'all';
-  const expenses = split && selected !== 'all' ? split[selected] : all;
+  const [taxOnly,setTaxOnly] = useState(false);
+  const scope = split && selected !== 'all' ? split[selected] : all;
+  const withGaps = vatGaps ? scope.filter(e=>vatGaps.has(e.id)) : [];
+  const expenses = taxOnly ? withGaps : scope;
   const registry = useRef<HTMLElement>(null);
   const pageSize = limit ?? 40;
   const pageCount = Math.ceil(expenses.length / pageSize);
@@ -59,7 +64,7 @@ export function Registry({
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
         <h2 className="text-base font-bold">{limit ? 'Последние документы' : 'Реестр'}</h2>
         {!split && <span className="text-sm text-slate-600 tabular-nums">
-          Документов: {expenses.length} · {formatRub(sumAmounts(expenses))}
+          Документов: {scope.length} · {formatRub(sumAmounts(scope))}
         </span>}
         {navigation && <div className="ml-auto">{navigation}</div>}
       </header>
@@ -72,7 +77,7 @@ export function Registry({
           <button key={id} type="button" aria-pressed={selected === id} disabled={!list.length}
             className={'min-w-0 rounded-lg border px-3 py-2 text-left tabular-nums ' + (selected === id
               ? 'border-accent bg-blue-50 text-accent' : 'border-line text-slate-600 hover:bg-slate-50')}
-            onClick={() => { setPart(id); setPage(0); }}>
+            onClick={() => { setPart(id); setTaxOnly(false); setPage(0); }}>
             <span>{label} · {list.length}</span>
             <strong className="wrap-anywhere block">{formatRub(sumAmounts(list))}</strong>
           </button>
@@ -80,6 +85,14 @@ export function Registry({
         <p className="text-slate-600 sm:col-span-3">Документы с будущей датой попадут в обзор и Excel в день, указанный в документе (МСК).</p>
       </div>}
 
+      {!loading && (withGaps.length > 0 || taxOnly) && <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2 text-sm">
+        <label className="flex min-h-9 cursor-pointer items-center gap-2">
+          <input type="checkbox" className="size-4 accent-accent" checked={taxOnly}
+            onChange={e=>{setTaxOnly(e.target.checked);setPage(0);}} />
+          Только с пропусками НДС · {withGaps.length}
+        </label>
+        {taxOnly && <span className="text-slate-600">Не указана ставка или неясно, входит ли налог в сумму. Фильтр меняет только список.</span>}
+      </div>}
       {loading ? (
         <div className="flex flex-col gap-3 p-4" aria-busy="true">
           {[0, 1, 2, 3].map((i) => (
@@ -87,7 +100,7 @@ export function Registry({
           ))}
         </div>
       ) : rows.length === 0 ? (
-        <div className="px-4 py-9 text-center text-sm text-slate-600">Документы за выбранный период не найдены.</div>
+        <div className="px-4 py-9 text-center text-sm text-slate-600">{taxOnly ? 'Все ставки и условия НДС заполнены.' : 'Документы за выбранный период не найдены.'}</div>
       ) : (
         <div className="table-scroll registry-wrap" role="region" tabIndex={0} aria-label="Реестр документов">
           <table className="registry-table w-full min-w-[800px] text-sm" role="table">
@@ -114,6 +127,9 @@ export function Registry({
                     <div className="truncate text-[13px] text-slate-600">
                       {[e.description, e.documentNumber && `№ ${e.documentNumber}`, SOURCE_LABEL[e.sourceType]].filter(Boolean).join(' · ')}
                     </div>
+                    {taxOnly && <button type="button" className="link min-h-9 text-[13px]" onClick={()=>onOpen(e,vatGaps?.get(e.id)?.first,true)}>
+                      Уточнить НДС · {vatGaps?.get(e.id)?.count}
+                    </button>}
                   </td>
                   <td className="registry-category px-4 py-2 align-top" role="cell">
                     <select

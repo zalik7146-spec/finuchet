@@ -24,10 +24,11 @@ function visitField(id: string) {
 }
 
 export function LinesEditor({
-  lines, focusLineId, products, amount, suggest, showErrors, onChange, renderHint, countPriceRises, caution, refresh,
+  lines, focusLineId, focusVat, products, amount, suggest, showErrors, onChange, renderHint, countPriceRises, caution, refresh,
 }: {
   lines: DraftLine[];
   focusLineId?: string;
+  focusVat?: boolean;
   products: Product[];
   amount: number;
   suggest: (line: DraftLine) => string | undefined;
@@ -141,6 +142,7 @@ export function LinesEditor({
             needsRate(l) || (l.vatRateInput !== undefined && recognized?.priceTerms?.vatRate === undefined));
           const rateControl = <label className="vat-field">Ставка НДС, %
             <input className={numberField} inputMode="decimal" id={l.key+'-vatRate'} value={rate}
+              data-dialog-initial-focus={focus && focusVat && needsRate(l) ? '' : undefined}
               onFocus={() => setEditingRate({key:l.key,inline:inlineRate})} onBlur={() => setEditingRate(undefined)}
               data-state={state('vatRate') ?? (needsRate(l) ? 'warn' : undefined)} placeholder="Введите %" onChange={e => updateRate(e.target.value)} />
           </label>;
@@ -217,7 +219,7 @@ export function LinesEditor({
               </div>}
               {hint && <div className="mb-1 text-sm">{hint}</div>}
               <details className="invoice-settings" open={focus || undefined}>
-                <summary data-dialog-initial-focus={focus ? '' : undefined}>Параметры позиции</summary>
+                <summary data-dialog-initial-focus={focus && !focusVat ? '' : undefined}>Параметры позиции</summary>
                 {recognized && <p className="mt-1 mb-2 text-sm text-slate-600 wrap-anywhere">
                   В исходной строке {recognized.rawName} · {recognized.docQuantity ?? '—'} {recognized.docUnit}
                   {recognized.unitPrice !== undefined && <> × {priceText(recognized.unitPrice)} ₽</>} · {formatRub(recognized.lineTotal)}
@@ -226,6 +228,7 @@ export function LinesEditor({
                 <div className="invoice-params">
                   <label>НДС в сумме строки
                     <select className={field} id={l.key+'-vat'} value={vat ?? ''} data-state={!vat ? 'warn' : undefined}
+                      data-dialog-initial-focus={focus && focusVat && !needsRate(l) ? '' : undefined}
                       onChange={e => {
                         const next = e.target.value as PriceTerms['vat'] | '';
                         patch(l.key, {...(next === 'none' ? {vatRateInput:''} : {}), meta:{...l.meta,vat:next || undefined,vatRate:next === 'none' ? undefined : l.meta?.vatRate}});
