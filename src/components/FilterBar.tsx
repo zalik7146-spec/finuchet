@@ -90,8 +90,8 @@ export function FilterBar({
             setPeriodOpen(true);
             requestAnimationFrame(() => focusPeriod(e.key === 'ArrowUp'));
           }}>
-          {!overview && <IconCalendar className="filter-calendar text-slate-500" />}
-          <span className="truncate">
+          <IconCalendar className="filter-calendar shrink-0 text-slate-500" />
+          <span className="min-w-0 truncate">
             {overview && filter.preset === 'custom' && (filter.from || filter.to) ? period : PRESET_LABEL[filter.preset]}
           </span>
           {!overview && <span className="filter-period-detail num hidden text-xs font-normal text-slate-500 sm:inline">{period}</span>}
@@ -178,11 +178,11 @@ export function FilterBar({
     </div>
   );
   return (
-    <div className="card report-filter-panel">
+    <div className="card report-filter-panel" data-overview={overview || undefined}>
       <button type="button" className="report-filter-toggle" aria-expanded={mobileExpanded} aria-controls={fieldId}
         onClick={() => setMobileExpanded(!mobileExpanded)}>
         <strong>Фильтры</strong>
-        <span className="ml-auto min-w-0 truncate text-sm text-slate-600">{PRESET_LABEL[filter.preset]}{active && ' · есть отбор'}</span>
+        <span className="ml-auto min-w-0 truncate text-sm text-slate-600">{filter.preset === 'custom' ? period : PRESET_LABEL[filter.preset]}{active && ' · есть отбор'}</span>
         <IconChevronDown className={mobileExpanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
       </button>
       {fields}

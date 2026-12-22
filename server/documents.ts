@@ -1,9 +1,32 @@
 import { finalConfidence, type Confidence } from './confidence';
-import { linesMismatch, numericField, reconcileVatLines, sanitizeLines } from './lines';
+import { documentReconciliation } from '../src/lib/reconciliation';
+import { linesMismatch, type SanitizedLine, numericField, reconcileVatLines, sanitizeLines } from './lines';
 import { documentDay, isValidIsoDate } from '../src/lib/format';
-import { validAmount } from '../src/lib/money';
+import { toCents, validAmount } from '../src/lib/money';
 import { shortenVendor } from './vendor';
 import { HttpError } from './extractAccess';
+
+function utilitySettlement(fields: Record<string, unknown>, lines: SanitizedLine[], amount: number) {
+  const block = fields.utilitySettlement;
+  if (!block || typeof block !== 'object' || lines.length !== 1) return;
+  const line = lines[0];
+  if (!line.notGoods || line.reviewPrice || line.priceTerms?.vat !== 'net') return;
+  const values = block as Record<string, unknown>;
+  if (typeof values.opening !== 'number' || numericField(Math.abs(values.opening), 2, true) === null) return;
+  const paid = numericField(values.paid, 2, true);
+  const vat = numericField(values.vat, 2, true);
+  const charged = numericField(values.charged, 2);
+  const payable = numericField(values.payable, 2);
+  if (paid === null || vat === null || charged === null || payable === null) return;
+  if (fields.vatTotal != null && fields.vatTotal !== vat) return;
+  const settlement = {
+    openingCents: toCents(values.opening), paidCents: toCents(paid),
+    vatCents: toCents(vat), chargedCents: toCents(charged), payableCents: toCents(payable),
+  };
+  return documentReconciliation(amount, [line.lineTotal], [{
+    rawName: line.rawName, docUnit: line.docUnit, notGoods: true, meta: { ...line.priceTerms, settlement },
+  }]).settlement;
+}
 
 export function sanitizeItems(raw: unknown, categories: Array<{id: string; name: string}>, productIds: Set<string>, textNote = false, singleImage = false, bundle?:number) {
   const ids = new Set(categories.map((c) => c.id));
@@ -42,7 +65,8 @@ export function sanitizeItems(raw: unknown, categories: Array<{id: string; name:
       if (o.lines.length > 200) throw new HttpError(422, 'line_limit', 'В одном документе больше 200 позиций. Для сверки нужен полный список строк.');
       const source = sanitizeLines(o.lines, productIds, {fields:o,amount});
       if (source.length !== o.lines.length) throw new HttpError(422, 'incomplete_lines', 'В документе есть нечитаемые строки или отрицательные суммы. Проверьте исходный файл. Часть строк сохранить нельзя.');
-      const lines = reconcileVatLines(source, amount);
+      const settlement = textNote ? undefined : utilitySettlement(o, source, amount);
+      const lines = settlement ? [{ ...source[0], settlement }] : reconcileVatLines(source, amount);
       const number = str(o.documentNumber, 60);
       const codeAsNumber = number && lines.some(l => l.sku?.toLowerCase() === number.toLowerCase());
       const hasCategory = ids.has(str(o.categoryId, 80));
@@ -58,10 +82,10 @@ export function sanitizeItems(raw: unknown, categories: Array<{id: string; name:
         confidence: finalConfidence(modelConfidence, {
           vendorEmpty: !vendor,
           dateDefaulted: !dateValid,
-          linesMismatch: linesMismatch(lines, amount),
+          linesMismatch: !settlement && linesMismatch(lines, amount),
           invalidCategory: !hasCategory,
           unverifiedLines: !!codeAsNumber || !lines.length || lines.some(l => l.reviewPrice || (!l.notGoods && (!l.docQuantity || !l.docUnit))),
-          unclearTax: lines.some(l => l.priceTerms?.vat !== 'none' && (l.priceTerms?.vatRate === undefined || !l.priceTerms.vat)),
+          unclearTax: !settlement && lines.some(l => l.priceTerms?.vat !== 'none' && (l.priceTerms?.vatRate === undefined || !l.priceTerms.vat)),
           unclearNewProduct: lines.some((l) => !l.notGoods && !l.productId && (!l.suggestedUnit || l.baseQuantity === null)),
         }),
       };

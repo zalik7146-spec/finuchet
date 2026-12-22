@@ -22,8 +22,19 @@ export interface PriceTerms {
 /** Условия из OCR. */
 export type RecognizedPriceTerms = PriceTerms;
 
+/** Суммы из итогового блока коммунального счёта, в копейках. */
+export interface UtilitySettlement {
+  openingCents: number;
+  paidCents: number;
+  chargedCents: number;
+  vatCents: number;
+  payableCents: number;
+}
+
 /** Строка документа. Услуги помечаются явно, у товара может не быть привязки. */
 export interface LineMeta extends PriceTerms {
+  settlement?: UtilitySettlement;
+  sourcePage?: { index: number; hash: string };
   recognized?: {
     rawName: string;
     docQuantity: number | null;

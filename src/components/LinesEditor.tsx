@@ -71,7 +71,7 @@ export function LinesEditor({
     return updated;
   }));
   const amounts = lines.map(l => parseAmount(l.lineTotal));
-  const reconciliation = amounts.every(Number.isFinite) ? documentReconciliation(amount, amounts) : null;
+  const reconciliation = amounts.every(Number.isFinite) ? documentReconciliation(amount, amounts, lines) : null;
   const canCompare = amount > 0 && reconciliation?.status === 'exact';
   const adjustment = reconciliation?.status==='short' ? vatAdjustment(lines,amount) : undefined;
   const inclusive = canCompare ? inclusiveVatDraft(lines) : undefined;
@@ -82,11 +82,11 @@ export function LinesEditor({
     const problem = draftIssue(l, product);
     const warning = !problem && caution(l);
     const issue = problem ?? (warning ? {field:'docQuantity',text:warning,invalid:false} : undefined);
-    return { l, i, product, issue, attention: !!issue || needsVat(l) };
+    return { l, i, product, issue, attention: !!issue || (!reconciliation?.settlement && needsVat(l)) };
   });
   const rises = canCompare ? (countPriceRises?.(prepared.filter(r => !r.issue).map(r => r.l)) ?? 0) : 0;
   const pending = prepared.filter(r => r.attention);
-  const missingVat = lines.filter(needsVat).length;
+  const missingVat = reconciliation?.settlement ? 0 : lines.filter(needsVat).length;
   const newCount = lines.filter(l => !l.notGoods && l.newProduct?.name.trim()).length;
   const bulkValid = (!!bulkVat || !!bulkRate.trim()) && (!bulkRate.trim() || parseVatRate(bulkRate) !== null);
   const bulkChanges = lines.map(l => fillMissingVat(l, bulkVat, bulkRate));
@@ -163,13 +163,13 @@ export function LinesEditor({
           const recognized = l.meta?.recognized;
           const state = (name:string) => issue?.field === name ? issue.invalid && showErrors ? 'bad' : 'warn' : undefined;
           const updateRate = (v:string) => patch(l.key,{vatRateInput:v,meta:{...l.meta,vatRate:parseVatRate(v) ?? undefined}});
-          const inlineRate = vat !== 'none' && (editingRate?.key === l.key ? editingRate.inline :
+          const inlineRate = !reconciliation?.settlement && vat !== 'none' && (editingRate?.key === l.key ? editingRate.inline :
             needsRate(l) || (l.vatRateInput !== undefined && recognized?.priceTerms?.vatRate === undefined));
           const rateControl = <label className="vat-field">Ставка НДС, %
             <input className={numberField} inputMode="decimal" id={l.key+'-vatRate'} value={rate}
               data-dialog-initial-focus={focus && focusVat && needsRate(l) ? '' : undefined}
               onFocus={() => setEditingRate({key:l.key,inline:inlineRate})} onBlur={() => setEditingRate(undefined)}
-              data-state={state('vatRate') ?? (needsRate(l) ? 'warn' : undefined)} placeholder="Введите %" onChange={e => updateRate(e.target.value)} />
+              data-state={state('vatRate') ?? (!reconciliation?.settlement && needsRate(l) ? 'warn' : undefined)} placeholder="Введите %" onChange={e => updateRate(e.target.value)} />
           </label>;
           return (
             <section key={l.key} className="invoice-entry" aria-label={'Позиция ' + (i+1)} data-attention={attention || undefined}>
@@ -223,6 +223,8 @@ export function LinesEditor({
                 </label>}
                 {candidate && byName.has(key(candidate)) &&
                   <button type="button" className="link text-left" onClick={() => patch(l.key,assignDraftProduct(l,candidate,byName.get(key(candidate))))}>Выбрать «{candidate}»</button>}
+                {reconciliation?.settlement && needsRate(l) &&
+                  <button type="button" className="link" onClick={() => visitField(l.key+'-vatRate')}>Указать ставку НДС</button>}
                 {!needsVat(l) && <button type="button" className={adjustment ? 'text-warn' : undefined} onClick={() => visitField(l.key+'-vat')}>
                   {adjustment ? `Сверить НДС ${rate}%` : vatLabel(l.meta)}
                 </button>}

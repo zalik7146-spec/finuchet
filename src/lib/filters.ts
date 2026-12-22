@@ -49,9 +49,14 @@ export function reportFilter(f: Filter, now = new Date()): Filter {
   return { ...f, preset: 'custom', from, to: !to || to > today ? today : to };
 }
 
+/** Знак номера и пробелы при копировании не меняют номер. Ведущие нули и разделители значимы. */
+export const documentNumberKey = (value: string | null | undefined) =>
+  (value ?? '').trim().replace(/^[№#]\s*/u, '').normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ');
+
 export function applyFilter(expenses: Expense[], f: Filter, now = new Date()): Expense[] {
   const { from, to } = periodRange(f, now);
   const q = f.search.trim().toLowerCase();
+  const number = /^[№#]/u.test(q) ? documentNumberKey(q) : null;
   const vendorQuery = supplierName(q);
   const cats = new Set(f.categoryIds);
   return expenses
@@ -59,6 +64,7 @@ export function applyFilter(expenses: Expense[], f: Filter, now = new Date()): E
       if (from && e.date < from) return false;
       if (to && e.date > to) return false;
       if (cats.size && !cats.has(e.categoryId)) return false;
+      if (number !== null) return !!number && documentNumberKey(e.documentNumber) === number;
       if (q && !`${e.vendor} ${e.vendorInn ?? ''} ${e.description} ${e.documentNumber}`.toLowerCase().includes(q)
         && !(vendorQuery && supplierName(e.vendor).includes(vendorQuery))) return false;
       return true;
@@ -214,6 +220,20 @@ export function totalsByVendor(
     acc.set(k, row);
   }
   return [...acc.values()].sort((a, b) => b.total - a.total).slice(0, limit);
+}
+
+/** Для расшифровки берём ровно те же документы и границы, что и для столбцов графика. */
+export function documentsByBucket(expenses: Expense[], granularity: 'day' | 'month') {
+  const groups = new Map<string, Expense[]>();
+  for (const expense of expenses) {
+    const key = granularity === 'day' ? expense.date : expense.date.slice(0, 7);
+    const list = groups.get(key) ?? [];
+    list.push(expense);
+    groups.set(key, list);
+  }
+  for (const list of groups.values()) list.sort((a, b) => b.amount - a.amount || b.date.localeCompare(a.date) ||
+    b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+  return groups;
 }
 
 export type CategoryBucket = { key: string; total: number } & Record<string, number | string>;

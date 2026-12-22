@@ -1,124 +1,113 @@
 import { useMemo, useState } from 'react';
-import { formatDate, historyPriceText } from '../lib/format';
-import { SupplierNotice, SupplierSwitch, type SupplierScope } from './SupplierScope';
-import { dayTitle, inScopeOnDate, previousForPrice, type PositionHistory } from '../lib/positionHistory';
-import { HistoryChart, PriceChange, priceDirection } from './PriceReport';
+import { latestPurchases, priceBoard, type PriceFilter, type PriceSort } from '../lib/priceBoard';
+import type { PositionHistory } from '../lib/positionHistory';
+import { IconChevronDown, IconTrendUp } from './icons';
+import { PriceReading } from './PriceReading';
+import { HistoryChart } from './PriceReport';
+import { SupplierSwitch, type SupplierScope } from './SupplierScope';
 import { Modal } from './ui';
 
-const filters = { changes: 'Изменились', up: 'Подорожали', down: 'Подешевели', all: 'Все' } as const;
+const labels = { changes: 'Изменились', up: 'Подорожали', down: 'Подешевели', all: 'Все' };
 const pageSize = 5;
 
 export function LatestPrices({ series, documentIds, onOpenDocument, onOpenHistory, scope }: {
   scope: SupplierScope;
   series: PositionHistory[];
   documentIds: ReadonlySet<string>;
-  onOpenDocument: (id: string) => void;
+  onOpenDocument: (id: string, lineIds?: readonly string[]) => void;
   onOpenHistory: () => void;
 }) {
-  const [chosen, setFilter] = useState<keyof typeof filters | null>(null);
+  const [chosen, setFilter] = useState<PriceFilter | null>(null);
   const [category, setCategory] = useState('');
+  const [sort, setSort] = useState<PriceSort>('percent');
   const [limit, setLimit] = useState(pageSize);
   const [selection, setSelection] = useState<{ seriesId: string; documentId: string } | null>(null);
-  const purchases = useMemo(() => series.flatMap((position) => {
-    if (position.service) return [];
-    const match = inScopeOnDate(position,documentIds);
-    if (!match) return [];
-    const {point,index} = match;
-    return [{ position:match.series, point, previous: previousForPrice(position.history,index), movement: priceDirection(point.delta) }];
-  }).sort((a, b) =>
-    b.point.doc.date.localeCompare(a.point.doc.date) ||
-    b.point.doc.createdAt - a.point.doc.createdAt ||
-    a.position.name.localeCompare(b.position.name, 'ru'),
-  ), [series, documentIds]);
-  const categories = [...new Set(purchases.flatMap(r => r.point.category ? [r.point.category] : []))].sort((a,b) => a.localeCompare(b,'ru'));
-  const selectedCategory = categories.includes(category) ? category : '';
-  const rows = selectedCategory ? purchases.filter(r => r.point.category === selectedCategory) : purchases;
-  const counts = { all: rows.length, changes: 0, up: 0, down: 0 };
-  const nameCounts = new Map<string, number>();
-  for (const { movement, position } of rows) {
-    if (movement === 'up' || movement === 'down') { counts[movement]++; counts.changes++; }
-    nameCounts.set(position.name, (nameCounts.get(position.name) ?? 0) + 1);
-  }
-  const filter = chosen ?? (counts.changes ? 'changes' : 'all');
-  const visible = filter === 'all' ? rows : rows.filter(row => filter === 'changes'
-    ? row.movement === 'up' || row.movement === 'down' : row.movement === filter);
-  const selected = selection && purchases.find(({position}) => position.id === selection.seriesId)?.position;
+  const purchases = useMemo(() => latestPurchases(series, documentIds), [series, documentIds]);
+  const board = useMemo(() => priceBoard(purchases, category, chosen, sort, limit),
+    [purchases, category, chosen, sort, limit]);
+  const { filter, categories, selectedCategory, counts, visible, split } = board;
+  const selected = selection && purchases.find(r => r.position.id === selection.seriesId)?.position;
+  const changeFilter = (next: PriceFilter | null) => {
+    setFilter(next);
+    setLimit(pageSize);
+  };
 
   return (
-    <section className="card latest-list min-w-0" aria-labelledby="latest-prices-title">
-      <header className="px-4 pt-4 pb-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="latest-prices-title" className="text-xl font-bold tracking-tight">Изменения цен</h2>
-          <SupplierSwitch scope={{...scope,choose:same=>{
-            if (same===scope.same) return;
-            setFilter(null);setLimit(pageSize);setSelection(null);scope.choose(same);
-          }}} />
-        </div>
-        <div className="latest-controls">
-          <div className="latest-filter-row flex flex-wrap gap-1.5" role="group" aria-label="Изменения в последних закупках">
-            {(Object.keys(filters) as (keyof typeof filters)[]).map((key) => (
-              <button key={key} type="button" className="btn price-filter" data-direction={key}
-                aria-pressed={key === filter} onClick={() => { setFilter(key); setLimit(pageSize); }}>
-                {filters[key]} <span className="tabular-nums">{counts[key]}</span>
+    <section className="card latest-list" aria-label="Изменения цен">
+      <header className="board-header">
+        <div className="board-title">
+          <h2>Цены</h2>
+          <div className="board-tabs" role="group" aria-label="Изменения в последних закупках">
+            {(['changes', 'all'] as const).map(key =>
+              <button key={key} type="button" aria-pressed={filter === key} onClick={() => changeFilter(key)}>
+                {labels[key]} <span>{counts[key]}</span>
               </button>
-            ))}
+            )}
           </div>
-          {categories.length > 1 && <select className="field" aria-label="Категория в изменениях цен" value={selectedCategory}
-            onChange={e => {setCategory(e.target.value); setLimit(pageSize); setFilter(null);}}>
+        </div>
+        <SupplierSwitch scope={{...scope, choose: same => {
+          if (same === scope.same) return;
+          setLimit(pageSize);
+          setSelection(null);
+          scope.choose(same);
+        }}} />
+        <div className="board-options">
+          {categories.length > 1 && <select className="field" aria-label="Категория в изменениях цен" title={selectedCategory || 'Все категории'} value={selectedCategory}
+            onChange={e => { setCategory(e.target.value); setLimit(pageSize); }}>
             <option value="">Все категории</option>
             {categories.map(name => <option key={name}>{name}</option>)}
           </select>}
+          {filter !== 'all' && counts.changes > 1 &&
+            <select className="field" aria-label="Сортировка изменений" value={sort}
+              title={sort === 'percent' ? 'Сначала самые сильные изменения в каждой группе' : 'Сначала новые закупки в каждой группе'}
+              onChange={e => { setSort(e.target.value === 'date' ? 'date' : 'percent'); setLimit(pageSize); }}>
+              <option value="percent">По величине, %</option>
+              <option value="date">По дате</option>
+            </select>}
         </div>
       </header>
-      {visible.length > 0 ? <>
-        <div className="latest-price-grid latest-price-heading" aria-hidden="true">
-          <span>Последняя закупка</span><span>Было → Стало</span><span>Разница</span>
-        </div>
-        <ul className="divide-y divide-line">
-          {visible.slice(0, limit).map(({ position, point, previous }) => (
-            <li key={position.id}>
-              <button type="button" className="latest-price-grid latest-price-row" aria-haspopup="dialog"
-                onClick={() => setSelection({ seriesId: position.id, documentId: point.doc.id })}>
-                <span className="latest-price-name min-w-0">
-                  <strong className="block wrap-anywhere text-base sm:text-lg">{position.name}</strong>
-                  <span className="block wrap-anywhere text-sm text-slate-600">
-                    {formatDate(point.doc.date)} · {dayTitle(point)}
-                  </span>
-                  <SupplierNotice point={point} previous={previous} unit={position.unit}/>
-                  {position.terms && (position.marking || (nameCounts.get(position.name) ?? 0) > 1 || position.terms.includes('НДС')) && <span className="block wrap-anywhere text-sm text-slate-600">{position.terms}</span>}
-                </span>
-                <span className="latest-price-values text-left tabular-nums">
-                  <span>
-                    {previous && <span className="text-sm text-slate-600">{historyPriceText(previous.price,point.price,point.delta)} → </span>}
-                    <strong className="text-base sm:text-lg">{historyPriceText(point.price,previous?.price,point.delta)}</strong>
-                    <span className="ml-1 text-sm text-slate-600">₽/{position.unit}</span>
-                  </span>
-                  {previous && (
-                    <span className="block text-xs text-slate-500">
-                      было {formatDate(previous.doc.date)}
-                      {previous.purchases || dayTitle(previous) !== dayTitle(point) ? ' · ' + dayTitle(previous) : ''}
-                    </span>
-                  )}
-                </span>
-                <span className="latest-price-status text-left text-sm">
-                  <PriceChange point={point} unit={position.unit} compact amount />
-                </span>
-                <span className="latest-price-chevron grid place-items-center rounded-lg bg-blue-50 text-lg text-accent" aria-hidden="true">›</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </> : (
-        <p className="border-t border-line px-4 py-5 text-sm text-slate-600" role="status">
-          {rows.length ? 'За выбранный период таких изменений нет.' : 'В этом срезе нет закупок с ценой за единицу.'}
-        </p>
-      )}
-      {series.length > 0 && (
-        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 border-t border-line px-4 py-1.5">
-          {visible.length > limit && <button className="link mr-auto min-h-9" onClick={() => setLimit(limit + pageSize)}>Показать ещё</button>}
-          <button className="link min-h-9" onClick={onOpenHistory}>Вся история цен</button>
-        </div>
-      )}
+      <div className="board-headings" role="group" aria-label="Направление изменения цены">
+        {(['up', 'down'] as const).map(key => {
+          const active = filter === key;
+          return <button type="button" key={key} className="board-direction" data-tone={key}
+            aria-pressed={active} aria-controls="latest-purchases"
+            title={active ? 'Показать оба направления' : 'Только те, что ' + labels[key].toLowerCase()}
+            onClick={() => changeFilter(active ? null : key)}>
+            <IconTrendUp className="board-trend" width={21} height={21} />
+            <span>{labels[key]} <b>{counts[key]}</b></span>
+            <span className="board-direction-hint" aria-hidden="true">
+              {active ? 'Сбросить' : 'Показать'}<IconChevronDown width={16} height={16} />
+            </span>
+          </button>;
+        })}
+      </div>
+      <div id="latest-purchases">
+        {visible.length > 0 ? (
+          <ul className="board-items" data-split={split || undefined}>
+            {visible.map(({ position, point, previous, movement }) => (
+              <li key={position.id} data-direction={movement}>
+                <button type="button" className="latest-price-row reading-row" aria-haspopup="dialog"
+                  onClick={() => setSelection({ seriesId: position.id, documentId: point.doc.id })}>
+                  <PriceReading position={position} point={point} previous={previous}
+                    showTerms={!!position.marking || (board.names.get(position.name) ?? 0) > 1 || position.terms.includes('НДС')} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="board-empty" role="status">
+            {counts.all ? 'За выбранный период таких изменений нет.' : 'За этот период нет закупок с ценой за единицу.'}
+            {counts.all > 0 && <button className="link" onClick={() => changeFilter('all')}>Все позиции</button>}
+          </div>
+        )}
+      </div>
+      {series.length > 0 && <div className="board-footer">
+        {board.remaining > 0 && <button type="button" className="link" onClick={() => setLimit(n => n + pageSize)}>
+          Показать ещё <IconChevronDown />
+        </button>}
+        <span aria-live="polite" className="board-pages">{visible.length} из {counts[filter]}</span>
+        <button type="button" className="link" onClick={onOpenHistory}>Вся история цен <IconChevronDown /></button>
+      </div>}
       {selected && selection && (
         <Modal title={selected.name} onClose={() => setSelection(null)} width="max-w-2xl" drawer="right">
           <HistoryChart

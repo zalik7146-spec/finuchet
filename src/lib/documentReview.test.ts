@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ExpenseLine } from '../types';
-import { documentsForReview, invoicePriceWarnings } from './documentReview';
+import { documentsForReview, needsAmountReview, invoicePriceWarning, invoicePriceWarnings } from './documentReview';
 import { reconcileDocuments } from './reconciliation';
 import { exp } from './test-helpers';
 import { quantitySignature } from './unitCodes';
@@ -94,4 +94,47 @@ test('1000× опечатка количества и разный пересч�
     [],
   );
   expect([...warnings.keys()].sort()).toEqual(['d1', 'd2']);
+});
+
+test('суммы и цены разделены, один документ с несколькими причинами считается один раз', () => {
+  const docs = ['price', 'number', 'supply', 'dub'].map(id => exp({id,amount:id === 'number' ? 100 : 50, isPurchase:true}));
+  const lines = [line('price',{productId:null,meta:{reviewProduct:'Выберите товар'}}),
+    line('number',{productId:null}), line('dub',{productId:null})];
+  const warnings = invoicePriceWarnings(lines, [], [], docs);
+  warnings.set('dub', {duplicate:true});
+  const queue = documentsForReview(docs,lines,reconcileDocuments(docs,lines),warnings);
+  expect(queue.filter(needsAmountReview).map(r => r.expense.id)).toEqual(['number','dub']);
+  expect(queue.filter(r => !needsAmountReview(r)).map(r => r.reasons)).toEqual([['lines'], ['product']]);
+  expect(queue).toHaveLength(4);
+});
+
+test('если все строки до налога уже дают итог скана, не публикуем сомнительную цену', () => {
+  const doc = exp({sourceType:'image',amount:100});
+  const rows = [10,20].map((vatRate,i) => line(doc.id,{id:'l'+i, productId:null, meta:{vat:'net',vatRate}}));
+  const warnings = invoicePriceWarnings(rows, [], [], [doc]);
+  expect(invoicePriceWarning(warnings, doc.id, rows[1].id)).toContain('НДС');
+  expect(documentsForReview([doc],rows,reconcileDocuments([doc],rows),warnings)[0].reasons).toContain('vat');
+  for (const corrected of [
+    rows.map(row=>({...row,meta:{...row.meta,vat:'gross' as const}})),
+    rows.map(row=>({...row,meta:{vat:'net' as const,vatRate:0}})),
+  ]) expect(invoicePriceWarnings(corrected, [], [], [doc]).size).toBe(0);
+  expect(invoicePriceWarnings(rows, [], [], [{...doc, sourceType:'manual'}]).size).toBe(0);
+});
+
+test('пустые услуги не требуют товара, а материалы в том же направлении требуют детализации', () => {
+  const docs = ['Доставка груза','Страхование груза и срока','Электроэнергия за май','Водоснабжение',
+    'Поддоны для перевозки','Коробки'].map((description,i) =>
+      exp({id:String(i),description,categoryName:'Логистика и транспорт',isPurchase:true}));
+  expect(documentsForReview(docs,[],reconcileDocuments(docs,[])).map(item=>item.expense.id)).toEqual(['4','5']);
+});
+
+test('проблема со справочником не маскирует отдельную ошибку количества', () => {
+  const goods = [{id:'item',name:'Товар',unit:'кг' as const,aliases:[],createdAt:0}];
+  const docs = [exp({id:'m', amount:100})];
+  const rows = [line('m',{id:'cat',productId:null,meta:{reviewProduct:'Выбрать'}}),
+    line('m',{id:'qty',position:1,baseQuantity:2})];
+  const warnings = invoicePriceWarnings(rows,goods,[],docs);
+  expect(invoicePriceWarning(warnings,'m','cat')).toBe('Выбрать');
+  expect(warnings.get('m')?.quantity?.id).toBe('qty');
+  expect(documentsForReview(docs,rows,reconcileDocuments(docs,rows),warnings)[0].reasons).toEqual(['quantity','product']);
 });

@@ -1,7 +1,22 @@
+import { invoicePriceReport } from './invoicePrices';
+import { positionHistories } from './positionHistory';
+import { invoicePriceWarnings, invoicePriceWarning } from './documentReview';
 import { expect, test } from 'vitest';
 import type { ExpenseLine, Product } from '../types';
-import { priceImpacts, priceInsight, pricePoints, productSummaries, summarizePriceImpacts, type PricePoint } from './prices';
+import { priceComparisonReport, comparisonDocuments, priceImpacts, priceInsight, pricePoints, productSummaries, summarizePriceImpacts, type PricePoint } from './prices';
 import { exp } from './test-helpers';
+
+test('один переход к документу выделяет все его исходные строки и только их', () => {
+  const point = { ...pt({}), quantity: 500, totalCents: 1375000 };
+  const documents = comparisonDocuments([
+    { ...point, lineId: 'первая' },
+    { ...point, expenseId: 'другой', lineId: 'третья' },
+    { ...point, lineId: 'вторая', lineIds: ['вторая', 'четвёртая'] },
+  ]);
+  expect(documents.map(d => [d.expenseId, d.lineIds])).toEqual([
+    ['old', ['первая', 'вторая', 'четвёртая']], ['другой', ['третья']],
+  ]);
+});
 
 const line = (over: Partial<ExpenseLine>): ExpenseLine => ({
   id: 'l',
@@ -248,4 +263,40 @@ test('история товара, разница в рублях и подск�
   const sameDay=[points[0],points[1],{...points[1],basis:'payable',expenseId:'02-b'},points[2]];
   expect(priceImpacts(sameDay,products,new Set(['03']))[0].amount).toBe(1);
   expect(priceInsight('flour',102,days[2].date,sameDay,undefined,undefined,'payable').last?.expenseId).toBe('02-b');
+});
+
+test('сомнительный счёт не попадает в цены и не позволяет перескочить через последнюю закупку', () => {
+  const docs = ['01','03','06','07'].map((id,i)=>exp({id,date:'2026-03-'+id,amount:110+i,sourceType:'image'}));
+  const rows = docs.map((doc,i)=>line({expenseId:doc.id,id:'l'+doc.id,docQuantity:1,baseQuantity:1,docUnit:'кг',
+    lineTotal:doc.amount,meta:{vat:i===1?'net':'gross',vatRate:10}}));
+  const products=[product('flour')];
+  const warnings=invoicePriceWarnings(rows,products,[],docs);
+  const approved=rows.filter(l=>!invoicePriceWarning(warnings,l.expenseId,l.id));
+  const pending=rows.filter(l=>warnings.get(l.expenseId)?.vat);
+  expect(pending.map(l=>l.expenseId)).toEqual(['03']);
+  const ids=new Set(docs.map(doc=>doc.id));
+  for (const same of [true,false]) {
+    const history=positionHistories(approved,docs,products,undefined,same,pending)[0].history;
+    expect(history.map(p=>[p.doc.id,p.delta])).toEqual([['01',null],['06',null],['07',1]]);
+    expect(history[1].taxGap?.id).toBe('03');
+  }
+  const points=pricePoints(approved,docs,products);
+  const calendar=[...points,...pricePoints(pending,docs,products).map(p=>({...p,basis:'review'}))];
+  for (const report of [invoicePriceReport(approved,docs,ids,products,pending),priceComparisonReport(points,products,ids,'company',calendar)]) {
+    expect(report.impacts.map(p=>p.current.expenseId)).toEqual(['07']);
+    expect([...report.taxGaps]).toEqual(['l06']);
+  }
+  expect(priceInsight('flour',112,docs[2].date,calendar,undefined,undefined,'payable').last).toBeNull();
+  expect(productSummaries(products,points,rows,docs,'',docs[2].date,calendar)[0].prev).toBeNull();
+});
+
+test('итоговый объём и цена используют одну проверенную фасовку даже без сохранённого коэффициента', () => {
+  const docs=[exp({id:'e1'})];
+  const rows=[line({id:'a',rawName:'Мука 5 кг',docUnit:'шт',docQuantity:3,baseQuantity:15})];
+  const goods=[product('flour')];
+  const points=pricePoints(rows,docs,goods);
+  const summary=productSummaries(goods,points,rows,docs,'','',points,new Set(['a']))[0];
+  expect(points[0].quantity).toBe(15);
+  expect(summary).toMatchObject({boughtQuantity:15,documentQuantities:[]});
+  expect(productSummaries(goods,[],rows,docs,'','',[],new Set())[0].documentQuantities).toEqual([{unit:'шт',quantity:3}]);
 });

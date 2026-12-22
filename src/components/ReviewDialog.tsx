@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Category, Draft, DraftLine, Expense, ExpenseLine, Product } from '../types';
 import { splitExpense, type SplitPlan } from '../lib/splitExpense';
 import { matchingModel } from '../lib/modelIdentity';
+import { firstPageHash } from '../lib/invoicePages';
 import { readOriginal } from '../lib/originals';
 import { SourcePreview } from './SourcePreview';
 import { PageNotice } from './PageNotice';
@@ -56,6 +57,7 @@ export function ReviewSkeleton({ onClose, source }: { onClose: () => void; sourc
 }
 
 export function ReviewDialog({
+  canReadArchive = false,
   mode,
   initial,
   sourceFile,
@@ -74,6 +76,7 @@ export function ReviewDialog({
   onSave,
   onClose,
 }: {
+  canReadArchive?: boolean;
   mode: 'new' | 'edit';
   initial: Draft[];
   sourceFile?: File;
@@ -101,12 +104,18 @@ export function ReviewDialog({
   const [loadingOriginal,setLoadingOriginal] = useState(false);
   const [originalError,setOriginalError] = useState('');
   const preview = sourceFile ?? original;
-  const showOriginal = async (draft: Draft) => {
+  const pageOne = mode === 'edit' && initial.length === 1
+    ? firstPageHash(initial[0].sourceHash, initial[0].savedLines ?? []) : undefined;
+  const [shownPage, setShownPage] = useState<number>();
+  const showOriginal = async (draft: Draft, page?: 1 | 2) => {
     if (!draft.sourceHash || loadingOriginal) return;
     setLoadingOriginal(true);
     setOriginalError('');
     try {
-      setOriginal(await readOriginal(draft.sourceHash,draft.sourceFileName));
+      const key = page === 1 ? canReadArchive && pageOne : draft.sourceHash;
+      if (!key) return;
+      setOriginal(await readOriginal(key, page ? 'Страница ' + page : draft.sourceFileName));
+      setShownPage(page);
       requestAnimationFrame(()=>document.querySelector('dialog[open] [aria-label="Оригинал документа"]')?.scrollIntoView({block:'start'}));
     } catch (error) {
       setOriginalError(error instanceof Error ? error.message : 'Оригинал недоступен.');
@@ -163,7 +172,7 @@ export function ReviewDialog({
   const attention = drafts.filter((d) => d.sourceType !== 'manual' && d.aiConfidence !== 'high').length;
 
   const differences = drafts.flatMap((d,index)=>{
-    const result = documentReconciliation(parseAmount(d.amount),d.lines.map(l=>parseAmount(l.lineTotal)));
+    const result = documentReconciliation(parseAmount(d.amount),d.lines.map(l=>parseAmount(l.lineTotal)), d.lines);
     return result.status === 'short' || result.status === 'over' ? [{d,index,result}] : [];
   });
   const save = async (approved?:Draft[]) => {
@@ -222,7 +231,7 @@ export function ReviewDialog({
       }
     >
       <div className={preview ? 'lg:grid lg:grid-cols-[minmax(260px,1fr)_minmax(0,2.15fr)]' : ''}>
-        {preview && <SourcePreview file={preview} onHide={original ? ()=>setOriginal(undefined) : undefined} />}
+        {preview && <SourcePreview key={shownPage} file={preview} onHide={original ? ()=>setOriginal(undefined) : undefined} />}
         <div className="min-w-0">
           {drafts.length === 0 && (
             <div className="px-5 py-10 text-center">
@@ -278,9 +287,15 @@ export function ReviewDialog({
                       </>
                     )}
                   </span>
-                  {mode === 'edit' && d.sourceHash && !preview && <button className="link ml-auto" disabled={loadingOriginal} onClick={()=>void showOriginal(d)}>
-                    {loadingOriginal ? 'Открываем…' : 'Показать оригинал'}
-                  </button>}
+                  {mode === 'edit' && d.sourceHash && (pageOne ?
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      {([1, 2] as const).map(page => page === 1 && !canReadArchive ? null :
+                        <button key={page} className="btn" type="button" aria-pressed={!!original && shownPage === page}
+                          disabled={loadingOriginal} onClick={() => void showOriginal(d, page)}>Стр. {page}</button>)}
+                    </div>
+                    : !preview && <button className="link ml-auto" disabled={loadingOriginal} onClick={()=>void showOriginal(d)}>
+                      {loadingOriginal ? 'Открываем…' : 'Показать оригинал'}
+                    </button>)}
                   {originalError && <p className="w-full text-warn" role="alert">{originalError}</p>}
                   {overlap && d.amount === initial[i]?.amount && <PageNotice overlap={overlap} />}
                   {mode === 'new' && (
@@ -297,7 +312,7 @@ export function ReviewDialog({
                   )}
                 </div>
 
-                {mode === 'edit' && original && initial.length === 1 && !!d.lines.length &&
+                {mode === 'edit' && original && !pageOne && initial.length === 1 && !!d.lines.length &&
                   <SourceReviewPanel file={original} categories={categories} products={products} saving={saving}
                     initial={initial[0]} draft={d} onApply={lines=>setLines(d,lines)} />}
                 {(savedMatches.length > 0 || batchMatch >= 0) && (
@@ -537,7 +552,7 @@ export function ReviewDialog({
           <p>В расходы попадёт итог документа. Цены из него появятся в сравнении после исправления сумм.</p>
         </div>
       </Modal>}
-      {viewing && <ExpenseView lines={savedLines} products={products} expense={viewing} onClose={() => setViewing(null)} />}
+      {viewing && <ExpenseView canReadArchive={canReadArchive} lines={savedLines} products={products} expense={viewing} onClose={() => setViewing(null)} />}
     </Modal>
   );
 }

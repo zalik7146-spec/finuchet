@@ -76,3 +76,16 @@ test('фасовка поштучного товара и коэффициент
   }
   expect(packingFactor('Мука 5 кг брутто','меш','кг')).toBeUndefined();
 });
+
+test('артикул и ГОСТ в названии не образуют количество с соседним столбцом шт', () => {
+  for (const rawName of ['Мыло 5 л 673821', 'Вода 5 л ВД-05', 'Средство 5л М-07-3с']) {
+    expect(packingFactor(rawName,'шт','л')).toBe(5);
+    expect(quantityIssue({rawName,docUnit:'шт',docQuantity:10,baseQuantity:50},'л')).toBeNull();
+    expect(quantityIssue({rawName,docUnit:'шт',docQuantity:10,baseQuantity:5},'л')).toContain('фасовк');
+  }
+  expect(packingFactor('Крупа 3 кг ГОСТ 1234-56','шт','кг')).toBe(3);
+  expect(packingFactor('Пряности','мешок (25 кг)','кг')).toBe(25);
+  for (const title of ['Крупа 2-3 кг ГОСТ 1234-56','Морковь 1/2 кг','Сок 5 л (2 шт)','Сок 5 л 1х6','Сок 5 л 6','Сок 5 л ×12']) {
+    expect(packingFactor(title,'шт',title.includes('кг')?'кг':'л')).toBeUndefined();
+  }
+});

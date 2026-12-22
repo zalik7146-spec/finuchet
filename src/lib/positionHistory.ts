@@ -22,6 +22,8 @@ export interface DocumentPrice {
   /** Один и тот же ключ во всей истории, даже если один ИНН вписан только в части накладных. */
   supplierId?: string | null;
   doc: Expense;
+  /** Исходные строки конкретной накладной для перехода с графика. */
+  lineIds?: string[];
   rawNames: string[];
   category?: string;
   price: number;
@@ -65,7 +67,7 @@ function dayPoint(rows:DocumentPrice[], previous?:Totals):DocumentPrice {
   if (rows.length === 1) return {...point,...change};
   const categories = new Set(rows.map(p=>p.category));
   return {
-    ...point, ...change, purchases:rows, total:sum.cents/100,quantity:sum.millis/1000,price:sum.cents*10/sum.millis,
+    ...point, ...change, purchases:rows, lineIds: rows.flatMap(row => row.lineIds ?? []), total:sum.cents/100,quantity:sum.millis/1000,price:sum.cents*10/sum.millis,
     category:categories.size===1 ? point.category : 'Разные категории',rawNames:[...new Set(rows.flatMap(r=>r.rawNames))],
   };
 }
@@ -148,9 +150,9 @@ const serviceUnits: Record<string, string> = {
   человек: 'чел', чел: 'чел', место: 'место', мест: 'место',
   усл: 'услуга', услуга: 'услуга', 'усл. ед': 'услуга', смена: 'смена', сутки: 'сутки',
 };
-type Batch = { categories: Set<string>; rawNames: Set<string>; doc: Expense; cents: number; millis: number; complete: boolean };
+type Batch = { lineIds: string[]; categories: Set<string>; rawNames: Set<string>; doc: Expense; cents: number; millis: number; complete: boolean };
 
-export function positionHistories(lines: ExpenseLine[], expenses: Expense[], products: Product[], classify = itemClassifier(products, lines), sameSupplier = false): PositionHistory[] {
+export function positionHistories(lines: ExpenseLine[], expenses: Expense[], products: Product[], classify = itemClassifier(products, lines), sameSupplier = false, pendingVat: ExpenseLine[] = []): PositionHistory[] {
   const documents = new Map(expenses.map(e => [e.id, e]));
   const resolve = priceIdentityResolver(lines, products, expenses);
   const packIssues = inconsistentPackLineIds(lines, products);
@@ -159,6 +161,12 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
   const groups = new Map<string, { name: string; unit: string; terms: string; service: boolean; family?: string; marking?: string; batches: Map<string, Batch> }>();
   const calendar = purchaseCalendar<Expense>();
   const timelines = new Map<string,string>();
+  for (const line of pendingVat) {
+    const doc = documents.get(line.expenseId);
+    if (!doc) continue;
+    const scope = sameSupplier ? supplierKey(doc) ?? 'document:' + doc.id : '';
+    calendar.add(JSON.stringify([scope, resolve(line,doc).timeline]), doc);
+  }
   for (const line of lines) {
     const doc = documents.get(line.expenseId);
     if (!doc || doc.currency !== 'RUB' || priceExclusion(line, doc) || packIssues.has(line.id) || outlierIssues.has(line.id)) continue;
@@ -191,12 +199,13 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
       taxBasis === 'net' ? 'До начисления НДС' : '',
     ].filter(Boolean).join(' · ');
     const group = groups.get(id) ?? { name: poultry?.name ?? (product ? variantTitle(product.name,line.rawName) : comparedName.trim()), unit, terms, service, family, marking: poultry?.marking, batches: new Map<string, Batch>() };
-    const batch = group.batches.get(doc.id) ?? { doc, cents: 0, millis: 0, complete: true, rawNames: new Set<string>(), categories: new Set<string>() };
+    const batch = group.batches.get(doc.id) ?? { doc, lineIds: [] as string[], cents: 0, millis: 0, complete: true, rawNames: new Set<string>(), categories: new Set<string>() };
     if (priceQuantity(quantity) && priceTotal(line.lineTotal) && Math.round(line.lineTotal * 100) > 0) {
       batch.millis += Math.round(quantity * 1000);
       batch.cents += Math.round(line.lineTotal * 100);
     } else batch.complete = false;
     batch.categories.add(classify(line).category ?? uncategorized);
+    batch.lineIds.push(line.id);
     batch.rawNames.add(line.rawName.trim());
     group.batches.set(doc.id, batch);
     groups.set(id, group);
@@ -215,7 +224,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
     let priorDate: string | undefined;
     const timeline = timelines.get(id);
     let day: Totals = {cents:0,millis:0};
-    const history = ordered.map(({ doc, cents, millis, rawNames, categories }, i) => {
+    const history = ordered.map(({ doc, cents, millis, rawNames, categories, lineIds }, i) => {
       if (i > 0 && ordered[i-1].doc.date < doc.date) {
         priorDate=ordered[i-1].doc.date;
         prev=day;
@@ -224,7 +233,7 @@ export function positionHistories(lines: ExpenseLine[], expenses: Expense[], pro
       day.cents+=cents;
       day.millis+=millis;
       const price = cents * 10 / millis;
-      const point = { doc, supplierId:supplierKey(doc), category: categories.size === 1 ? [...categories][0] : 'Разные категории', rawNames: [...rawNames], price, total: cents / 100, quantity: millis / 1000 };
+      const point = { doc, lineIds, supplierId:supplierKey(doc), category: categories.size === 1 ? [...categories][0] : 'Разные категории', rawNames: [...rawNames], price, total: cents / 100, quantity: millis / 1000 };
       const taxGap=timeline ? calendar.gap(timeline,doc.date,priorDate) : undefined;
       return {...point,...(taxGap && {taxGap}),...movement({cents,millis},taxGap ? undefined : prev)};
     });

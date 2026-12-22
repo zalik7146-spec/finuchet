@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Filter } from '../types';
-import { applyFilter, awaitingReceipt, previousPeriod, recentFirst, reportFilter, sumAmounts, timeline, timelineByCategory, totalsByVendor } from './filters';
+import { applyFilter, documentsByBucket, awaitingReceipt, previousPeriod, recentFirst, reportFilter, sumAmounts, timeline, timelineByCategory, totalsByVendor } from './filters';
 import { exp } from './test-helpers';
 
 test('recentFirst сортирует по времени добавления, а не по дате документа', () => {
@@ -164,4 +164,31 @@ test('timeline показывает и расходы с датой докуме
 test('timeline прошлого месяца — весь месяц', () => {
   const { buckets } = timeline([exp({ date: '2026-10-05' })], f('lastMonth'), new Date(2026, 10, 17));
   expect(buckets.at(-1)?.key).toBe('2026-10-31');
+});
+
+test('явный номер накладной отличаем от цифр в описании, более длинного номера и другого периода', () => {
+  const docs = [
+    exp({ id: 'a', documentNumber: 'УК-00974', date: '2026-12-11' }),
+    exp({ id: 'b', documentNumber: '№ УК-009741', date: '2026-12-11' }),
+    exp({ id: 'c', description: 'По счёту № УК-00974', date: '2026-12-11' }),
+    exp({ id: 'd', documentNumber: 'УК-00974', date: '2026-11-11' }),
+  ];
+  const filter = f('custom', '2026-12-01', '2026-12-31');
+  expect(applyFilter(docs, { ...filter, search: ' № ук-00974 ' })).toEqual([docs[0]]);
+  expect(applyFilter(docs, { ...filter, search: '№УК-974' })).toEqual([]);
+  expect(applyFilter(docs, { ...filter, search: '№' })).toEqual([]);
+});
+
+test('столбцы расходов и список документов совпадают до копейки по дням и по месяцам', () => {
+  const values = [exp({id:'a',date:'2026-03-01',amount:2.33}), exp({id:'b',date:'2026-03-01',amount:8.61}),
+    exp({id:'c',date:'2026-03-03',amount:0.01}),exp({id:'d',date:'2026-04-01',amount:2.33})];
+  for (const end of ['2026-04-03','2026-06-30']) {
+    const {buckets,granularity} = timelineByCategory(values,f('custom','2026-03-01',end));
+    const groups = documentsByBucket(values,granularity);
+    expect(granularity).toBe(end === '2026-04-03' ? 'day':'month');
+    for (const bucket of buckets) expect(sumAmounts(groups.get(bucket.key) ?? [])).toBe(bucket.total);
+    expect([...groups.values()].flat()).toHaveLength(4);
+    expect([...groups.values()][0][0].id).toBe('b');
+    expect(values[0].id).toBe('a');
+  }
 });
