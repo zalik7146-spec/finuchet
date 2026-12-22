@@ -56,8 +56,18 @@ export async function readOriginal(key: string, name: string) {
   return previewFile(await getBlob(key), name, key);
 }
 
+export async function downloadPage(key: string, page: number) {
+  const blob = await readOriginal(key, 'Страница ' + page);
+  const ext = new Map([['image/jpeg','jpg'], ['image/png','png'], ['image/webp','webp'], ['application/pdf','pdf']]).get(blob.type);
+  if (!ext) throw new Error('Формат страницы не поддерживается.');
+  saveBlob(blob, blob.name + '.' + ext);
+}
+
 export async function downloadOriginal(key: string, name: string) {
-  const blob = await getBlob(key, true);
+  saveBlob(await getBlob(key, true), name);
+}
+
+function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

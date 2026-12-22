@@ -1,4 +1,4 @@
-import type { BaseUnit, Category, Confidence, Draft, DraftLine, Product, RecognizedPriceTerms, SourceType } from '../types';
+import type { BaseUnit, Category, Confidence, Draft, DraftLine, Product, RecognizedPriceTerms, SourceType, UtilitySettlement } from '../types';
 import { amountToInput, documentDay } from './format';
 import { quantityToInput } from './draftLines';
 
@@ -61,12 +61,14 @@ interface ExtractedLine {
   unitPrice?: number;
   unitPriceBasis?: 'net' | 'gross';
   priceTerms?: RecognizedPriceTerms;
+  settlement?: UtilitySettlement;
 }
 
 function toDraftLine(l: ExtractedLine): DraftLine {
   return {
     key: newKey(),
     meta: {
+      ...(l.settlement && { settlement: l.settlement }),
       ...(l.priceTerms?.vat && { vat: l.priceTerms.vat }),
       ...(l.priceTerms?.vatRate !== undefined && { vatRate: l.priceTerms.vatRate }),
       ...(l.sku && { sku: l.sku }),

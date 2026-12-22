@@ -343,3 +343,20 @@ test('при смене способа учёта НДС не перескаки
   const another=rows.map(l=>l.id==='1'?{...l,meta:{...l.meta,sku:'other'}}:l);
   expect(impacts(another).find(c=>c.current.expenseId==='2')).toMatchObject({amount:5,previous:{expenseId:'0'}});
 });
+
+test('с графика открываются только исходные строки нужной накладной, в том числе при усреднении', () => {
+  const list = dailyPositions(positionHistories([
+    line('a', 2, 100, { id: 'a1' }),
+    line('b', 1, 80, { id: 'b1' }),
+    line('b', 1, 33, { id: 'b2', rawName: 'Помидоры' }),
+    line('b', 2, 160, { id: 'b3' }),
+    line('c', 3, 300, { id: 'c1' }),
+    line('d', 5, 350, { id: 'd1' }),
+  ], docs, []));
+  const item = list.find(s => s.name === 'Огурцы')!;
+  const prev = previousForPrice(item.history, 2)!;
+  expect(prev.price).toBe(90);
+  expect(prev.purchases?.map(p => [p.doc.id, p.lineIds])).toEqual([['b', ['b1', 'b3']], ['c', ['c1']]]);
+  expect(inScopeOnDate(item, new Set(['c']))?.point.lineIds).toEqual(['c1']);
+  expect(item.history[2].lineIds).toEqual(['d1']);
+});

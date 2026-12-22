@@ -8,11 +8,11 @@ import { amountToInput, documentDay, formatDate, formatRub, isValidIsoDate, pars
 import { Capture } from './components/Capture';
 import { Categories } from './components/Categories';
 import { PriceImpactReport } from './components/PriceImpactReport';
-import { IconArchive, IconCategories, IconMembers, IconMenu, IconOverview, IconRegistry, IconTrendUp } from './components/icons';
+import { IconArchive, IconCategories, IconMembers, IconOverview, IconRegistry, IconTrendUp } from './components/icons';
 import { SideMenu } from './components/SideMenu';
 import { Duplicates } from './components/Duplicates';
 import { DocumentReviewQueue } from './components/DocumentReviewQueue';
-import { documentsForReview, equalTotalWarning, invoicePriceWarning, invoicePriceWarnings } from './lib/documentReview';
+import { documentsForReview, needsAmountReview, equalTotalWarning, invoicePriceWarning, invoicePriceWarnings } from './lib/documentReview';
 import { checkImport, findDuplicatePairs } from './lib/duplicates';
 import { aliasUpdates, draftLinesToInput, lineToDraft, linesForSave, lineUnitPrice, newProductsToCreate, parseQuantity } from './lib/draftLines';
 import { priceComparisonReport, priceInsight, pricePoints, productSummaries } from './lib/prices';
@@ -56,7 +56,7 @@ const VIEWS: { id: View; label: string; Icon: (p: SVGProps<SVGSVGElement>) => Re
 
 const PURCHASE_TABS = [
   ['registry', 'Реестр'],
-  ['review', 'Сверка накладных'],
+  ['review', 'Сверка', ' накладных'],
   ['awaiting', 'К получению'],
   ['products', 'Товары'],
 ] as const;
@@ -345,6 +345,7 @@ function Ledger({ user }: { user: AppUser }) {
     () => documentsForReview(actualExpenses, lines, reconciliations, priceWarnings),
     [actualExpenses, lines, reconciliations, priceWarnings],
   );
+  const amountReviewCount = useMemo(() => reviewDocuments.filter(needsAmountReview).length, [reviewDocuments]);
   const reconciledLines = useMemo(
     () => actualLines.filter(line => !invoicePriceWarning(priceWarnings, line.expenseId, line.id)),
     [actualLines, priceWarnings],
@@ -364,24 +365,36 @@ function Ledger({ user }: { user: AppUser }) {
     ...line, meta: { ...line.meta, ...classify(line) },
   })), [lines, classify]);
   const points = useMemo(() => pricePoints(eligible, actualExpenses, products), [eligible, actualExpenses, products]);
+  // Счёт, в котором нужно уточнить базу НДС, остаётся в календаре покупок.
+  // Иначе следующая закупка незаметно сравнивалась бы с более старой.
+  const pendingVat = useMemo(() => {
+    const ids = new Set([...priceWarnings].filter(([,w]) => w.vat && !w.duplicate).map(([id]) => id));
+    if (!ids.size) return [];
+    const docs = new Map(actualExpenses.map(e => [e.id, e]));
+    return actualLines.filter(l => ids.has(l.expenseId) && !l.meta?.service && !priceExclusion(l, docs.get(l.expenseId)));
+  }, [actualLines, actualExpenses, priceWarnings]);
+  const calendarPoints = useMemo(() => pendingVat.length ? [
+    ...points, ...pricePoints(pendingVat, actualExpenses, products).map(p => ({ ...p, basis: 'review' })),
+  ] : points, [pendingVat, points, actualExpenses, products]);
   const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const pointsByProduct = useMemo(() => {
     const byId = new Map<string, typeof points>();
-    for (const point of points) {
+    for (const point of calendarPoints) {
       const current = byId.get(point.productId) ?? [];
       current.push(point);
       byId.set(point.productId, current);
     }
     return byId;
-  }, [points]);
-  const [viewingId, setViewingId] = useState<string | null>(null);
+  }, [calendarPoints]);
+  const [preview, setPreview] = useState<{ id: string; lineIds?: readonly string[] } | null>(null);
+  const setViewingId = (id: string | null, lineIds?: readonly string[]) => setPreview(id ? { id, lineIds } : null);
   const scopedExpenses = useMemo(() => applyFilter(actualExpenses, { ...filter, preset: 'all' }, now), [actualExpenses, filter, now]);
   const scopedPoints = useMemo(() => {
     const ids = new Set(scopedExpenses.map((e) => e.id));
     return points.filter((p) => ids.has(p.expenseId));
   }, [points, scopedExpenses]);
   const currentIds = useMemo(() => new Set(filteredExpenses.map((expense) => expense.id)), [filteredExpenses]);
-  const missingVat = useMemo(()=>vatGaps(lines),[lines]);
+  const missingVat = useMemo(() => vatGaps(lines, reconciliations), [lines, reconciliations]);
   const affectedPages = useMemo(()=> {
     const records = new Map<string,Expense>();
     for (const {expense,overlap} of reviewDocuments) {
@@ -389,11 +402,11 @@ function Ledger({ user }: { user: AppUser }) {
     }
     return [...records.values()];
   },[reviewDocuments,currentIds]);
-  const {impacts,taxGaps} = useMemo(() => priceComparisonReport(points, products, currentIds), [points, products, currentIds]);
-  const histories = useMemo(() => dailyPositions(positionHistories(reconciledLines, actualExpenses, products, classify, sameSupplier)), [reconciledLines, actualExpenses, products, classify, sameSupplier]);
+  const {impacts,taxGaps} = useMemo(() => priceComparisonReport(points, products, currentIds, 'company', calendarPoints), [points, products, currentIds, calendarPoints]);
+  const histories = useMemo(() => dailyPositions(positionHistories(reconciledLines, actualExpenses, products, classify, sameSupplier, pendingVat)), [reconciledLines, actualExpenses, products, classify, sameSupplier, pendingVat]);
   const invoicePrices = useMemo(
-    () => invoicePriceReport(reconciledLines, actualExpenses, currentIds, products),
-    [reconciledLines, actualExpenses, currentIds, products],
+    () => invoicePriceReport(reconciledLines, actualExpenses, currentIds, products, pendingVat),
+    [reconciledLines, actualExpenses, currentIds, products, pendingVat],
   );
   const coverage = useMemo(
     () => priceCoverage(filteredExpenses, lines, products, invoicePrices, impacts, reconciliations, conflicts, priceWarnings,taxGaps),
@@ -414,9 +427,9 @@ function Ledger({ user }: { user: AppUser }) {
   const summaries = useMemo(() => {
     const { from, to } = periodRange(reportScope);
     const checkedLines = new Set(scopedPoints.flatMap(p => p.lineIds ?? []));
-    return productSummaries(products, scopedPoints, lines, scopedExpenses, from, to, points, checkedLines);
-  }, [products, scopedPoints, lines, scopedExpenses, reportScope, points]);
-  const viewing = viewingId ? expenses.find((e) => e.id === viewingId) : undefined;
+    return productSummaries(products, scopedPoints, lines, scopedExpenses, from, to, calendarPoints, checkedLines);
+  }, [products, scopedPoints, lines, scopedExpenses, reportScope, calendarPoints]);
+  const viewing = preview ? expenses.find((e) => e.id === preview.id) : undefined;
 
   /** «В прошлый раз дешевле»: сравнение строки черновика с прошлыми закупками того же товара. */
   const supplierKey = useMemo(() => supplierKeyResolver(actualExpenses), [actualExpenses]);
@@ -611,7 +624,7 @@ function Ledger({ user }: { user: AppUser }) {
     }
   };
 
-  const autoLinkUnlinkedDocuments = async () => {
+  const autoLinkUnlinkedDocuments = async (ids: ReadonlySet<string>) => {
     if (!store || autoLinking) return;
     setAutoLinking(true);
     try {
@@ -619,7 +632,7 @@ function Ledger({ user }: { user: AppUser }) {
       let updatedDocs = 0;
       let linkedLines = 0;
       for (const item of reviewDocuments) {
-        if (!item.unlinkedLines.length || item.result?.status !== 'exact' || item.reasons.includes('duplicate')) continue;
+        if (!ids.has(item.expense.id) || !item.unlinkedLines.length || item.result?.status !== 'exact' || needsAmountReview(item)) continue;
         const doc = item.expense;
         const docLines = lines.filter((l) => l.expenseId === doc.id).sort((a, b) => a.position - b.position);
         const draftLines = docLines.map(lineToDraft);
@@ -811,17 +824,11 @@ function Ledger({ user }: { user: AppUser }) {
     onOpen: openExpense,
     onDelete: canManage ? setToDelete : undefined,
   };
-  const docAttentionCount = reviewDocuments.length + awaitingTotals.count;
-  const docAttentionTitle = [
-    reviewDocuments.length ? `На сверке: ${reviewDocuments.length}` : '',
-    awaitingTotals.count ? `К получению: ${awaitingTotals.count}` : '',
-  ].filter(Boolean).join(' · ');
   const menuEntries = VIEWS.filter(({ id }) => id !== 'archive' || canManage).map(({ id, label, Icon }) => ({
     label,
     Icon,
-    href: navigationHref({ view: id, tab: purchasesTab, prices: pricesView }, filter),
+    href: navigationHref({ view: id, tab: 'registry', prices: 'history' }, filter),
     active: id === view,
-    ...(id === 'purchases' && docAttentionCount > 0 ? { count: docAttentionCount, countTitle: docAttentionTitle } : {}),
   }));
   const menuProps = {
     primary: menuEntries.slice(0, 3),
@@ -849,7 +856,7 @@ function Ledger({ user }: { user: AppUser }) {
         </Modal>
       )}
 
-      <div className="app-workspace">
+      <div className="app-workspace" data-view={view}>
         <header className="workspace-header">
           <div className="workspace-header-inner">
             <button
@@ -861,21 +868,44 @@ function Ledger({ user }: { user: AppUser }) {
               aria-controls={navOpen ? 'mobile-navigation' : undefined}
               aria-expanded={navOpen}
             >
-              <IconMenu />
+              Меню
             </button>
-            <div className={view === 'purchases' ? 'min-w-28 flex-1' : 'min-w-0 flex-1'}>
+            <div className="workspace-heading">
               <h1 ref={pageHeading} tabIndex={-1} className="workspace-title">{title}</h1>
             </div>
+            {view === 'prices' && (
+              <div className="section-switch workspace-tabs" role="group" aria-label="Раздел анализа цен">
+                <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => navigate({ prices: 'history' }, false)}>История цен</button>
+                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Разница в рублях</button>
+              </div>
+            )}
+            {view === 'dashboard' && !loading && amountReviewCount > 0 && (
+              <a
+                className="review-access"
+                title="Документы, в которых нужно сверить суммы, НДС или повторы"
+                href={navigationHref({ view: 'purchases', tab: 'review', prices: pricesView }, filter)}
+                onClick={(event) => {
+                  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  event.preventDefault();
+                  openPurchases('review');
+                }}
+              >
+                <span><span className="review-long">Сверить суммы</span><span className="review-short">Суммы</span> · {amountReviewCount} <span className="review-period">за всё время</span></span>
+                {affectedPages.length > 0 && <span className="review-risk">Возможный повтор страниц · {formatRub(sumAmounts(affectedPages))}</span>}
+              </a>
+            )}
             {(showExport || showGlobalAdd) && <div className="workspace-actions">
               {showExport && (
                 <button className="btn" onClick={exportExcel}
                   disabled={loading || exporting || (historyExport ? !historySelection?.length : !filteredExpenses.length)}
-                  title={historyExport ? 'Вся история найденных позиций' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Отчёт · ${periodLabel(reportScope)}`}>
-                  {exporting ? 'Формируем…' : historyExport ? 'Скачать историю Excel' : view === 'purchases' && purchasesTab === 'products' ? 'Скачать отчёт Excel' : 'Скачать Excel'}
+                  title={historyExport ? 'Вся история найденных позиций' : filteredExpenses.length === 0 ? 'Нет документов для отчёта' : `Весь отчёт за период · ${periodLabel(reportScope)}`}>
+                  {exporting ? 'Формируем…' : <>
+                    <span><span className="export-prefix">{historyExport ? 'Скачать историю ' : view === 'purchases' && purchasesTab === 'products' ? 'Скачать отчёт ' : 'Скачать '}</span>Excel</span>
+                  </>}
                 </button>
               )}
               {showGlobalAdd && <button className="btn btn-primary" onClick={() => setIntakeOpen(true)}
-                disabled={!categories.length}>Добавить документ</button>}
+                disabled={!categories.length}><span>Добавить <span className="add-suffix">документ</span></span></button>}
             </div>}
           </div>
         </header>
@@ -886,7 +916,7 @@ function Ledger({ user }: { user: AppUser }) {
           {view === 'purchases' ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="section-switch" role="tablist" aria-label="Документы и закупки"
+                <div className="section-switch document-tabs" role="tablist" aria-label="Документы и закупки"
                   onKeyDown={(event) => {
                     const index = PURCHASE_TABS.findIndex(([id]) => id === purchasesTab);
                     const last = PURCHASE_TABS.length - 1;
@@ -899,7 +929,7 @@ function Ledger({ user }: { user: AppUser }) {
                     event.currentTarget.querySelectorAll('button')[next]?.focus();
                   }}
                 >
-                  {PURCHASE_TABS.map(([id, label]) => (
+                  {PURCHASE_TABS.map(([id, label, detail]) => (
                     <button
                       key={id}
                       id={`purchase-tab-${id}`}
@@ -910,7 +940,8 @@ function Ledger({ user }: { user: AppUser }) {
                       onClick={() => navigate({ tab: id }, false)}
                       className="section-option"
                     >
-                      {label}{id === 'awaiting' && awaitingTotals.count > 0 && ` · ${awaitingTotals.count}`}
+                      {label}{detail && <span className="document-tab-detail">{detail}</span>}
+                      {id === 'awaiting' && awaitingTotals.count > 0 && ` · ${awaitingTotals.count}`}
                       {id === 'review' && reviewDocuments.length > 0 && ` · ${reviewDocuments.length}`}
                     </button>
                   ))}
@@ -956,10 +987,6 @@ function Ledger({ user }: { user: AppUser }) {
             </>
           ) : view === 'prices' ? (
             <>
-              <div className="section-switch self-start" role="group" aria-label="Раздел анализа цен">
-                <button className="section-option" aria-pressed={pricesView === 'history'} onClick={() => navigate({ prices: 'history' }, false)}>История цен</button>
-                <button className="section-option" aria-pressed={pricesView === 'impact'} onClick={() => navigate({ prices: 'impact' }, false)}>Разница в рублях</button>
-              </div>
               {loading ? <div className="skeleton h-64" aria-busy="true" /> : pricesView === 'history' ? (
                 <>
                   <Suspense fallback={<div className="skeleton h-64" aria-label="Загрузка истории цен" />}>
@@ -969,7 +996,7 @@ function Ledger({ user }: { user: AppUser }) {
               ) : (
                 <>
                   <FilterBar filter={filter} categories={categories} onChange={updateFilter} period={periodLabel(reportScope)} />
-                  <PriceImpactReport
+                  <PriceImpactReport key={JSON.stringify(filter)}
                     scope={supplierScope}
                     period={periodLabel(reportScope)}
                     estimates={invoicePrices.impacts}
@@ -1000,25 +1027,10 @@ function Ledger({ user }: { user: AppUser }) {
             <Categories categories={categories} expenses={expenses} today={today} onSave={saveCategory} onDelete={requestDeleteCategory} />
           ) : (
             <>
-              <div className="overview-controls">
+              <div className="overview-controls" data-empty={isEmpty || undefined}>
                 {capture}
                 {!isEmpty && <FilterBar filter={filter} categories={categories} onChange={updateFilter} period={periodLabel(reportScope)} overview />}
               </div>
-              {!loading && reviewDocuments.length > 0 && (
-                <a
-                  className="card flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 text-sm hover:bg-slate-50"
-                  href={navigationHref({ view: 'purchases', tab: 'review', prices: pricesView }, filter)}
-                  onClick={(event) => {
-                    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                    event.preventDefault();
-                    openPurchases('review');
-                  }}
-                >
-                  <span className="font-semibold text-warn">Проверить накладные · {reviewDocuments.length} <span className="font-normal text-slate-600">за всё время</span></span>
-                  {affectedPages.length > 0 && <span className="text-warn">Возможный повтор страниц · {formatRub(sumAmounts(affectedPages))}</span>}
-                  <span className="font-semibold text-accent">Посмотреть причины →</span>
-                </a>
-              )}
               {isEmpty ? (
                 <section className="card px-6 py-14 text-center">
                   <h2 className="text-lg font-bold">Загрузите первый чек</h2>
@@ -1035,6 +1047,8 @@ function Ledger({ user }: { user: AppUser }) {
                       expenses={filteredExpenses}
                       allExpenses={expenses}
                       previous={previous}
+                      possibleRepeat={sumAmounts(affectedPages)}
+                      onOpenReview={() => openPurchases('review')}
                       futureExpenses={futureExpenses}
                       categories={categories}
                       filter={reportScope}
@@ -1067,6 +1081,7 @@ function Ledger({ user }: { user: AppUser }) {
       {review?.state === 'loading' && <ReviewSkeleton source={review.source} onClose={closeReview} />}
       {review?.state === 'ready' && (
         <ReviewDialog
+          canReadArchive={canManage}
           key={review.drafts[0]?.key ?? 'empty'}
           mode={review.mode}
           initial={review.drafts}
@@ -1097,7 +1112,7 @@ function Ledger({ user }: { user: AppUser }) {
       {toDelete && canManage && (
         <Confirm
           title="Перенести документ в архив?"
-          text={`Документ «${toDelete.vendor}» пропадёт из активного реестра и отчётов. Владелец сможет восстановить его из архива.`}
+          text={`${[toDelete.vendor, toDelete.documentNumber && '№ ' + toDelete.documentNumber, formatDate(toDelete.date), formatRub(toDelete.amount)].filter(Boolean).join(' · ')}. Документ исчезнет из отчётов. Владелец сможет вернуть его из архива.`}
           confirmLabel="В архив"
           onCancel={() => setToDelete(null)}
           onConfirm={() => {
@@ -1142,11 +1157,13 @@ function Ledger({ user }: { user: AppUser }) {
       )}
       {viewing && (
         <ExpenseView
+          canReadArchive={canManage}
           priceWarnings={priceWarnings}
           conflicts={conflicts}
           lines={displayLines}
           products={products}
           expense={viewing}
+          highlightIds={preview?.lineIds}
           onEdit={(expense) => {
             setViewingId(null);
             openExpense(expense);

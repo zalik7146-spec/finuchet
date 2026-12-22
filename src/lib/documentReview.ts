@@ -2,7 +2,8 @@ import type { Expense, ExpenseLine, Product } from '../types';
 import type { reconcileDocuments } from './reconciliation';
 import { validVatRate } from './priceTerms';
 
-import { priceExclusion } from './priceExclusions';
+import { isPenalty, isUtility, priceExclusion } from './priceExclusions';
+import { isShipmentCharge } from './shipmentCharges';
 import { corroboratedQuantity, legacyUnitWarning } from './unitCodes';
 import { inconsistentPackLineIds, linePriceIssue, outlierPriceLineIds, priceIdentityResolver } from './modelIdentity';
 import { unitName } from './packaging';
@@ -42,12 +43,31 @@ function equalTotalIssues(lines: ExpenseLine[], products: Product[], expenses: E
   return flagged;
 }
 
+/** Если строки до начисления НДС уже дают сумму счёта, повторно добавлять налог нельзя.
+ * До уточнения базы не используем ни одну из этих строк как цену поставщика. */
+function unclearVatDocuments(expenses: Expense[], lines: ExpenseLine[]) {
+  const sums = new Map<string, number>();
+  const candidates = new Set(expenses.filter(doc => ['image','pdf','excel'].includes(doc.sourceType)).map(doc => doc.id));
+  for (const line of lines) {
+    if (!candidates.has(line.expenseId)) continue;
+    if (line.meta?.vat !== 'net' || !validVatRate(line.meta.vatRate) || !line.meta.vatRate) {
+      candidates.delete(line.expenseId);
+      continue;
+    }
+    sums.set(line.expenseId, (sums.get(line.expenseId) ?? 0) + toCents(line.lineTotal));
+  }
+  return new Set(expenses.filter(doc => candidates.has(doc.id) && sums.get(doc.id) === toCents(doc.amount)).map(doc => doc.id));
+}
+
 export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], pairs: Array<[Expense, Expense]>, expenses: Expense[] = []) {
   const catalog = new Map(products.map(product => [product.id, product]));
   const docs = new Map(expenses.map(doc => [doc.id, doc]));
-  const warnings = new Map<string, { duplicate?: boolean; quantity?: ExpenseLine; unit?: string; reasons?: Map<string, string>; overlap?:PageOverlap }>();
+  const warnings = new Map<string, { duplicate?: boolean; vat?: boolean; quantity?: ExpenseLine; unit?: string; reasons?: Map<string, string>; overlap?:PageOverlap }>();
   for (const pair of pairs) {
     for (const doc of pair) warnings.set(doc.id, { duplicate: true });
+  }
+  for (const id of unclearVatDocuments(expenses, lines)) {
+    warnings.set(id, { ...warnings.get(id), vat: true });
   }
   const goods = lines.filter(l => !l.meta?.service && !priceExclusion(l, docs.get(l.expenseId)));
   const history = goods.filter(l => !warnings.has(l.expenseId));
@@ -64,7 +84,8 @@ export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], 
     if (!issue) continue;
     const warning = warnings.get(line.expenseId) ?? {};
     (warning.reasons ??= new Map()).set(line.id, issue);
-    if (!warning.quantity || warning.quantity.position > line.position) {
+    const catalogOnly = !line.productId && line.meta?.reviewProduct && !line.meta.reviewPrice;
+    if (!catalogOnly && (!warning.quantity || warning.quantity.position > line.position)) {
       warning.quantity = line;
       warning.unit = product?.unit;
     }
@@ -80,8 +101,9 @@ export function invoicePriceWarnings(lines: ExpenseLine[], products: Product[], 
 export function invoicePriceWarning(warnings: ReturnType<typeof invoicePriceWarnings>, id: string, lineId?: string) {
   const warning = warnings.get(id);
   if (warning?.duplicate) return 'Проверьте возможный дубль';
+  if (warning?.vat) return 'Уточните, включён ли НДС в сумму';
+  if (lineId && warning?.reasons) return warning.reasons.get(lineId) ?? null;
   if (!warning?.quantity) return null;
-  if (lineId && warning.reasons) return warning.reasons.get(lineId) ?? null;
   return 'Сверьте количество в документе';
 }
 
@@ -89,13 +111,24 @@ export const documentReviewReasons = [
   ['pages', 'Сверить страницы'],
   ['totals', 'Расхождение итогов'],
   ['vat', 'Сверить НДС'],
-  ['quantity', 'Цена и количество'],
   ['duplicate', 'Возможный дубль'],
-  ['lines', 'Нет позиций покупки'],
-  ['product', 'Привязать товар'],
+  ['quantity', 'Количество и цена'],
+  ['lines', 'Нет перечня товаров'],
+  ['product', 'Товар в справочнике'],
 ] as const;
 
 export type DocumentReviewReason = (typeof documentReviewReasons)[number][0];
+
+export function needsAmountReview(item: { reasons: readonly DocumentReviewReason[] }) {
+  return item.reasons.some(reason => ['pages', 'totals', 'vat', 'duplicate'].includes(reason));
+}
+
+function serviceWithoutGoods(doc: Expense) {
+  // У старых импортов без строк мог остаться флаг покупки даже на счёте перевозчика.
+  // Не исключаем товары из-за одного только направления расходов.
+  const item = { rawName: doc.description, docUnit: '' };
+  return isShipmentCharge(item) || isUtility(item) || isPenalty(item);
+}
 
 const priority = (reason: DocumentReviewReason) => documentReviewReasons.findIndex(([id]) => id === reason);
 
@@ -107,12 +140,8 @@ export function documentsForReview(
 ) {
   const docs = new Map(expenses.map(doc => [doc.id, doc]));
   const unlinked = new Map<string, ExpenseLine[]>();
-  const netRates = new Map<string, number | null>();
+  const vatIssues = unclearVatDocuments(expenses, lines);
   for (const line of lines) {
-    const rate = line.meta?.vatRate;
-    const prior = netRates.get(line.expenseId);
-    netRates.set(line.expenseId, line.meta?.vat==='net' && validVatRate(rate) && rate>0 &&
-      (prior===undefined || prior===rate) ? rate : null);
     if (line.productId || line.meta?.service || priceExclusion(line, docs.get(line.expenseId))) continue;
     const items = unlinked.get(line.expenseId) ?? [];
     items.push(line);
@@ -124,12 +153,12 @@ export function documentsForReview(
     const result = reconciliations.get(expense.id);
     const unlinkedLines = unlinked.get(expense.id)?.sort((a, b) => a.position - b.position) ?? [];
     if (result?.status === 'short' || result?.status === 'over') reasons.push('totals');
-    if (result?.status === 'exact' && netRates.get(expense.id) && ['image','pdf','excel'].includes(expense.sourceType)) reasons.push('vat');
+    if (result?.status === 'exact' && vatIssues.has(expense.id)) reasons.push('vat');
     const warning = warnings.get(expense.id);
     if (warning?.overlap) reasons.unshift('pages');
-    if (warning?.quantity) reasons.push('quantity');
     if (warning?.duplicate) reasons.push('duplicate');
-    if (result?.status === 'empty' && expense.isPurchase) reasons.push('lines');
+    if (warning?.quantity) reasons.push('quantity');
+    if (result?.status === 'empty' && expense.isPurchase && !serviceWithoutGoods(expense)) reasons.push('lines');
     if (unlinkedLines.length) reasons.push('product');
     return reasons.length ? [{ expense, reasons, result, unlinkedLines, overlap:warning?.overlap, quantityLine: warning?.quantity, quantityUnit: warning?.unit,
       quantityReason: warning?.quantity && warning.reasons?.get(warning.quantity.id), quantityCount: warning?.reasons?.size ?? 0 }] : [];

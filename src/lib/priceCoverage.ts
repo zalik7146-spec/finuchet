@@ -3,7 +3,7 @@ import { invoicePriceWarning, type invoicePriceWarnings } from './documentReview
 import type { invoicePriceReport } from './invoicePrices';
 import { comparisonIssue, conflictingProductIds } from './modelIdentity';
 import type { PriceImpact } from './prices';
-import { reconcileDocuments, unreconciledPriceReason } from './reconciliation';
+import { reconcileDocuments, reconciliationIssue } from './reconciliation';
 
 type EstimateCoverage = Pick<ReturnType<typeof invoicePriceReport>, 'impacts' | 'eligibleIds' | 'exclusions'> & {taxGaps?: ReadonlySet<string>};
 
@@ -26,7 +26,7 @@ export function priceCoverage(
     const document = documents.get(line.expenseId);
     if (!document) return [];
     const product = catalog.get(line.productId ?? '');
-    const reconciliation = reconciliations.get(document.id)?.status !== 'exact' ? unreconciledPriceReason : null;
+    const reconciliation = reconciliationIssue(reconciliations.get(document.id)?.status);
     const hold = invoicePriceWarning(warnings, document.id, line.id);
     const estimateIssue = reconciliation || hold || (estimate.eligibleIds.has(line.id) ? null : estimate.exclusions.get(line.id) ?? 'Строка не допущена к оценке');
     const confirmedIssue = reconciliation || hold || comparisonIssue(line, product, conflicts, document);

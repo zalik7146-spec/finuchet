@@ -154,8 +154,14 @@ export function packingFactor(rawName: string, docUnit: string, target: BaseUnit
   if (variableWeight(rawName,docUnit,target)) return;
   const unit = unitName(docUnit.trim().split(/[\s(]/u)[0]);
   if (!['меш','уп','кор','бут','шт','бан','пак','пач','вед','ящ','рул'].includes(unit) || unit === target) return;
-  const name = (rawName + ' ' + docUnit).toLowerCase().normalize('NFKC');
+  // Не склеиваем артикул в конце названия с отдельной колонкой «шт».
+  // Номер ГОСТа не означает диапазон массы. Составную единицу оставляем для проверки.
+  const title = rawName.toLowerCase().normalize('NFKC')
+    .replace(/(?:^|\s)[а-яa-z]{1,6}-\d{2,6}-\d{1,4}(?![лгgl])[а-яa-z](?=$|[\s,)])/gu, ' ')
+    .replace(/(?:^|\s)гост\s+(?:р\s+)?\d{3,6}(?:[.-]\d{1,5})*[-–]\d{2,4}(?=$|[\s,)])/gu, ' ');
+  const name = /\d/u.test(docUnit) ? title + ' ' + docUnit.toLowerCase().normalize('NFKC') : title;
   if (/этикетк|\d\s*(?:[×xх*–—/-]\s*\d|\s\d{3}(?!\d))/u.test(name)) return;
+  if (/(?:кг|гр?|м?л|kg|g|ml|l)\.?\s*(?:[×xх*+]\s*\d|\s\d{1,3}\s*$)/u.test(name)) return;
   const packs = unitsInPack(name);
   if (packs.length > 1 || (packs.length && (!Number.isSafeInteger(packs[0].count) || packs[0].count < 1))) return;
   // Несколько количеств, бонусы и вложенная тара не доказывают число штук на единицу.

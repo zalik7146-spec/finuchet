@@ -27,8 +27,10 @@ export function Modal({
     if (!dialog) return;
     dialog.showModal();
     const target = dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]');
-    if (target) target.focus();
-    else heading.current?.focus({ preventScroll: true });
+    if (target) {
+      target.focus();
+      if (target.hasAttribute('data-highlighted')) target.scrollIntoView({ block: 'start', inline: 'nearest' });
+    } else heading.current?.focus({ preventScroll: true });
     return () => dialog.close();
   }, []);
 

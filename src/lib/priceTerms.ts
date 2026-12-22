@@ -16,9 +16,10 @@ export function vatCents(cents:number, rate:number, included=false) {
   return Number((BigInt(cents)*scale + divisor/2n)/divisor);
 }
 
-export function vatGaps(lines: ExpenseLine[]) {
+export function vatGaps(lines: ExpenseLine[], reconciliations?: ReadonlyMap<string, {status: string}>) {
   const byDocument = new Map<string,{count:number;first:string;position:number}>();
   for (const line of lines) {
+    if (reconciliations?.get(line.expenseId)?.status === 'settlement') continue;
     const terms = line.meta;
     if (terms?.vat === 'none' || terms?.vat && validVatRate(terms.vatRate)) continue;
     const doc = byDocument.get(line.expenseId);

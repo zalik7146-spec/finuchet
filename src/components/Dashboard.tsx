@@ -4,6 +4,7 @@ import { allocateDocuments, groupAllocations } from '../lib/allocation';
 import type { SupplierScope } from './SupplierScope';
 import { summarizePriceImpacts, type PriceImpact } from '../lib/prices';
 import { IconChevronDown } from './icons';
+import { ExpenseBreakdown } from './ExpenseBreakdown';
 import { LatestPrices } from './LatestPrices';
 import type { PositionHistory } from '../lib/positionHistory';
 import type { Category, Expense, ExpenseLine, Filter } from '../types';
@@ -40,6 +41,8 @@ export function Dashboard({
   expenses,
   allExpenses,
   previous,
+  possibleRepeat,
+  onOpenReview,
   futureExpenses,
   categories,
   filter,
@@ -60,6 +63,8 @@ export function Dashboard({
   /** Отфильтрованная выборка. */
   expenses: Expense[];
   allExpenses: Expense[];
+  possibleRepeat: number;
+  onOpenReview: () => void;
   previous: { total: number; label: string } | null;
   futureExpenses: Expense[];
   categories: Category[];
@@ -73,16 +78,16 @@ export function Dashboard({
   lines: ExpenseLine[];
   onToggleCategory: (id: string) => void;
   onOpenAwaiting: () => void;
-  onOpenDocument: (id: string) => void;
+  onOpenDocument: (id: string, lineIds?: readonly string[]) => void;
   onOpenPrices: () => void;
   onOpenHistory: () => void;
 }) {
+  const [spendKey, setSpendKey] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const total = useMemo(() => sumAmounts(expenses), [expenses]);
   const byCat = useMemo(() => totalsByCategory(expenses, categories), [expenses, categories]);
   const byVendor = useMemo(() => totalsByVendor(expenses, 10, allExpenses), [expenses, allExpenses]);
   const { buckets, granularity } = useMemo(() => timelineByCategory(expenses, filter), [expenses, filter]);
-  const chart = useMemo(() => buckets.map((b) => ({ ...b, label: formatBucket(b.key) })), [buckets]);
   const allocations = useMemo(() => groupAllocations(allocateDocuments(expenses, lines)), [expenses, lines]);
   const totalImpact = summarizePriceImpacts(impacts).net;
   const catById = new Map(categories.map((c) => [c.id, c]));
@@ -98,8 +103,14 @@ export function Dashboard({
 
         <div className="monitor-side">
           <section className="card monitor-spend min-w-0 p-4" aria-labelledby="spend-title">
-            <h2 id="spend-title" className="text-xl font-bold tracking-tight">Расходы</h2>
-            <p className="mt-0.5 text-sm text-slate-600">{periodLabel(filter)} · {granularity === 'day' ? 'по дням' : 'по месяцам'}</p>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <h2 id="spend-title" className="text-xl font-bold tracking-tight">Расходы</h2>
+              {!!count && <button type="button" className="link inline-flex min-h-10 items-center gap-1 text-sm font-semibold"
+                onClick={() => setSpendKey('')} aria-haspopup="dialog">
+                {granularity === 'day' ? 'По дням' : 'По месяцам'} <IconChevronDown className="-rotate-90" width={16} height={16} />
+              </button>}
+            </div>
+            <p className="text-sm text-slate-600">{periodLabel(filter)}</p>
             <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <strong className="wrap-anywhere text-2xl font-bold tracking-tight tabular-nums">{formatRub(total)}</strong>
               <span className="text-sm text-slate-600">Документов · {count}</span>
@@ -110,56 +121,53 @@ export function Dashboard({
                 </span>
               )}
             </div>
+            {possibleRepeat > 0 && (
+              <button type="button" className="spend-warning" onClick={onOpenReview}>
+                Возможный повтор страниц · {formatRub(possibleRepeat)} <IconChevronDown />
+              </button>
+            )}
             {count === 0 ? (
               <Empty />
             ) : (
               <>
-                <div className="mt-3 h-40 overflow-clip sm:h-44">
+                <div className="spend-plot mt-3 h-40 sm:h-44">
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <BarChart data={chart} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+                    <BarChart data={buckets} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}
+                      onClick={({ activeLabel }) => {
+                        const bucket = buckets.find(b => b.key === activeLabel);
+                        if (bucket && bucket.total > 0) setSpendKey(bucket.key);
+                      }}>
                       <CartesianGrid stroke="#E2E8F0" vertical={false} />
                       <XAxis
-                        dataKey="label"
-                        tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }}
+                        dataKey="key" tickFormatter={formatBucket}
+                        tick={{ fontSize: 12, fill: '#52637a' }}
                         tickLine={false}
                         axisLine={{ stroke: '#E2E8F0' }}
                         minTickGap={16}
                       />
                       <YAxis
-                        tick={{ fontSize: 11, fill: '#64748B', fontFamily: 'JetBrains Mono' }}
+                        tick={{ fontSize: 12, fill: '#52637a' }}
                         tickLine={false}
                         axisLine={false}
-                        width={52}
+                        width="auto"
                         tickFormatter={(v: number) => formatRubShort(v)}
                       />
-                      <Tooltip
-                        cursor={{ fill: '#F1F5F9' }}
+                      <Tooltip cursor={{ fill: '#eef3fb' }} isAnimationActive={false}
                         content={({ active, payload }) => {
-                          if (!active || !payload?.length) return null;
-                          const p = payload[0].payload as { label: string; total: number } & Record<string, number>;
-                          const parts = stackIds.filter((id) => p[id]).map((id) => ({ id, value: p[id] }));
-                          return (
-                            <div className="card px-3 py-2 text-xs">
-                              <div className="num text-slate-500">{p.label}</div>
-                              <div className="num mt-0.5 text-sm font-semibold">{formatRub(p.total)}</div>
-                              {parts.map((x) => (
-                                <div key={x.id} className="mt-0.5 flex items-center justify-between gap-4">
-                                  <span className="flex items-center gap-1.5">
-                                    <span className="h-2 w-2 rounded-sm" style={{ background: catById.get(x.id)?.color ?? '#94A3B8' }} />
-                                    {catById.get(x.id)?.name ?? 'Удалённое направление'}
-                                  </span>
-                                  <span className="num">{formatRub(x.value)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          );
+                          const bucket = payload?.[0]?.payload;
+                          if (!active || !bucket || !bucket.total) return null;
+                          return <div className="spend-popover">
+                            <div>{granularity === 'day' ? formatDate(bucket.key) : formatBucket(bucket.key)}</div>
+                            <strong>{formatRub(bucket.total)}</strong>
+                            <div>Открыть документы ›</div>
+                          </div>;
                         }}
                       />
                       {stackIds.map((id, i) => (
                         <Bar
                           key={id}
                           dataKey={id}
-                          stackId="spend"
+                          stackId="spend" cursor="pointer"
                           fill={catById.get(id)?.color ?? '#94A3B8'}
                           radius={i === stackIds.length - 1 ? [3, 3, 0, 0] : undefined}
                           maxBarSize={36}
@@ -189,7 +197,9 @@ export function Dashboard({
               </>
             )}
           </section>
-          <div className="card grid min-w-0 gap-1 p-2">
+          {spendKey !== null && <ExpenseBreakdown expenses={expenses} categories={categories} granularity={granularity} initial={spendKey}
+            onOpen={onOpenDocument} onClose={() => setSpendKey(null)} />}
+          <div className="card monitor-actions">
             <button type="button" className="overview-shortcut" onClick={onOpenPrices}>
               <span><strong>Разница из-за цен</strong><small>{scope.same?'Тот же поставщик':'Все поставщики'} · сравнений {impacts.length}</small></span>
               <span className="tabular-nums"><span className={totalImpact > 0 ? 'text-warn' : totalImpact < 0 ? 'text-ok' : ''}>{impacts.length ? formatSignedRub(totalImpact) : '—'}</span> ›</span>

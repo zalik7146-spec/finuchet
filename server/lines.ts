@@ -1,4 +1,4 @@
-import type { RecognizedPriceTerms } from '../src/types';
+import type { RecognizedPriceTerms, UtilitySettlement } from '../src/types';
 import { validVatRate, vatCents } from '../src/lib/priceTerms';
 import { toCents, validAmount } from '../src/lib/money';
 import { printedPriceCheck, unitCodeWarning } from '../src/lib/unitCodes';
@@ -20,6 +20,7 @@ export interface SanitizedLine {
   suggestedUnit: BaseUnit | '';
   sku?: string;
   priceTerms?: RecognizedPriceTerms;
+  settlement?: UtilitySettlement;
   printedTotal?: number;
   printedTerms?: RecognizedPriceTerms;
   unitPrice?: number;

@@ -37,6 +37,18 @@ export interface PurchasePrice extends PricePoint {
   totalCents: number;
 }
 
+/** Одна ссылка на накладную, все исходные строки этой позиции внутри неё. */
+export function comparisonDocuments(points: readonly PurchasePrice[]) {
+  const documents = new Map<string, { point: PurchasePrice; ids: Set<string> }>();
+  for (const point of points) {
+    const doc = documents.get(point.expenseId) ?? { point, ids: new Set<string>() };
+    if (point.lineId) doc.ids.add(point.lineId);
+    for (const id of point.lineIds ?? []) doc.ids.add(id);
+    documents.set(point.expenseId, doc);
+  }
+  return [...documents.values()].map(({ point, ids }) => ({ ...point, lineIds: [...ids] }));
+}
+
 export function priceQuantity(value: number | null): value is number {
   return value !== null && Number.isSafeInteger(Math.round(value * 1000)) && Math.round(value * 1000) > 0;
 }
@@ -180,6 +192,7 @@ export function priceImpacts(
 
 export function priceComparisonReport(
   points: PurchasePrice[], products: Product[], currentIds: Set<string>, scope: 'company' | 'vendor' = 'company',
+  calendarPoints: PurchasePrice[] = points,
 ) {
   const taxGaps = new Set<string>();
   const catalog = new Map(products.map((p) => [p.id, p]));
@@ -187,7 +200,7 @@ export function priceComparisonReport(
   const earlier = new Map<string, { previous: PurchasePrice; baselineRows?: PurchasePrice[] }>();
   const calendar = purchaseCalendar<PurchasePrice>();
   const timeline = (p: PurchasePrice) => JSON.stringify([p.productId,p.variant,scope==='vendor' ? p.vendorId ?? p.vendor : null]);
-  for (const point of points) calendar.add(timeline(point),point);
+  for (const point of calendarPoints) calendar.add(timeline(point),point);
   const result: PriceImpact[] = [];
   for (const current of points) {
     const key = JSON.stringify([current.productId, current.basis, current.variant, scope === 'vendor' ? (current.vendorId ?? current.vendor) : null]);
@@ -318,8 +331,10 @@ export function productSummaries(
     } else {
       const factor = line.meta?.factor;
       const direct = unit === product.unit && (base === null || base === quantity);
-      const converted = line.meta?.confirmed && factor !== undefined && Number.isFinite(factor) && factor > 0
-        && priceQuantity(base) && Math.abs(quantity * factor - base) < 0.00051;
+      // Для старых строк без сохранённого коэффициента используем только пересчёт,
+      // который уже прошёл проверку в том же наборе цен.
+      const converted = priceQuantity(base) && !quantityIssue(line, product.unit) &&
+        (checkedLines?.has(line.id) || (line.meta?.confirmed && factor !== undefined));
       const verified = !conflicts.has(product.id) && (!checkedLines || checkedLines.has(line.id));
       if (verified && direct) {
         volume.baseMillis += Math.round(quantity * 1000);

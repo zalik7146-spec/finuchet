@@ -1,3 +1,4 @@
+import type { ExpenseLine } from '../types';
 import { MAX_FILE_BYTES, validateFile } from './extract';
 import { fileDigest, previewFile } from './fileContent';
 
@@ -61,4 +62,19 @@ export async function joinInvoicePages(pages: InvoicePage[]):Promise<File> {
   if (pdf.length > MAX_FILE_BYTES) throw new Error(tooLarge);
   const name = (pages[0].file.name.replace(/\.[^.]+$/,'').slice(0,130) || 'Документ')+' - '+pages.length+' стр.pdf';
   return new File([new Uint8Array(pdf)],name,{type:'application/pdf'});
+}
+
+/** Ссылки на части объединённой накладной. Страница 2 должна быть оригиналом текущей записи. */
+export function firstPageHash(key: string | undefined, lines: Pick<ExpenseLine, 'meta'>[]) {
+  if (!key || !/^[a-f0-9]{64}$/i.test(key)) return;
+  const first = new Set<string>();
+  let primary = false;
+  for (const {meta} of lines) {
+    const page = meta?.sourcePage;
+    if (!page || typeof page.hash !== 'string' || !/^[a-f0-9]{64}$/i.test(page.hash)) return;
+    if (page.index === 1 && page.hash !== key) first.add(page.hash);
+    else if (page.index === 2 && page.hash === key) primary = true;
+    else return;
+  }
+  if (primary && first.size === 1) return [...first][0];
 }

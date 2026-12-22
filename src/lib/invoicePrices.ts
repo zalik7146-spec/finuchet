@@ -16,13 +16,20 @@ export interface InvoicePriceImpact extends PriceImpact {
 }
 
 /** История цен по поставщикам с группировкой по привязанному товару справочника или наименованию строки. */
-export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], currentIds: Set<string>, products: Product[] = []) {
+export function invoicePriceReport(lines: ExpenseLine[], expenses: Expense[], currentIds: Set<string>, products: Product[] = [], pendingVat: ExpenseLine[] = []) {
   const documents = new Map(expenses.map((e) => [e.id, e]));
   const resolve = priceIdentityResolver(lines, products, expenses);
   const packIssues = inconsistentPackLineIds(lines, products);
   const outlierIssues = outlierPriceLineIds(lines, products, expenses);
   const groups = new Map<string, { product: Product; timeline:string; days: Map<string, PurchasePrice[]> }>();
   const calendar = purchaseCalendar<Expense>();
+  // Запоминаем дату, но не публикуем спорную цену и не используем её как базу.
+  for (const line of pendingVat) {
+    const doc = documents.get(line.expenseId);
+    if (!doc) continue;
+    const {vendorId, timeline} = resolve(line, doc);
+    if (vendorId) calendar.add(JSON.stringify([vendorId,timeline]), doc);
+  }
   const eligibleIds = new Set<string>();
   const taxGaps = new Set<string>();
   const exclusions = new Map<string, string>();

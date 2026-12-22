@@ -1,5 +1,4 @@
 import { comparisonIssue, conflictingProductIds } from './modelIdentity';
-import { unreconciledPriceReason } from './reconciliation';
 import { invoicePriceWarning, invoicePriceWarnings } from './documentReview';
 import { findDuplicatePairs } from './duplicates';
 import type { PositionHistory } from './positionHistory';
@@ -8,7 +7,7 @@ import { coverageStatus, priceCoverage } from './priceCoverage';
 import { vatGaps, vatLabel } from './priceTerms';
 import { variantTitle } from './packaging';
 import { priceChangeAmount, summarizePriceImpacts, type PriceImpact } from './prices';
-import { reconcileDocuments, reconciliationLabel } from './reconciliation';
+import { reconcileDocuments, reconciliationLabel, reconciliationIssue } from './reconciliation';
 import { allocateDocuments, groupAllocations } from './allocation';
 import type { Worksheet } from 'exceljs';
 import type { Category, Expense, ExpenseLine, Filter, Product } from '../types';
@@ -67,7 +66,7 @@ const isoToUtcDate = (iso: string) => {
 
 /** Формирует .xlsx строго по переданной (уже отфильтрованной) выборке и скачивает его. */
 /** Строки листа «Позиции»: только позиции расходов из выборки, по дате документа. */
-export function buildPositionsRows(expenses: Expense[], lines: ExpenseLine[], products: Product[], warnings = invoicePriceWarnings(lines, products, findDuplicatePairs(expenses, new Set())), conflicts = conflictingProductIds(lines, products)): Array<Array<string | number | Date>> {
+export function buildPositionsRows(expenses: Expense[], lines: ExpenseLine[], products: Product[], warnings = invoicePriceWarnings(lines, products, findDuplicatePairs(expenses, new Set()), expenses), conflicts = conflictingProductIds(lines, products)): Array<Array<string | number | Date>> {
   const byExpense = new Map(expenses.map((e) => [e.id, e]));
   const byProduct = new Map(products.map((p) => [p.id, p]));
   const documents = reconcileDocuments(expenses, lines);
@@ -77,7 +76,7 @@ export function buildPositionsRows(expenses: Expense[], lines: ExpenseLine[], pr
     .sort((a, b) => (a.e.date < b.e.date ? -1 : a.e.date > b.e.date ? 1 : a.e.createdAt - b.e.createdAt || a.l.position - b.l.position))
     .map(({ l, e }) => {
       const p = l.productId ? byProduct.get(l.productId) : undefined;
-      const issue = documents.get(e.id)?.status !== 'exact' ? unreconciledPriceReason :
+      const issue = reconciliationIssue(documents.get(e.id)?.status) ||
         invoicePriceWarning(warnings, e.id, l.id) || comparisonIssue(l, p, conflicts, e);
       const qty = !issue && p && l.baseQuantity ? l.baseQuantity : '';
       return [
@@ -346,22 +345,25 @@ export async function downloadExcel(
   styleHeader(allocation);
   autoWidth(allocation, [5]);
   const reconciliationSheet = wb.addWorksheet('Сверка документов');
-  const gaps = vatGaps(lines);
-  reconciliationSheet.addRow(['Дата', 'Документ', 'Поставщик', 'Сумма документа', 'Сумма строк', 'Разница', 'Статус', 'Сверить страницы с №', 'Возможный повтор, ₽','Уточнить НДС, строк']);
+  const gaps = vatGaps(lines, reconciliations);
+  reconciliationSheet.addRow(['Дата', 'Документ', 'Поставщик', 'Сумма документа', 'Сумма строк', 'Разница', 'Статус', 'Сверить страницы с №', 'Возможный повтор, ₽','Уточнить НДС, строк',
+    'НДС по счёту', 'Начислено с НДС', 'Сальдо на начало', 'Оплачено ранее']);
   for (const expense of sorted) {
     const result = reconciliations.get(expense.id)!;
     const overlap = warnings.get(expense.id)?.overlap;
+    const part = result.settlement;
     reconciliationSheet.addRow([
       isoToUtcDate(expense.date), safeCellText(expense.documentNumber), safeCellText(expense.vendor),
-      result.amountCents / 100, result.lineCents / 100, result.differenceCents / 100, reconciliationLabel[result.status],
+      result.amountCents / 100, result.lineCents / 100, result.differenceCents / 100, warnings.get(expense.id)?.vat ? 'Сверить НДС' : reconciliationLabel[result.status],
       safeCellText(overlap?.other.documentNumber),overlap?.other.amount ?? null,gaps.get(expense.id)?.count ?? 0,
+      ...(part ? [part.vatCents, part.chargedCents, part.openingCents, part.paidCents].map(cents => cents / 100) : []),
     ]);
   }
   reconciliationSheet.getColumn(1).numFmt = 'dd.mm.yyyy';
-  for (const column of [4, 5, 6, 9]) reconciliationSheet.getColumn(column).numFmt = RUB;
-  if (sorted.length) reconciliationSheet.autoFilter = {from:'A1',to:'J'+(sorted.length+1)};
+  for (const column of [4, 5, 6, 9, 11, 12, 13, 14]) reconciliationSheet.getColumn(column).numFmt = RUB;
+  if (sorted.length) reconciliationSheet.autoFilter = {from:'A1',to:'N'+(sorted.length+1)};
   styleHeader(reconciliationSheet);
-  autoWidth(reconciliationSheet, [4, 5, 6]);
+  autoWidth(reconciliationSheet, [4, 5, 6, 9, 11, 12, 13, 14]);
   const groups = wb.addWorksheet('Товарные категории');
   groups.addRow(['Категория', 'Строк', 'Документов', 'Сумма', 'Доля расходов']);
   for (const [name, group] of groupAllocations(allocations)) {

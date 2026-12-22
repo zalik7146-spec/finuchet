@@ -55,7 +55,7 @@ export function Capture({
 
   return (
     <section
-      className="card flex min-w-0 flex-col gap-2 p-2.5"
+      className="card intake"
       aria-label="Добавление расхода"
       onDragOver={(e) => {
         e.preventDefault();
@@ -70,19 +70,17 @@ export function Capture({
         type="button"
         disabled={busy}
         onClick={() => input.current?.click()}
-        className={`flex min-h-24 flex-1 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 py-2.5 text-center transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-          over ? 'border-accent bg-blue-100' : 'border-blue-400 bg-[#f7f9ff] hover:border-accent hover:bg-blue-50'
-        } ${busy ? 'cursor-wait opacity-60' : ''}`}
+        className="intake-target" data-drag={over || undefined}
       >
-        <span className="grid size-8 place-items-center rounded-lg bg-blue-100 text-accent" aria-hidden="true">
+        <span className="intake-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 16V4M7 9l5-5 5 5" />
             <path d="M5 16v4h14v-4" />
           </svg>
         </span>
-        <span className="text-base font-bold text-ink">{over ? 'Отпустите, чтобы распознать' : 'Перетащите счёт или чек сюда'}</span>
-        <span className="text-sm text-slate-600">
-          <span className="font-semibold text-accent">Выбрать файл</span> · PDF, фото, Excel · до 15 МБ
+        <span className="intake-title">{over ? 'Отпустите, чтобы распознать' : 'Перетащите счёт или чек сюда'}</span>
+        <span className="intake-help">
+          <span className="font-semibold text-accent">Выбрать файл</span> · PDF, фото, Excel · до 15 МБ
         </span>
       </button>
       <input
@@ -98,15 +96,15 @@ export function Capture({
       />
       {fileMessage && <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-warn">{fileMessage}</p>}
 
-      <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1 sm:justify-start sm:gap-x-3">
-        <button className="btn max-sm:px-2" aria-label="Добавить вручную" disabled={busy} onClick={onManual}>
-          <span className="sm:hidden">Вручную</span><span className="hidden sm:inline">Добавить вручную</span>
+      <div className="intake-links">
+        <button className="link" aria-label="Добавить вручную" disabled={busy} onClick={onManual}>
+          <span className="intake-brief">Вручную</span><span className="intake-full">Добавить вручную</span>
         </button>
-        <button className="link min-h-11" aria-label="Несколько фото" disabled={busy} onClick={()=>{setFileMessage('');setPages([]);}}>
-          <span className="sm:hidden">Фото страниц</span><span className="hidden sm:inline">Несколько фото</span>
+        <button className="link" aria-label="Несколько фото" disabled={busy} onClick={()=>{setFileMessage('');setPages([]);}}>
+          <span className="intake-brief">Фото страниц</span><span className="intake-full">Несколько фото</span>
         </button>
-        <button className="link min-h-11" aria-label="Расход текстом" aria-expanded={textOpen} aria-controls="expense-note" onClick={() => setTextOpen(!textOpen)}>
-          <span className="sm:hidden">Текстом</span><span className="hidden sm:inline">Расход текстом</span>
+        <button className="link" aria-label="Расход текстом" aria-expanded={textOpen} aria-controls="expense-note" onClick={() => setTextOpen(!textOpen)}>
+          <span className="intake-brief">Текстом</span><span className="intake-full">Расход текстом</span>
         </button>
       </div>
       <div id="expense-note" hidden={!textOpen}>
